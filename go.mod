@@ -5,6 +5,8 @@ go 1.27.4
 replace github.com/Bush2021/mygo-kit => ../mygo-kit
 
 require (
+	github.com/Bush2021/mygo-kit v0.0.0
+	github.com/egoist/mygo v0.10.0
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
 	github.com/emersion/go-message v0.18.2
 	github.com/ncruces/go-sqlite3 v0.37.0
@@ -12,9 +14,7 @@ require (
 )
 
 require (
-	github.com/Bush2021/mygo-kit v0.0.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
-	github.com/egoist/mygo v0.9.2 // indirect
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.5.35401 // indirect
