@@ -1,0 +1,111 @@
+// Package config keeps the accounts Fumi reads, in accounts.json in the
+// user data directory. Their passwords are in the system's credential
+// store, not here.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Security is how a connection to a server is protected.
+type Security string
+
+const (
+	TLS      Security = "tls"      // TLS from the start, as on port 993
+	StartTLS Security = "starttls" // upgraded with STARTTLS, as on port 143
+	Plain    Security = "none"     // only for a server on this computer
+)
+
+// Server is where a protocol of an account connects.
+type Server struct {
+	Host     string
+	Port     int
+	Security Security
+}
+
+// Account is a mailbox the user reads.
+type Account struct {
+	ID       string // stable, for the cache and the credential store
+	Name     string // the user's name, as their mail shows it
+	Email    string
+	Username string // to sign in with, often the address
+	IMAP     Server
+}
+
+// Label is how the sidebar names the account.
+func (a Account) Label() string {
+	if a.Email != "" {
+		return a.Email
+	}
+	return a.Username
+}
+
+// SecretKey is the key of the account's password in the credential store.
+func (a Account) SecretKey() string { return "account/" + a.ID }
+
+// Accounts are the accounts of accounts.json.
+type Accounts struct {
+	path string
+	List []Account
+}
+
+const fileName = "accounts.json"
+
+// Load reads the accounts in dir, none when the file is not there.
+func Load(dir string) (*Accounts, error) {
+	a := &Accounts{path: filepath.Join(dir, fileName)}
+	b, err := os.ReadFile(a.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return a, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &a.List); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// Save writes the accounts, replacing the file whole.
+func (a *Accounts) Save() error {
+	b, err := json.MarshalIndent(a.List, "", "\t")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+		return err
+	}
+	tmp := a.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.path)
+}
+
+// Add adds an account, giving it an ID.
+func (a *Accounts) Add(acc Account) Account {
+	var b [6]byte
+	rand.Read(b[:])
+	acc.ID = hex.EncodeToString(b[:])
+	a.List = append(a.List, acc)
+	return acc
+}
+
+// Remove removes the account of an ID.
+func (a *Accounts) Remove(id string) {
+	a.List = slices.DeleteFunc(a.List, func(acc Account) bool { return acc.ID == id })
+}
+
+// Domain is the part of an address after its @.
+func Domain(email string) string {
+	_, d, _ := strings.Cut(email, "@")
+	return strings.ToLower(strings.TrimSpace(d))
+}

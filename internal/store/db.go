@@ -1,0 +1,306 @@
+// Package store keeps what Fumi knows of the mail on its servers, in
+// SQLite: the mailboxes, the messages' headers, the bodies fetched, and an
+// index to search them. It is a cache: a schema this version does not know
+// is dropped and synced again.
+package store
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
+)
+
+// version is the schema's. A database of another one is a cache of another
+// layout: it is removed.
+const version = 1
+
+const schema = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
+INSERT INTO meta VALUES ('thread', 0);
+CREATE TABLE mailboxes (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	name TEXT NOT NULL,
+	delim TEXT NOT NULL,
+	role TEXT NOT NULL,
+	attrs TEXT NOT NULL,
+	uidvalidity INTEGER NOT NULL DEFAULT 0,
+	uidnext INTEGER NOT NULL DEFAULT 0,
+	modseq INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (account, name)
+);
+CREATE TABLE messages (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	mailbox INTEGER NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+	uid INTEGER NOT NULL,
+	message_id TEXT NOT NULL,
+	thread INTEGER NOT NULL,
+	date INTEGER NOT NULL,
+	subject TEXT NOT NULL,
+	from_name TEXT NOT NULL,
+	from_addr TEXT NOT NULL,
+	recipients TEXT NOT NULL,
+	in_reply_to TEXT NOT NULL,
+	refs TEXT NOT NULL,
+	flags INTEGER NOT NULL,
+	size INTEGER NOT NULL,
+	structure TEXT NOT NULL,
+	attachments INTEGER NOT NULL,
+	snippet TEXT NOT NULL DEFAULT '',
+	has_body INTEGER NOT NULL DEFAULT 0,
+	list_unsubscribe TEXT NOT NULL,
+	UNIQUE (mailbox, uid)
+);
+CREATE INDEX messages_by_date ON messages (mailbox, date);
+CREATE INDEX messages_by_thread ON messages (thread);
+CREATE TABLE thread_ids (
+	account TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	thread INTEGER NOT NULL,
+	PRIMARY KEY (account, message_id)
+) WITHOUT ROWID;
+CREATE INDEX thread_ids_by_thread ON thread_ids (thread);
+CREATE TABLE bodies (
+	message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+	text TEXT NOT NULL,
+	html TEXT NOT NULL
+);
+CREATE TABLE inline_parts (
+	message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	cid TEXT NOT NULL,
+	type TEXT NOT NULL,
+	data BLOB NOT NULL,
+	PRIMARY KEY (message, cid)
+) WITHOUT ROWID;
+CREATE VIRTUAL TABLE search USING fts5(subject, people, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER messages_unindex AFTER DELETE ON messages BEGIN
+	DELETE FROM search WHERE rowid = old.id;
+END;
+`
+
+// Store is the cache. Its methods are safe from any goroutine.
+type Store struct {
+	w, r *conn // writes go through w; the views read through r
+
+	mu        sync.Mutex
+	listeners map[int]func(Change)
+	next      int
+}
+
+// Change tells what a write touched: the mailboxes of an account, all of
+// its mailboxes when Mailboxes is nil.
+type Change struct {
+	Account   string
+	Mailboxes []int64
+}
+
+// Open opens the cache at path, making it if needed.
+func Open(path string) (*Store, error) {
+	w, err := openConn(path, false)
+	if err != nil {
+		return nil, err
+	}
+	var v int64
+	if err := w.query("PRAGMA user_version", nil, func(s *sqlite3.Stmt) { v = s.ColumnInt64(0) }); err != nil {
+		w.close()
+		return nil, err
+	}
+	if v != version {
+		if v != 0 {
+			w.close()
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return nil, err
+				}
+			}
+			if w, err = openConn(path, false); err != nil {
+				return nil, err
+			}
+		}
+		if err := w.db.Exec(schema + fmt.Sprintf("PRAGMA user_version = %d;", version)); err != nil {
+			w.close()
+			return nil, fmt.Errorf("store: schema: %w", err)
+		}
+	}
+	r, err := openConn(path, true)
+	if err != nil {
+		w.close()
+		return nil, err
+	}
+	return &Store{w: w, r: r, listeners: map[int]func(Change){}}, nil
+}
+
+func (s *Store) Close() error {
+	return errors.Join(s.w.close(), s.r.close())
+}
+
+// OnChange calls fn, on the writing goroutine, after each write. It
+// returns a function that removes it.
+func (s *Store) OnChange(fn func(Change)) (off func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.next
+	s.next++
+	s.listeners[id] = fn
+	return func() {
+		s.mu.Lock()
+		delete(s.listeners, id)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Store) changed(c Change) {
+	s.mu.Lock()
+	fns := make([]func(Change), 0, len(s.listeners))
+	for _, fn := range s.listeners {
+		fns = append(fns, fn)
+	}
+	s.mu.Unlock()
+	for _, fn := range fns {
+		fn(c)
+	}
+}
+
+// conn is a connection with its prepared statements, one caller at a time.
+type conn struct {
+	mu    sync.Mutex
+	db    *sqlite3.Conn
+	stmts map[string]*sqlite3.Stmt
+}
+
+func openConn(path string, readOnly bool) (*conn, error) {
+	flags := sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE
+	if readOnly {
+		flags = sqlite3.OPEN_READONLY
+	}
+	db, err := sqlite3.OpenFlags(path, flags)
+	if err != nil {
+		return nil, err
+	}
+	if err := fts5.Register(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	db.BusyTimeout(10 * time.Second)
+	if err := db.Exec("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &conn{db: db, stmts: map[string]*sqlite3.Stmt{}}, nil
+}
+
+func (c *conn) close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range c.stmts {
+		s.Close()
+	}
+	return c.db.Close()
+}
+
+// stmt returns q prepared, with its bindings cleared. The caller holds mu.
+func (c *conn) stmt(q string, args []any) (*sqlite3.Stmt, error) {
+	s, ok := c.stmts[q]
+	if ok {
+		s.Reset()
+		s.ClearBindings()
+	} else {
+		var err error
+		if s, _, err = c.db.Prepare(q); err != nil {
+			return nil, fmt.Errorf("store: %w: %s", err, q)
+		}
+		c.stmts[q] = s
+	}
+	for i, a := range args {
+		var err error
+		switch v := a.(type) {
+		case nil:
+			err = s.BindNull(i + 1)
+		case int:
+			err = s.BindInt64(i+1, int64(v))
+		case int64:
+			err = s.BindInt64(i+1, v)
+		case uint32:
+			err = s.BindInt64(i+1, int64(v))
+		case uint64:
+			err = s.BindInt64(i+1, int64(v))
+		case bool:
+			err = s.BindBool(i+1, v)
+		case string:
+			err = s.BindText(i+1, v)
+		case []byte:
+			err = s.BindBlob(i+1, v)
+		default:
+			err = fmt.Errorf("store: cannot bind %T", a)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (c *conn) exec(q string, args ...any) error {
+	s, err := c.stmt(q, args)
+	if err != nil {
+		return err
+	}
+	return s.Exec()
+}
+
+// query runs q, calling row for each of its rows.
+func (c *conn) query(q string, args []any, row func(*sqlite3.Stmt)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queryLocked(q, args, row)
+}
+
+func (c *conn) queryLocked(q string, args []any, row func(*sqlite3.Stmt)) error {
+	s, err := c.stmt(q, args)
+	if err != nil {
+		return err
+	}
+	for s.Step() {
+		row(s)
+	}
+	err = s.Err()
+	s.Reset()
+	return err
+}
+
+// tx runs fn in a transaction of the writing connection.
+func (s *Store) tx(fn func(c *conn) error) error {
+	c := s.w
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.db.Exec("BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := fn(c); err != nil {
+		c.db.Exec("ROLLBACK")
+		return err
+	}
+	return c.db.Exec("COMMIT")
+}
+
+// placeholders returns "?, ?, …" for n values.
+func placeholders(n int) string {
+	if n == 0 {
+		return "NULL"
+	}
+	b := make([]byte, 0, 3*n)
+	for i := range n {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = append(b, '?')
+	}
+	return string(b)
+}

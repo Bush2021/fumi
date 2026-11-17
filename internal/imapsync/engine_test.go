@@ -1,0 +1,241 @@
+package imapsync
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+type literal struct{ *bytes.Reader }
+
+func (l literal) Size() int64 { return int64(l.Len()) }
+
+func crlf(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n") }
+
+var first = crlf(`From: Ada <ada@example.com>
+To: me@example.com
+Subject: =?GBK?B?1tyxqA==?=
+Message-ID: <a@example.com>
+Date: Mon, 02 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset=GBK
+Content-Transfer-Encoding: base64
+
+1tyxqA==
+`)
+
+var reply = crlf(`From: Bo <bo@example.com>
+To: me@example.com
+Subject: Re: report
+Message-ID: <b@example.com>
+In-Reply-To: <a@example.com>
+References: <a@example.com>
+Date: Mon, 02 Nov 2026 10:00:00 +0000
+Content-Type: multipart/related; boundary=X
+
+--X
+Content-Type: text/html; charset=utf-8
+
+<p>See <img src="cid:logo@x"></p>
+--X
+Content-Type: image/png
+Content-ID: <logo@x>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--X--
+`)
+
+var later = crlf(`From: Cy <cy@example.com>
+To: me@example.com
+Subject: News
+Message-ID: <c@example.com>
+Date: Tue, 03 Nov 2026 10:00:00 +0000
+Content-Type: text/plain
+
+Fresh news
+`)
+
+type server struct {
+	addr string
+	user *imapmemserver.User
+}
+
+func serve(t *testing.T) server {
+	t.Helper()
+	mem := imapmemserver.New()
+	user := imapmemserver.NewUser("me", "pw")
+	mem.AddUser(user)
+	if err := user.Create("INBOX", nil); err != nil && !strings.Contains(err.Error(), "exist") {
+		t.Fatal(err)
+	}
+	user.Create("Sent", nil)
+	s := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return mem.NewSession(), nil, nil
+		},
+		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIMAP4rev2: {}},
+		InsecureAuth: true,
+		Logger:       nopLogger{},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve(ln)
+	t.Cleanup(func() { s.Close() })
+	return server{addr: ln.Addr().String(), user: user}
+}
+
+type nopLogger struct{}
+
+func (nopLogger) Printf(string, ...any) {}
+
+func (s server) add(t *testing.T, mailbox, msg string) {
+	t.Helper()
+	if _, err := s.user.Append(mailbox, literal{bytes.NewReader([]byte(msg))}, &imap.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// until waits for the cache to satisfy ok, which the engine's writes make
+// it check again.
+func until(t *testing.T, st *store.Store, ok func() bool) {
+	t.Helper()
+	changed := make(chan struct{}, 1)
+	off := st.OnChange(func(store.Change) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer off()
+	// Guards a hang, never tuned: the engine writes as it goes.
+	guard := time.After(time.Minute)
+	for !ok() {
+		select {
+		case <-changed:
+		case <-time.After(100 * time.Millisecond):
+		case <-guard:
+			t.Fatal("the cache never got there")
+		}
+	}
+}
+
+func TestEngineSyncs(t *testing.T) {
+	srv := serve(t)
+	srv.add(t, "INBOX", first)
+	srv.add(t, "INBOX", reply)
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	host, port, _ := net.SplitHostPort(srv.addr)
+	acc := config.Account{ID: "a", Username: "me", IMAP: config.Server{Host: host, Port: atoi(port), Security: config.Plain}}
+	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	var inbox store.Mailbox
+	until(t, st, func() bool {
+		boxes, _ := st.Mailboxes("a")
+		for _, b := range boxes {
+			if b.Role == store.RoleInbox {
+				inbox = b
+				uids, _ := st.UIDs(b.ID)
+				return len(uids) == 2
+			}
+		}
+		return false
+	})
+	threads, _ := st.Threads(inbox.ID)
+	if len(threads) != 1 {
+		t.Fatalf("threads %v", threads)
+	}
+	msgs, _ := st.ThreadMessages(threads[0], inbox.ID)
+	if len(msgs) != 2 || msgs[0].Subject != "周报" || msgs[1].From.Name != "Bo" {
+		t.Fatalf("messages %+v", msgs)
+	}
+	// The bodies of recent messages come without asking; these are older.
+	if err := e.FetchBody(context.Background(), msgs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.FetchBody(context.Background(), msgs[1]); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, _ := st.Body(msgs[0].ID); !ok || strings.TrimSpace(b.Text) != "周报" {
+		t.Errorf("plain body %q", b.Text)
+	}
+	if b, ok, _ := st.Body(msgs[1].ID); !ok || !strings.Contains(b.HTML, "cid:logo@x") {
+		t.Errorf("html body %q", b.HTML)
+	}
+	if typ, data, ok := st.InlinePart(msgs[1].ID, "logo@x"); !ok || typ != "image/png" || !bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G'}) {
+		t.Errorf("inline %v %q %q", ok, typ, data)
+	}
+
+	// News comes to the inbox while the engine waits.
+	srv.add(t, "INBOX", later)
+	e.Wake()
+	until(t, st, func() bool { uids, _ := st.UIDs(inbox.ID); return len(uids) == 3 })
+
+	// Another client reads and expunges.
+	c, err := imapclient.DialInsecure(srv.addr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.Login("me", "pw").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	c.Store(imap.UIDSetNum(1), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Close()
+	c.Store(imap.UIDSetNum(3), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close()
+	if err := c.Expunge().Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.Wake()
+	until(t, st, func() bool {
+		uids, _ := st.UIDs(inbox.ID)
+		boxes, _ := st.Mailboxes("a")
+		unread := -1
+		for _, b := range boxes {
+			if b.ID == inbox.ID {
+				unread = b.Unread
+			}
+		}
+		return len(uids) == 2 && uids[0] == 2 && unread == 1
+	})
+}
+
+func TestEngineRefusedPassword(t *testing.T) {
+	srv := serve(t)
+	host, port, _ := net.SplitHostPort(srv.addr)
+	err := Test(context.Background(), config.Server{Host: host, Port: atoi(port), Security: config.Plain}, "me", "wrong")
+	if err == nil || !strings.Contains(err.Error(), ErrAuth.Error()) {
+		t.Errorf("err %v", err)
+	}
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, r := range s {
+		n = n*10 + int(r-'0')
+	}
+	return n
+}

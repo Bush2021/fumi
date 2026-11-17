@@ -1,0 +1,402 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+// reader is the thread open beside the list.
+type reader struct {
+	thread  int64
+	mailbox int64 // the mailbox it was opened from, 0 for a search
+	loaded  bool
+	msgs    []store.Message
+	bodies  map[int64]store.Body
+	open    map[int64]bool   // the messages shown whole
+	fetch   map[int64]bool   // bodies being fetched
+	errs    map[int64]string // why a body did not come
+	remote  map[int64]bool   // messages whose remote images the user asked for
+	docs    map[docKey]mailmime.Document
+	getting map[string]bool // attachments being fetched, by message and part
+}
+
+type docKey struct {
+	msg    int64
+	dark   bool
+	remote bool
+}
+
+func (r *reader) init() {
+	r.bodies, r.open, r.fetch, r.errs = map[int64]store.Body{}, map[int64]bool{}, map[int64]bool{}, map[int64]string{}
+	r.remote, r.docs, r.getting = map[int64]bool{}, map[docKey]mailmime.Document{}, map[string]bool{}
+}
+
+func (r *reader) close() {
+	*r = reader{}
+	r.init()
+}
+
+// set shows a thread's messages as the cache has them now.
+func (r *reader) set(msgs []store.Message, bodies map[int64]store.Body) {
+	first := !r.loaded
+	r.msgs, r.loaded = msgs, true
+	for id, b := range bodies {
+		r.bodies[id] = b
+		delete(r.fetch, id)
+	}
+	if first {
+		// The latest message, and those not read, open.
+		for i, m := range msgs {
+			if i == len(msgs)-1 || m.Flags&store.Seen == 0 {
+				r.open[m.ID] = true
+			}
+		}
+	}
+}
+
+func (a *App) loadThread(thread, mailbox int64) ([]store.Message, map[int64]store.Body) {
+	msgs, err := a.store.ThreadMessages(thread, mailbox)
+	if err != nil {
+		log.Printf("thread: %v", err)
+	}
+	bodies := map[int64]store.Body{}
+	for _, m := range msgs {
+		if !m.HasBody {
+			continue
+		}
+		if b, ok, err := a.store.Body(m.ID); err == nil && ok {
+			bodies[m.ID] = b
+		}
+	}
+	return msgs, bodies
+}
+
+// openThread shows a thread in the reader.
+func (a *App) openThread(thread, mailbox int64) {
+	a.reader.close()
+	a.reader.thread, a.reader.mailbox = thread, mailbox
+	go func() {
+		msgs, bodies := a.loadThread(thread, mailbox)
+		a.update(func() {
+			if a.reader.thread == thread {
+				a.reader.set(msgs, bodies)
+			}
+		})
+	}()
+}
+
+func (a *App) readerPane(c *ui.Context) {
+	r := &a.reader
+	t := c.Theme()
+	if r.thread == 0 {
+		kit.Empty(c, iconMailOpen, "选一封邮件来读", "", nil)
+		return
+	}
+	if !r.loaded {
+		ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c).Label("正在载入") })
+		return
+	}
+	if len(r.msgs) == 0 {
+		kit.Empty(c, iconMailOpen, "这封邮件已经不在了", "它可能在别的设备上被移走或删除了。", nil)
+		return
+	}
+	ui.Scroll(c.Key(r.thread)).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Text(c, subject(r.msgs[0].Subject)).FontSize(20).FontWeight(600).Selectable().Margin(4, 0, 12, 0).Transition(kit.PageEnter)
+			ui.Column(c).FillWidth().Gap(1).Dividers(1, t.Border).Children(func() {
+				for i, m := range r.msgs {
+					a.messageView(c, m, len(r.msgs) == 1 || i == len(r.msgs)-1)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
+	r := &a.reader
+	t := c.Theme()
+	open := r.open[m.ID] || len(r.msgs) == 1
+	ui.Column(c.Key(m.ID)).FillWidth().Padding(12, 0).Gap(12).Children(func() {
+		head := ui.Row(c).Gap(12).AlignItems(ui.Start)
+		if len(r.msgs) > 1 {
+			head.Cursor(ui.CursorPointer).Focusable().Label(m.From.Label())
+		}
+		head.Children(func() {
+			ui.Avatar(c, m.From.Label(), nil).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
+					ui.Text(c, m.From.Label()).FontWeight(600).SingleLine().Shrink(0).MaxWidth(320)
+					if m.From.Name != "" {
+						kit.Muted(c, m.From.Addr).SingleLine().MinWidth(0)
+					}
+				})
+				if open {
+					line := "发给 " + addressList(m.Recipients.To)
+					if len(m.Recipients.Cc) > 0 {
+						line += "，抄送 " + addressList(m.Recipients.Cc)
+					}
+					kit.Muted(c, line).MaxLines(2)
+				} else {
+					kit.Muted(c, m.Snippet+" ").SingleLine()
+				}
+			})
+			kit.Figure(kit.Muted(c, longDate(m.Date))).Shrink(0)
+		})
+		if len(r.msgs) > 1 && (head.Clicked() || head.Shortcut(0, ui.KeyEnter)) {
+			r.open[m.ID] = !r.open[m.ID]
+		}
+		if open {
+			ui.Column(c).FillWidth().PaddingStart(44).Gap(12).Children(func() {
+				a.body(c, m)
+				a.attachments(c, m)
+			})
+		}
+		_ = t
+	})
+}
+
+func (a *App) body(c *ui.Context, m store.Message) {
+	r := &a.reader
+	t := c.Theme()
+	b, ok := r.bodies[m.ID]
+	if !ok {
+		if msg := r.errs[m.ID]; msg != "" {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "正文没能载入："+msg).TextColor(t.Danger).Selectable().Grow(1)
+				if ui.Button(c, "重试").Clicked() {
+					delete(r.errs, m.ID)
+				}
+			})
+			return
+		}
+		a.fetchBody(m)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Spinner(c)
+			kit.Muted(c, "正在载入正文")
+		})
+		return
+	}
+	if b.HTML != "" {
+		a.htmlBody(c, m, b)
+		return
+	}
+	plain := b.Text
+	flowed := m.Structure.Text != nil && m.Structure.Text.Flowed
+	if strings.TrimSpace(plain) == "" {
+		kit.Muted(c, "（没有正文）")
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Selectable().Children(func() {
+		for _, blk := range mailmime.Blocks(plain, flowed) {
+			if blk.Depth == 0 {
+				linkified(c, blk.Text)
+				continue
+			}
+			ui.Column(c).BorderWidth(0, 0, 0, 2).BorderColor(t.Border).PaddingStart(12).
+				MarginStart(float32(12*(blk.Depth-1))).TextColor(t.TextMuted).Children(func() { linkified(c, blk.Text) })
+		}
+	})
+}
+
+// links finds the addresses of web pages in plain text.
+var links = regexp.MustCompile("https?://[^\\s<>\"'（）【】「」，。]+")
+
+// linkified shows plain text with its web addresses as links.
+func linkified(c *ui.Context, text string) {
+	spans := links.FindAllStringIndex(text, -1)
+	if len(spans) == 0 {
+		ui.Text(c, text)
+		return
+	}
+	ui.RichText(c).Children(func() {
+		at := 0
+		for _, s := range spans {
+			url := strings.TrimRight(text[s[0]:s[1]], ".,;:!?)]")
+			if s[0] > at {
+				ui.Text(c, text[at:s[0]])
+			}
+			kit.Link(c, url, url)
+			at = s[0] + len(url)
+		}
+		if at < len(text) {
+			ui.Text(c, text[at:])
+		}
+	})
+}
+
+// fetchBody asks the account's engine for a body the cache lacks; the
+// cache's change brings it to the reader.
+func (a *App) fetchBody(m store.Message) {
+	r := &a.reader
+	if r.fetch[m.ID] {
+		return
+	}
+	e := a.engine(m.Account)
+	if e == nil {
+		return
+	}
+	r.fetch[m.ID] = true
+	thread := r.thread
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		err := e.FetchBody(ctx, m)
+		if err == nil {
+			return
+		}
+		a.update(func() {
+			if r.thread == thread {
+				delete(r.fetch, m.ID)
+				r.errs[m.ID] = errorText(err)
+			}
+		})
+	}()
+}
+
+func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
+	r := &a.reader
+	t := c.Theme()
+	remote := r.remote[m.ID] || slices.Contains(a.settings.RemoteFrom, m.From.Addr)
+	key := docKey{m.ID, t.Dark, remote}
+	doc, ok := r.docs[key]
+	if !ok {
+		link := t.Accent
+		if t.Dark {
+			link = t.Accent.Mix(ui.Hex("#ffffff"), .45)
+		}
+		doc = mailmime.Prepare(b.HTML, mailmime.Options{
+			CIDBase: "cid/",
+			Remote:  remote,
+			Theme:   mailmime.Theme{Text: css(t.Text), Link: css(link), Quote: css(t.TextMuted.Alpha(.4))},
+		})
+		r.docs[key] = doc
+	}
+	if doc.Remote > 0 && !remote {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(t.Radius).Background(t.Surface).Children(func() {
+			ui.Icon(c, iconImage).TextColor(t.TextMuted)
+			kit.Muted(c, "远程图片没有显示：打开它们会让发件人知道你读了这封信。").Grow(1)
+			if ui.Button(c, "显示图片").Clicked() {
+				r.remote[m.ID] = true
+			}
+			if m.From.Addr != "" && ui.Button(c, "总是显示此发件人的图片").Clicked() {
+				a.settings.RemoteFrom = append(a.settings.RemoteFrom, m.From.Addr)
+				a.saveSettings()
+			}
+		})
+	}
+	slot := a.web.acquire(m.ID)
+	if slot == nil {
+		a.makeWebView()
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Spinner(c)
+			kit.Muted(c, "正在准备显示")
+		})
+		return
+	}
+	slot.show(doc.HTML, fmt.Sprintf("fumi://localhost/m%d/", m.ID))
+	el := ui.WebView(c, slot.view).AlignSelf(ui.Stretch).Height(max(slot.height, 48))
+	if doc.Styled {
+		// The sender's colors, on the white they chose them for.
+		el.Background(ui.Hex("#ffffff")).Radius(kit.PanelRadius).Padding(12)
+	}
+}
+
+func (a *App) attachments(c *ui.Context, m store.Message) {
+	r := &a.reader
+	if len(m.Structure.Attachments) == 0 {
+		return
+	}
+	ui.Row(c).Wrap().Gap(8).Children(func() {
+		for i, p := range m.Structure.Attachments {
+			name := p.Name
+			if name == "" {
+				name = "附件 " + fmt.Sprint(i+1)
+			}
+			key := fmt.Sprintf("%d/%v", m.ID, p.Path)
+			btn := ui.Button(c.Key(key), "").Label("打开 "+name).Tooltip(name).Disabled(r.getting[key])
+			btn.Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if r.getting[key] {
+						ui.Spinner(c)
+					} else {
+						ui.Icon(c, iconPaperclip)
+					}
+					ui.Text(c, name).SingleLine().MaxWidth(220)
+					kit.Muted(c, size(p.Size))
+				})
+			})
+			if btn.Clicked() {
+				a.openAttachment(m, p, key, name)
+			}
+		}
+	})
+}
+
+// openAttachment fetches an attachment into the cache and opens it with
+// the app the system has for it.
+func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string) {
+	r := &a.reader
+	e := a.engine(m.Account)
+	if e == nil {
+		return
+	}
+	r.getting[key] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		data, err := e.FetchPart(ctx, m, p)
+		path := ""
+		if err == nil {
+			dir := filepath.Join(a.cacheDir, "attachments", fmt.Sprint(m.ID))
+			path = filepath.Join(dir, safeName(name))
+			if err = os.MkdirAll(dir, 0o700); err == nil {
+				err = os.WriteFile(path, data, 0o600)
+			}
+		}
+		a.update(func() {
+			delete(r.getting, key)
+			if err == nil {
+				err = mygo.Shell.OpenPath(path)
+			}
+			if err != nil {
+				a.notice = "附件没能打开：" + errorText(err)
+			}
+		})
+	}()
+}
+
+// safeName is a file name from a message, without what would lead it out
+// of its folder or that Windows refuses.
+func safeName(name string) string {
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune("<>:\"/\\|?*", r) {
+			return '_'
+		}
+		return r
+	}, name)
+	if name == "" || name == "." || name == ".." {
+		name = "attachment"
+	}
+	return name
+}
+
+func (a *App) saveSettings() {
+	if err := a.settings.Save(); err != nil {
+		log.Printf("settings: %v", err)
+	}
+}

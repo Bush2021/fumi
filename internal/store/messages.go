@@ -1,0 +1,330 @@
+package store
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/ncruces/go-sqlite3"
+
+	"github.com/Bush2021/fumi/internal/mailmime"
+)
+
+// Flags are a message's IMAP system flags.
+type Flags uint8
+
+const (
+	Seen Flags = 1 << iota
+	Flagged
+	Answered
+	Draft
+	Deleted
+)
+
+// Address is a sender or a recipient.
+type Address struct {
+	Name, Addr string
+}
+
+// Label is the name to show, or the address without one.
+func (a Address) Label() string {
+	if a.Name != "" {
+		return a.Name
+	}
+	return a.Addr
+}
+
+// Recipients are a message's To and Cc.
+type Recipients struct {
+	To, Cc, ReplyTo []Address
+}
+
+// Message is what the cache keeps of a message in a mailbox. The same
+// message in two mailboxes is two of them, with one MessageID.
+type Message struct {
+	ID         int64
+	Account    string
+	Mailbox    int64
+	UID        uint32
+	MessageID  string // without angle brackets; empty when it has none
+	Thread     int64
+	Date       time.Time
+	Subject    string
+	From       Address
+	Recipients Recipients
+	InReplyTo  string
+	References []string
+	Flags      Flags
+	Size       uint32
+	Structure  mailmime.Structure
+	Snippet    string
+	HasBody    bool
+	// ListUnsubscribe is the List-Unsubscribe header of a mailing list's
+	// message.
+	ListUnsubscribe string
+}
+
+// AddMessages adds messages to their mailboxes, joining each to the
+// thread of the messages it refers to or that refer to it. A message whose
+// mailbox and UID the cache has replaces it.
+func (s *Store) AddMessages(msgs []Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	err := s.tx(func(c *conn) error {
+		for i := range msgs {
+			if err := addMessage(c, &msgs[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.changed(Change{Account: msgs[0].Account, Mailboxes: mailboxesOf(msgs)})
+	}
+	return err
+}
+
+func mailboxesOf(msgs []Message) []int64 {
+	var ids []int64
+	for _, m := range msgs {
+		if len(ids) == 0 || ids[len(ids)-1] != m.Mailbox {
+			ids = append(ids, m.Mailbox)
+		}
+	}
+	return ids
+}
+
+func addMessage(c *conn, m *Message) error {
+	ids := make([]string, 0, len(m.References)+2)
+	seen := map[string]bool{}
+	for _, id := range append([]string{m.MessageID, m.InReplyTo}, m.References...) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	args := append([]any{m.Account}, anys(ids)...)
+	var threads []int64
+	err := c.queryLocked("SELECT DISTINCT thread FROM thread_ids WHERE account = ? AND message_id IN ("+placeholders(len(ids))+") ORDER BY thread",
+		args, func(st *sqlite3.Stmt) { threads = append(threads, st.ColumnInt64(0)) })
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(threads) == 0:
+		if err := c.exec("UPDATE meta SET value = value + 1 WHERE key = 'thread'"); err != nil {
+			return err
+		}
+		if err := c.queryLocked("SELECT value FROM meta WHERE key = 'thread'", nil, func(st *sqlite3.Stmt) { m.Thread = st.ColumnInt64(0) }); err != nil {
+			return err
+		}
+	default:
+		m.Thread = threads[0]
+		if others := threads[1:]; len(others) > 0 {
+			args := append([]any{m.Thread}, anys(others)...)
+			if err := c.exec("UPDATE messages SET thread = ? WHERE thread IN ("+placeholders(len(others))+")", args...); err != nil {
+				return err
+			}
+			if err := c.exec("UPDATE thread_ids SET thread = ? WHERE thread IN ("+placeholders(len(others))+")", args...); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range ids {
+		if err := c.exec("INSERT OR IGNORE INTO thread_ids VALUES (?, ?, ?)", m.Account, id, m.Thread); err != nil {
+			return err
+		}
+	}
+	// A delete of its own, so that the triggers and the cascades run.
+	if err := c.exec("DELETE FROM messages WHERE mailbox = ? AND uid = ?", m.Mailbox, m.UID); err != nil {
+		return err
+	}
+	rcpt, _ := json.Marshal(m.Recipients)
+	structure, _ := json.Marshal(m.Structure)
+	err = c.exec(`INSERT INTO messages (account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr,
+		recipients, in_reply_to, refs, flags, size, structure, attachments, snippet, has_body, list_unsubscribe)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.Account, m.Mailbox, m.UID, m.MessageID, m.Thread, m.Date.Unix(), m.Subject, m.From.Name, m.From.Addr,
+		string(rcpt), m.InReplyTo, strings.Join(m.References, " "), int64(m.Flags), m.Size, string(structure),
+		len(m.Structure.Attachments) > 0, m.Snippet, m.HasBody, m.ListUnsubscribe)
+	if err != nil {
+		return err
+	}
+	m.ID = c.db.LastInsertRowID()
+	return c.exec("INSERT INTO search (rowid, subject, people, body) VALUES (?, ?, ?, ?)",
+		m.ID, indexText(m.Subject), indexText(people(m)), indexText(m.Snippet))
+}
+
+func people(m *Message) string {
+	var b strings.Builder
+	add := func(a Address) { b.WriteString(a.Name + " " + a.Addr + " ") }
+	add(m.From)
+	for _, a := range m.Recipients.To {
+		add(a)
+	}
+	for _, a := range m.Recipients.Cc {
+		add(a)
+	}
+	return b.String()
+}
+
+func anys[T any](v []T) []any {
+	out := make([]any, len(v))
+	for i := range v {
+		out[i] = v[i]
+	}
+	return out
+}
+
+// UIDs returns the UIDs the cache has of a mailbox, in ascending order.
+func (s *Store) UIDs(mailbox int64) ([]uint32, error) {
+	var uids []uint32
+	err := s.r.query("SELECT uid FROM messages WHERE mailbox = ? ORDER BY uid", []any{mailbox},
+		func(st *sqlite3.Stmt) { uids = append(uids, uint32(st.ColumnInt64(0))) })
+	return uids, err
+}
+
+// SetFlags gives messages of a mailbox, by UID, the flags they have now.
+func (s *Store) SetFlags(account string, mailbox int64, flags map[uint32]Flags) error {
+	if len(flags) == 0 {
+		return nil
+	}
+	changed := 0
+	err := s.tx(func(c *conn) error {
+		for uid, f := range flags {
+			if err := c.exec("UPDATE messages SET flags = ? WHERE mailbox = ? AND uid = ? AND flags != ?", int64(f), mailbox, uid, int64(f)); err != nil {
+				return err
+			}
+			changed += int(c.db.Changes())
+		}
+		return nil
+	})
+	if err == nil && changed > 0 {
+		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})
+	}
+	return err
+}
+
+// RemoveUIDs removes messages from a mailbox, as the server expunged them.
+func (s *Store) RemoveUIDs(account string, mailbox int64, uids []uint32) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	err := s.tx(func(c *conn) error {
+		for _, uid := range uids {
+			if err := c.exec("DELETE FROM messages WHERE mailbox = ? AND uid = ?", mailbox, uid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})
+	}
+	return err
+}
+
+// Inline is a part an HTML body refers to by its Content-ID.
+type Inline struct {
+	CID, Type string
+	Data      []byte
+}
+
+// Body is a message's text, as fetched.
+type Body struct {
+	Text, HTML string
+}
+
+// SaveBody keeps the text of a message and the images its HTML shows, and
+// indexes its words. snippet replaces the one the list shows.
+func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snippet, words string) error {
+	var mailbox int64
+	err := s.tx(func(c *conn) error {
+		if err := c.exec("INSERT OR REPLACE INTO bodies VALUES (?, ?, ?)", id, b.Text, b.HTML); err != nil {
+			return err
+		}
+		for _, p := range inline {
+			if err := c.exec("INSERT OR REPLACE INTO inline_parts VALUES (?, ?, ?, ?)", id, p.CID, p.Type, p.Data); err != nil {
+				return err
+			}
+		}
+		if err := c.exec("UPDATE messages SET has_body = 1, snippet = ? WHERE id = ?", snippet, id); err != nil {
+			return err
+		}
+		var m Message
+		var rcpt string
+		err := c.queryLocked("SELECT mailbox, subject, from_name, from_addr, recipients FROM messages WHERE id = ?", []any{id}, func(st *sqlite3.Stmt) {
+			mailbox = st.ColumnInt64(0)
+			m.Subject, m.From.Name, m.From.Addr, rcpt = st.ColumnText(1), st.ColumnText(2), st.ColumnText(3), st.ColumnText(4)
+		})
+		if err != nil {
+			return err
+		}
+		json.Unmarshal([]byte(rcpt), &m.Recipients)
+		if err := c.exec("DELETE FROM search WHERE rowid = ?", id); err != nil {
+			return err
+		}
+		return c.exec("INSERT INTO search (rowid, subject, people, body) VALUES (?, ?, ?, ?)",
+			id, indexText(m.Subject), indexText(people(&m)), indexText(words))
+	})
+	if err == nil {
+		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})
+	}
+	return err
+}
+
+// Body returns a message's text, false when it has not been fetched.
+func (s *Store) Body(id int64) (Body, bool, error) {
+	var b Body
+	ok := false
+	err := s.r.query("SELECT text, html FROM bodies WHERE message = ?", []any{id}, func(st *sqlite3.Stmt) {
+		b.Text, b.HTML, ok = st.ColumnText(0), st.ColumnText(1), true
+	})
+	return b, ok, err
+}
+
+// InlinePart returns the type and the bytes of a part a message's HTML
+// refers to by its Content-ID.
+func (s *Store) InlinePart(id int64, cid string) (string, []byte, bool) {
+	var typ string
+	var data []byte
+	ok := false
+	s.r.query("SELECT type, data FROM inline_parts WHERE message = ? AND cid = ?", []any{id, cid}, func(st *sqlite3.Stmt) {
+		typ, data, ok = st.ColumnText(0), st.ColumnBlob(1, nil), true
+	})
+	return typ, data, ok
+}
+
+const messageColumns = "id, account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr, recipients, " +
+	"in_reply_to, refs, flags, size, structure, snippet, has_body, list_unsubscribe"
+
+func scanMessage(st *sqlite3.Stmt) Message {
+	m := Message{
+		ID: st.ColumnInt64(0), Account: st.ColumnText(1), Mailbox: st.ColumnInt64(2), UID: uint32(st.ColumnInt64(3)),
+		MessageID: st.ColumnText(4), Thread: st.ColumnInt64(5), Date: time.Unix(st.ColumnInt64(6), 0),
+		Subject: st.ColumnText(7), From: Address{st.ColumnText(8), st.ColumnText(9)},
+		InReplyTo: st.ColumnText(11), References: strings.Fields(st.ColumnText(12)), Flags: Flags(st.ColumnInt64(13)),
+		Size: uint32(st.ColumnInt64(14)), Snippet: st.ColumnText(16), HasBody: st.ColumnBool(17), ListUnsubscribe: st.ColumnText(18),
+	}
+	json.Unmarshal(st.ColumnRawText(10), &m.Recipients)
+	json.Unmarshal(st.ColumnRawText(15), &m.Structure)
+	return m
+}
+
+// Message returns a message by its ID.
+func (s *Store) Message(id int64) (Message, bool, error) {
+	var m Message
+	ok := false
+	err := s.r.query("SELECT "+messageColumns+" FROM messages WHERE id = ?", []any{id}, func(st *sqlite3.Stmt) { m, ok = scanMessage(st), true })
+	return m, ok, err
+}
+
+// WithoutBodies returns the messages of a mailbox since a time whose bodies
+// have not been fetched, newest first.
+func (s *Store) WithoutBodies(mailbox int64, since time.Time, limit int) ([]Message, error) {
+	var msgs []Message
+	err := s.r.query("SELECT "+messageColumns+" FROM messages WHERE mailbox = ? AND has_body = 0 AND date >= ? ORDER BY date DESC LIMIT ?",
+		[]any{mailbox, since.Unix(), limit}, func(st *sqlite3.Stmt) { msgs = append(msgs, scanMessage(st)) })
+	return msgs, err
+}

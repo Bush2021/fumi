@@ -1,0 +1,122 @@
+package store
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestThreadsJoinByReferences(t *testing.T) {
+	s := open(t)
+	boxes, err := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Sent", Role: RoleSent}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox, sent := boxes[0].ID, boxes[1].ID
+	day := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	// The reply arrives before what it answers: they join when it comes.
+	msgs := []Message{
+		{Account: "a", Mailbox: inbox, UID: 2, MessageID: "c@x", References: []string{"a@x", "b@x"}, Date: day.Add(2 * time.Hour), Subject: "Re: 周报", From: Address{"Bo", "bo@x"}},
+		{Account: "a", Mailbox: inbox, UID: 3, MessageID: "z@x", Date: day.Add(3 * time.Hour), Subject: "Other", From: Address{"Cy", "cy@x"}, Flags: Seen},
+	}
+	if err := s.AddMessages(msgs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: inbox, UID: 1, MessageID: "a@x", Date: day, Subject: "周报", From: Address{"Ada", "ada@x"}, Flags: Seen},
+		{Account: "a", Mailbox: sent, UID: 1, MessageID: "b@x", InReplyTo: "a@x", Date: day.Add(time.Hour), Subject: "Re: 周报", From: Address{"Me", "me@x"}, Flags: Seen},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	threads, err := s.Threads(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(threads) != 2 {
+		t.Fatalf("threads %v", threads)
+	}
+	rows, err := s.ThreadRows("a", inbox, threads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rows[threads[1]]
+	if r.Count != 3 || !r.Unread || r.Subject != "周报" || !slices.Equal(r.Senders, []string{"Ada", "", "Bo"}) {
+		t.Errorf("row %+v", r)
+	}
+	if rows[threads[0]].Unread {
+		t.Error("a read thread shows unread")
+	}
+	got, err := s.ThreadMessages(threads[1], inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].MessageID != "a@x" || got[2].MessageID != "c@x" {
+		t.Errorf("messages %v", got)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	inbox := boxes[0].ID
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: inbox, UID: 1, MessageID: "1", Subject: "本周周报内容", From: Address{"Ada Lovelace", "ada@x"}},
+		{Account: "a", Mailbox: inbox, UID: 2, MessageID: "2", Subject: "Quarterly report", From: Address{"Bo", "bo@x"}, Flags: Seen},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := s.WithoutBodies(inbox, time.Time{}, 10)
+	for _, m := range msgs {
+		if m.UID == 2 {
+			if err := s.SaveBody("a", m.ID, Body{Text: "numbers"}, nil, "numbers", "the 销售额 numbers"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for q, want := range map[string]int{
+		"周报": 1, "周": 1, "周报内": 1, "报告": 0, "quart": 1, "from:ada": 1, "销售": 1, "numbers": 1,
+		"is:unread": 1, "subject:report": 1, "lovelace 周报": 1, "lovelace report": 0,
+	} {
+		got, err := s.Search("a", ParseQuery(q), 10)
+		if err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if len(got) != want {
+			t.Errorf("%q found %d threads, want %d (%q)", q, len(got), want, ParseQuery(q).Match)
+		}
+	}
+}
+
+func TestRemoveAndFlags(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	inbox := boxes[0].ID
+	s.AddMessages([]Message{{Account: "a", Mailbox: inbox, UID: 5, MessageID: "m", Subject: "x"}})
+	if err := s.SetFlags("a", inbox, map[uint32]Flags{5: Seen | Flagged}); err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ = s.Mailboxes("a")
+	if boxes[0].Unread != 0 {
+		t.Errorf("unread %d", boxes[0].Unread)
+	}
+	if err := s.RemoveUIDs("a", inbox, []uint32{5}); err != nil {
+		t.Fatal(err)
+	}
+	if uids, _ := s.UIDs(inbox); len(uids) != 0 {
+		t.Errorf("uids %v", uids)
+	}
+	if got, _ := s.Search("a", ParseQuery("x"), 10); len(got) != 0 {
+		t.Errorf("a removed message is found: %v", got)
+	}
+}

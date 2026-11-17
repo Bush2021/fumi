@@ -1,0 +1,48 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+// Settings are the user's choices that are not of an account, in
+// settings.json.
+type Settings struct {
+	path string
+	// Theme is "system", "light" or "dark".
+	Theme string
+	// ListWidth is the width of the list of threads beside the reader.
+	ListWidth float32
+	// RemoteFrom are the senders whose remote images load without asking.
+	RemoteFrom []string
+}
+
+// LoadSettings reads the settings in dir, the defaults when there are none.
+func LoadSettings(dir string) (*Settings, error) {
+	s := &Settings{path: filepath.Join(dir, "settings.json"), Theme: "system", ListWidth: 380}
+	b, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	return s, json.Unmarshal(b, s)
+}
+
+func (s *Settings) Save() error {
+	b, err := json.MarshalIndent(s, "", "\t")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

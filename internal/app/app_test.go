@@ -1,0 +1,173 @@
+package app
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+// harness is an app over a cache of made-up mail, whose main thread is the
+// test's.
+type harness struct {
+	*App
+	queue chan func()
+	tt    *ui.Tester
+}
+
+func newHarness(t *testing.T, dark bool) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "mail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	accounts, _ := config.Load(dir)
+	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
+	settings, _ := config.LoadSettings(dir)
+	h := &harness{queue: make(chan func(), 256)}
+	h.App = newApp(st, accounts, settings, dir)
+	h.post = func(fn func()) { h.queue <- fn }
+	seed(t, st)
+	h.reload()
+	h.tt = ui.NewTesterWith(h.view, 1280, 800, ui.TesterOptions{Dark: dark})
+	h.tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+	h.settle()
+	return h
+}
+
+// settle runs what the goroutines post until they post no more, and the
+// frames that follows.
+func (h *harness) settle() {
+	for {
+		h.tt.Frame()
+		select {
+		case fn := <-h.queue:
+			fn()
+		case <-time.After(300 * time.Millisecond):
+			h.tt.Advance(time.Second)
+			h.tt.Frame()
+			return
+		}
+	}
+}
+
+func seed(t *testing.T, st *store.Store) {
+	boxes, err := st.SetMailboxes("a", []store.Mailbox{
+		{Name: "INBOX", Role: store.RoleInbox}, {Name: "Sent", Role: store.RoleSent}, {Name: "Archive", Role: store.RoleArchive},
+		{Name: "Trash", Role: store.RoleTrash}, {Name: "Projects", Delim: "/"}, {Name: "Projects/Fumi", Delim: "/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := map[string]int64{}
+	for _, b := range boxes {
+		id[b.Name] = b.ID
+	}
+	now := time.Now()
+	msg := func(box string, uid uint32, mid, subj, name, addr, snippet string, ago time.Duration, f store.Flags, refs ...string) store.Message {
+		return store.Message{Account: "a", Mailbox: id[box], UID: uid, MessageID: mid, Subject: subj, From: store.Address{Name: name, Addr: addr},
+			Recipients: store.Recipients{To: []store.Address{{Name: "Kaede", Addr: "me@kaede.dev"}}}, Date: now.Add(-ago), Flags: f,
+			Snippet: snippet, References: refs, Structure: mailmime.Structure{Text: &mailmime.Part{Path: []int{1}, Type: "text/plain"}}}
+	}
+	msgs := []store.Message{
+		msg("INBOX", 1, "w1", "本周周报", "林晓", "lin@example.com", "这周完成了同步引擎和缓存，下周开始做界面。", 50*time.Hour, store.Seen),
+		msg("Sent", 1, "w2", "Re: 本周周报", "Kaede", "me@kaede.dev", "收到，界面部分我来看。", 49*time.Hour, store.Seen, "w1"),
+		msg("INBOX", 2, "w3", "Re: 本周周报", "林晓", "lin@example.com", "好的，那我先把搜索的中文分词做完。", 3*time.Hour, 0, "w1", "w2"),
+		msg("INBOX", 3, "g1", "[Bush2021/fumi] Add the reader (#12)", "GitHub", "notifications@github.com", "@kaede requested your review on this pull request.", 30*time.Minute, 0),
+		msg("INBOX", 4, "n1", "Your November invoice", "Fastmail", "billing@fastmail.com", "Thanks for using Fastmail. Your invoice for November is attached.", 26*time.Hour, store.Seen|store.Flagged),
+		msg("INBOX", 5, "n2", "Weekly digest: Go 1.27.4 released", "Golang Weekly", "peter@golangweekly.com", "Go 1.27.4 fixes security issues in net/http and crypto/tls.", 8*24*time.Hour, store.Seen),
+	}
+	msgs[4].Structure.Attachments = []mailmime.Part{{Path: []int{2}, Type: "application/pdf", Name: "invoice-2026-11.pdf", Size: 48213}}
+	if err := st.AddMessages(msgs); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := st.WithoutBodies(id["INBOX"], time.Time{}, 100)
+	sent, _ := st.WithoutBodies(id["Sent"], time.Time{}, 100)
+	bodies := map[string]string{
+		"w1": "大家好，\n\n这周完成了同步引擎和缓存，下周开始做界面。详细记录见 https://example.com/notes/42 。\n\n林晓",
+		"w2": "收到，界面部分我来看。\n\n> 这周完成了同步引擎和缓存，下周开始做界面。",
+		"w3": "好的，那我先把搜索的中文分词做完。\n\n> 收到，界面部分我来看。\n>> 这周完成了同步引擎和缓存。",
+	}
+	for _, m := range append(all, sent...) {
+		if text, ok := bodies[m.MessageID]; ok {
+			if err := st.SaveBody("a", m.ID, store.Body{Text: text}, nil, m.Snippet, text); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func (h *harness) shot(t *testing.T, name string) {
+	dir := os.Getenv("FUMI_SHOTS")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	png.Encode(f, h.tt.Image())
+}
+
+func TestMailbox(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		h := newHarness(t, dark)
+		suffix := "-light"
+		if dark {
+			suffix = "-dark"
+		}
+		if !h.tt.HasText("收件箱") || !h.tt.HasText("林晓, 我") {
+			t.Fatalf("texts %q", h.tt.Texts())
+		}
+		h.shot(t, "inbox"+suffix)
+		if err := h.tt.Click("林晓, 我"); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+		if !h.tt.HasText("好的，那我先把搜索的中文分词做完。") {
+			t.Fatalf("the thread did not open: %q", h.tt.Texts())
+		}
+		h.shot(t, "thread"+suffix)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	h := newHarness(t, false)
+	if err := h.tt.Click("搜索邮件"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Type("发票 OR invoice")
+	h.tt.Advance(time.Second)
+	h.settle()
+	h.tt.Type("")
+	h.App.typed = "invoice"
+	h.App.typedAt = time.Time{}
+	h.settle()
+	if !h.tt.HasText("Your November invoice") || h.tt.HasText("本周周报") {
+		t.Fatalf("results %q", h.tt.Texts())
+	}
+	h.shot(t, "search")
+}
+
+func TestSettings(t *testing.T) {
+	h := newHarness(t, false)
+	h.nav = navSettings
+	h.settle()
+	if !h.tt.HasText("me@kaede.dev") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	h.shot(t, "settings")
+	h.form.start()
+	h.settle()
+	h.shot(t, "add-account")
+}

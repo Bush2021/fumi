@@ -1,0 +1,142 @@
+package store
+
+import (
+	"strings"
+
+	"github.com/ncruces/go-sqlite3"
+)
+
+// Roles of special mailboxes, from their SPECIAL-USE attributes or their
+// names.
+const (
+	RoleInbox   = "inbox"
+	RoleDrafts  = "drafts"
+	RoleSent    = "sent"
+	RoleArchive = "archive"
+	RoleJunk    = "junk"
+	RoleTrash   = "trash"
+	RoleAll     = "all"
+	RoleFlagged = "flagged"
+)
+
+// Mailbox is a folder of an account.
+type Mailbox struct {
+	ID          int64
+	Account     string
+	Name        string // the server's, with its delimiter
+	Delim       string
+	Role        string
+	NoSelect    bool // a folder that holds only other folders
+	UIDValidity uint32
+	UIDNext     uint32
+	ModSeq      uint64
+	Unread      int // computed by Mailboxes
+}
+
+// Leaf is the mailbox's own name, after its parents'.
+func (m Mailbox) Leaf() string {
+	if m.Delim == "" {
+		return m.Name
+	}
+	return m.Name[strings.LastIndex(m.Name, m.Delim)+len(m.Delim):]
+}
+
+// Depth counts the mailbox's parents.
+func (m Mailbox) Depth() int {
+	if m.Delim == "" {
+		return 0
+	}
+	return strings.Count(m.Name, m.Delim)
+}
+
+// SetMailboxes makes an account's mailboxes those the server listed,
+// keeping the state of those it had, and returns them with their IDs.
+func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) {
+	err := s.tx(func(c *conn) error {
+		keep := map[string]bool{}
+		for i := range list {
+			m := &list[i]
+			keep[m.Name] = true
+			attrs := ""
+			if m.NoSelect {
+				attrs = "noselect"
+			}
+			if err := c.exec("INSERT INTO mailboxes (account, name, delim, role, attrs) VALUES (?, ?, ?, ?, ?) "+
+				"ON CONFLICT (account, name) DO UPDATE SET delim = excluded.delim, role = excluded.role, attrs = excluded.attrs",
+				account, m.Name, m.Delim, m.Role, attrs); err != nil {
+				return err
+			}
+		}
+		var gone []int64
+		err := c.queryLocked("SELECT id, name FROM mailboxes WHERE account = ?", []any{account}, func(st *sqlite3.Stmt) {
+			if !keep[st.ColumnText(1)] {
+				gone = append(gone, st.ColumnInt64(0))
+			}
+		})
+		if err != nil {
+			return err
+		}
+		for _, id := range gone {
+			if err := c.exec("DELETE FROM mailboxes WHERE id = ?", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.changed(Change{Account: account})
+	return s.Mailboxes(account)
+}
+
+// Mailboxes returns an account's mailboxes, with the count of their unread
+// messages.
+func (s *Store) Mailboxes(account string) ([]Mailbox, error) {
+	var list []Mailbox
+	err := s.r.query(`SELECT m.id, m.account, m.name, m.delim, m.role, m.attrs, m.uidvalidity, m.uidnext, m.modseq,
+		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0)
+		FROM mailboxes m WHERE m.account = ? ORDER BY m.name`, []any{account}, func(st *sqlite3.Stmt) {
+		list = append(list, Mailbox{
+			ID: st.ColumnInt64(0), Account: st.ColumnText(1), Name: st.ColumnText(2), Delim: st.ColumnText(3),
+			Role: st.ColumnText(4), NoSelect: st.ColumnText(5) == "noselect", UIDValidity: uint32(st.ColumnInt64(6)),
+			UIDNext: uint32(st.ColumnInt64(7)), ModSeq: uint64(st.ColumnInt64(8)), Unread: st.ColumnInt(9),
+		})
+	})
+	return list, err
+}
+
+// SetMailboxState keeps where a mailbox's sync got to.
+func (s *Store) SetMailboxState(id int64, uidValidity, uidNext uint32, modSeq uint64) error {
+	return s.tx(func(c *conn) error {
+		return c.exec("UPDATE mailboxes SET uidvalidity = ?, uidnext = ?, modseq = ? WHERE id = ?", uidValidity, uidNext, modSeq, id)
+	})
+}
+
+// ResetMailbox forgets a mailbox's messages, whose UIDs the server renumbered.
+func (s *Store) ResetMailbox(account string, id int64) error {
+	err := s.tx(func(c *conn) error {
+		if err := c.exec("DELETE FROM messages WHERE mailbox = ?", id); err != nil {
+			return err
+		}
+		return c.exec("UPDATE mailboxes SET uidvalidity = 0, uidnext = 0, modseq = 0 WHERE id = ?", id)
+	})
+	if err == nil {
+		s.changed(Change{Account: account, Mailboxes: []int64{id}})
+	}
+	return err
+}
+
+// RemoveAccount forgets everything of an account.
+func (s *Store) RemoveAccount(account string) error {
+	err := s.tx(func(c *conn) error {
+		if err := c.exec("DELETE FROM mailboxes WHERE account = ?", account); err != nil {
+			return err
+		}
+		return c.exec("DELETE FROM thread_ids WHERE account = ?", account)
+	})
+	if err == nil {
+		s.changed(Change{Account: account})
+	}
+	return err
+}

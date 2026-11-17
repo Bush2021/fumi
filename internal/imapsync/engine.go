@@ -1,0 +1,685 @@
+package imapsync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+const (
+	// batch is how many messages one FETCH of headers asks for: enough to
+	// keep the connection busy, few enough that the list fills as they come.
+	batch = 250
+	// recent is how far back bodies are fetched before they are opened.
+	recent = 30 * 24 * time.Hour
+	// maxInline is the largest image an HTML body refers to that is
+	// fetched with it.
+	maxInline = 2 << 20
+	// poll is how often mailboxes other than the inbox are synced, and the
+	// inbox of a server without IDLE.
+	poll = 5 * time.Minute
+	// idleRenew is shorter than the 29 minutes after which servers may
+	// drop an IDLE (RFC 2177).
+	idleRenew = 25 * time.Minute
+)
+
+// State is what an engine is doing.
+type State int
+
+const (
+	Connecting State = iota
+	Syncing
+	Ready   // in step with the server, waiting for news
+	Offline // the server cannot be reached; it tries again
+	Failed  // the server refused the account's sign-in
+)
+
+// Status is an engine's state, with the error that put it there.
+type Status struct {
+	State State
+	Err   error
+}
+
+// Config is what an engine needs of its account.
+type Config struct {
+	Account  config.Account
+	Password func() (string, error)
+	Store    *store.Store
+	// Metered tells a connection that counts the data, on which bodies are
+	// fetched only as they are opened.
+	Metered func() bool
+	// Status receives each change of state, on the engine's goroutine.
+	Status func(Status)
+}
+
+// Engine syncs one account. Run it on a goroutine of its own.
+type Engine struct {
+	cfg  Config
+	wake chan struct{}
+
+	mu        sync.Mutex
+	mailboxes map[int64]store.Mailbox
+	fetchConn *imapclient.Client // for the bodies the user opens
+	selected  string             // fetchConn's mailbox
+	fetchMu   sync.Mutex
+}
+
+func New(cfg Config) *Engine {
+	return &Engine{cfg: cfg, wake: make(chan struct{}, 1), mailboxes: map[int64]store.Mailbox{}}
+}
+
+// Wake syncs every mailbox now, and signs in again after a failure.
+func (e *Engine) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Engine) status(s State, err error) {
+	if e.cfg.Status != nil {
+		e.cfg.Status(Status{s, err})
+	}
+}
+
+func (e *Engine) dial(ctx context.Context, h *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
+	pw, err := e.cfg.Password()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrAuth, err)
+	}
+	a := e.cfg.Account
+	return dial(ctx, a.IMAP, a.Username, pw, h)
+}
+
+// Run syncs until ctx is done, connecting again after errors.
+func (e *Engine) Run(ctx context.Context) {
+	defer e.closeFetch()
+	wait := 5 * time.Second
+	for {
+		e.status(Connecting, nil)
+		err := e.session(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, ErrAuth) {
+			e.status(Failed, err)
+			// A refused password waits for the user to give another.
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.wake:
+				continue
+			}
+		}
+		log.Printf("imap %s: %v", e.cfg.Account.Label(), err)
+		e.status(Offline, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.wake:
+			wait = 5 * time.Second
+		case <-time.After(wait):
+			wait = min(wait*2, 5*time.Minute)
+		}
+	}
+}
+
+// session syncs over one connection until it fails.
+func (e *Engine) session(ctx context.Context) error {
+	c, err := e.dial(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	e.status(Syncing, nil)
+	boxes, err := e.listMailboxes(c)
+	if err != nil {
+		return err
+	}
+	if err := e.syncAll(ctx, c, boxes); err != nil {
+		return err
+	}
+	e.status(Ready, nil)
+
+	inboxChanged := make(chan struct{}, 1)
+	idleCtx, stopIdle := context.WithCancel(ctx)
+	defer stopIdle()
+	inbox, hasInbox := find(boxes, store.RoleInbox)
+	if hasInbox && c.Caps().Has(imap.CapIdle) {
+		go e.idle(idleCtx, inbox.Name, inboxChanged)
+	}
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			c.Logout().Wait()
+			return ctx.Err()
+		case <-c.Closed():
+			return errors.New("the server closed the connection")
+		case <-inboxChanged:
+			e.status(Syncing, nil)
+			if err := e.syncMailbox(ctx, c, inbox); err != nil {
+				return err
+			}
+			e.status(Ready, nil)
+		case <-e.wake:
+			e.status(Syncing, nil)
+			if boxes, err = e.listMailboxes(c); err != nil {
+				return err
+			}
+			if err := e.syncAll(ctx, c, boxes); err != nil {
+				return err
+			}
+			e.status(Ready, nil)
+		case <-ticker.C:
+			e.status(Syncing, nil)
+			if err := e.syncAll(ctx, c, boxes); err != nil {
+				return err
+			}
+			e.status(Ready, nil)
+		}
+	}
+}
+
+func find(boxes []store.Mailbox, role string) (store.Mailbox, bool) {
+	for _, b := range boxes {
+		if b.Role == role {
+			return b, true
+		}
+	}
+	return store.Mailbox{}, false
+}
+
+// listMailboxes lists the server's mailboxes into the cache.
+func (e *Engine) listMailboxes(c *imapclient.Client) ([]store.Mailbox, error) {
+	opts := &imap.ListOptions{}
+	if c.Caps().Has(imap.CapSpecialUse) {
+		opts.ReturnSpecialUse = true
+	}
+	list, err := c.List("", "*", opts).Collect()
+	if err != nil {
+		return nil, err
+	}
+	var boxes []store.Mailbox
+	inbox := false
+	for _, d := range list {
+		r := role(d)
+		if r == store.RoleInbox {
+			if inbox {
+				r = ""
+			}
+			inbox = true
+		}
+		delim := ""
+		if d.Delim != 0 {
+			delim = string(d.Delim)
+		}
+		noSelect := slices.Contains(d.Attrs, imap.MailboxAttrNoSelect) || slices.Contains(d.Attrs, imap.MailboxAttrNonExistent)
+		boxes = append(boxes, store.Mailbox{Name: d.Mailbox, Delim: delim, Role: r, NoSelect: noSelect})
+	}
+	boxes, err = e.cfg.Store.SetMailboxes(e.cfg.Account.ID, boxes)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	clear(e.mailboxes)
+	for _, b := range boxes {
+		e.mailboxes[b.ID] = b
+	}
+	e.mu.Unlock()
+	return boxes, nil
+}
+
+// order is the order mailboxes sync in: what the user reads first.
+var order = map[string]int{store.RoleInbox: 0, store.RoleSent: 1, store.RoleDrafts: 2, store.RoleArchive: 3, "": 4,
+	store.RoleFlagged: 5, store.RoleAll: 6, store.RoleJunk: 7, store.RoleTrash: 8}
+
+func (e *Engine) syncAll(ctx context.Context, c *imapclient.Client, boxes []store.Mailbox) error {
+	boxes = slices.Clone(boxes)
+	slices.SortStableFunc(boxes, func(a, b store.Mailbox) int { return order[a.Role] - order[b.Role] })
+	for _, b := range boxes {
+		if b.NoSelect {
+			continue
+		}
+		if err := e.syncMailbox(ctx, c, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncMailbox brings a mailbox of the cache in step with the server: the
+// messages that came, those that went, and the flags that changed.
+func (e *Engine) syncMailbox(ctx context.Context, c *imapclient.Client, b store.Mailbox) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The cache's state, which the mailbox given may be older than.
+	e.mu.Lock()
+	if cur, ok := e.mailboxes[b.ID]; ok {
+		b = cur
+	}
+	e.mu.Unlock()
+	condstore := c.Caps().Has(imap.CapCondStore)
+	sel, err := c.Select(b.Name, &imap.SelectOptions{ReadOnly: true, CondStore: condstore}).Wait()
+	if err != nil {
+		// A mailbox that went since it was listed is gone at the next list.
+		if _, ok := errors.AsType[*imap.Error](err); ok {
+			log.Printf("imap %s: %s: %v", e.cfg.Account.Label(), b.Name, err)
+			return nil
+		}
+		return err
+	}
+	account := e.cfg.Account.ID
+	if b.UIDValidity != 0 && sel.UIDValidity != b.UIDValidity {
+		if err := e.cfg.Store.ResetMailbox(account, b.ID); err != nil {
+			return err
+		}
+		b.UIDNext, b.ModSeq = 0, 0
+	}
+	local, err := e.cfg.Store.UIDs(b.ID)
+	if err != nil {
+		return err
+	}
+	if sel.NumMessages == 0 {
+		if err := e.cfg.Store.RemoveUIDs(account, b.ID, local); err != nil {
+			return err
+		}
+		return e.saveState(b, sel)
+	}
+
+	var server []uint32 // every UID on the server, when listed
+	all := func() error {
+		data, err := c.UIDSearch(&imap.SearchCriteria{}, nil).Wait()
+		if err != nil {
+			return err
+		}
+		server = uids(data.AllUIDs())
+		return nil
+	}
+	var missing []uint32
+	if b.UIDNext == 0 || len(local) == 0 {
+		if err := all(); err != nil {
+			return err
+		}
+		missing = minus(server, local)
+	} else if uint32(sel.UIDNext) > b.UIDNext {
+		set := imap.UIDSet{}
+		set.AddRange(imap.UID(b.UIDNext), 0)
+		data, err := c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{set}}, nil).Wait()
+		if err != nil {
+			return err
+		}
+		for _, u := range uids(data.AllUIDs()) {
+			if u >= b.UIDNext {
+				missing = append(missing, u)
+			}
+		}
+	}
+	// Messages expunged, or left out by a sync that stopped half way, make
+	// the counts differ: the lists of UIDs tell which.
+	if int(sel.NumMessages) != len(local)+len(missing) {
+		if server == nil {
+			if err := all(); err != nil {
+				return err
+			}
+		}
+		if err := e.cfg.Store.RemoveUIDs(account, b.ID, minus(local, server)); err != nil {
+			return err
+		}
+		missing = minus(server, local)
+		local = minus(local, minus(local, server))
+	}
+	if err := e.fetchNew(ctx, c, b, missing); err != nil {
+		return err
+	}
+	if len(local) > 0 {
+		if err := e.syncFlags(c, b, sel, local); err != nil {
+			return err
+		}
+	}
+	if err := e.saveState(b, sel); err != nil {
+		return err
+	}
+	return e.prefetch(ctx, c, b)
+}
+
+func (e *Engine) saveState(b store.Mailbox, sel *imap.SelectData) error {
+	b.UIDValidity, b.UIDNext, b.ModSeq = sel.UIDValidity, uint32(sel.UIDNext), sel.HighestModSeq
+	if err := e.cfg.Store.SetMailboxState(b.ID, b.UIDValidity, b.UIDNext, b.ModSeq); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.mailboxes[b.ID] = b
+	e.mu.Unlock()
+	return nil
+}
+
+// fetchNew fetches the headers of messages the cache lacks, the newest
+// first, so that the top of the list fills first.
+func (e *Engine) fetchNew(ctx context.Context, c *imapclient.Client, b store.Mailbox, missing []uint32) error {
+	slices.Sort(missing)
+	for end := len(missing); end > 0; end -= batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		start := max(0, end-batch)
+		set := imap.UIDSet{}
+		for _, u := range missing[start:end] {
+			set.AddNum(imap.UID(u))
+		}
+		bufs, err := c.Fetch(set, fetchHeaders).Collect()
+		if err != nil {
+			return err
+		}
+		msgs := make([]store.Message, 0, len(bufs))
+		for _, buf := range bufs {
+			if buf.UID != 0 {
+				msgs = append(msgs, message(e.cfg.Account.ID, b.ID, buf))
+			}
+		}
+		if err := e.cfg.Store.AddMessages(msgs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncFlags reads the flags of the messages the cache has: those changed
+// since the last sync where the server tells (CONDSTORE), or else all.
+func (e *Engine) syncFlags(c *imapclient.Client, b store.Mailbox, sel *imap.SelectData, local []uint32) error {
+	opts := &imap.FetchOptions{UID: true, Flags: true}
+	if b.ModSeq != 0 && sel.HighestModSeq != 0 {
+		if sel.HighestModSeq == b.ModSeq {
+			return nil
+		}
+		opts.ChangedSince = b.ModSeq
+	}
+	set := imap.UIDSet{}
+	set.AddRange(imap.UID(local[0]), imap.UID(local[len(local)-1]))
+	bufs, err := c.Fetch(set, opts).Collect()
+	if err != nil {
+		return err
+	}
+	changed := map[uint32]store.Flags{}
+	for _, buf := range bufs {
+		if buf.UID != 0 {
+			changed[uint32(buf.UID)] = flags(buf.Flags)
+		}
+	}
+	return e.cfg.Store.SetFlags(e.cfg.Account.ID, b.ID, changed)
+}
+
+// prefetch fetches the bodies of the recent messages of the mailboxes
+// read most, so that they open at once and are found by their words.
+func (e *Engine) prefetch(ctx context.Context, c *imapclient.Client, b store.Mailbox) error {
+	if b.Role != store.RoleInbox && b.Role != store.RoleSent {
+		return nil
+	}
+	if e.cfg.Metered != nil && e.cfg.Metered() {
+		return nil
+	}
+	for {
+		msgs, err := e.cfg.Store.WithoutBodies(b.ID, time.Now().Add(-recent), 50)
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		for _, m := range msgs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := e.fetchBody(c, m); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// fetchBody fetches a message's text and the images its HTML shows into
+// the cache, over a connection with its mailbox selected.
+func (e *Engine) fetchBody(c *imapclient.Client, m store.Message) error {
+	parts := m.Structure.BodyParts(maxInline)
+	opts := &imap.FetchOptions{UID: true}
+	for _, p := range parts {
+		opts.BodySection = append(opts.BodySection, &imap.FetchItemBodySection{Part: p.Path, Peek: true})
+	}
+	var buf *imapclient.FetchMessageBuffer
+	if len(parts) > 0 {
+		bufs, err := c.Fetch(imap.UIDSetNum(imap.UID(m.UID)), opts).Collect()
+		if err != nil {
+			return err
+		}
+		if len(bufs) == 0 {
+			// Expunged meanwhile: the next sync removes it.
+			return nil
+		}
+		buf = bufs[0]
+	}
+	var body store.Body
+	var inline []store.Inline
+	for i, p := range parts {
+		raw := buf.FindBodySection(opts.BodySection[i])
+		switch {
+		case m.Structure.Text != nil && slices.Equal(p.Path, m.Structure.Text.Path):
+			body.Text = mailmime.Text(p, raw)
+		case m.Structure.HTML != nil && slices.Equal(p.Path, m.Structure.HTML.Path):
+			body.HTML = mailmime.Text(p, raw)
+		default:
+			inline = append(inline, store.Inline{CID: p.ContentID, Type: p.Type, Data: mailmime.Bytes(p, raw)})
+		}
+	}
+	words := body.Text
+	if words == "" {
+		words = mailmime.HTMLText(body.HTML)
+	}
+	return e.cfg.Store.SaveBody(e.cfg.Account.ID, m.ID, body, inline, mailmime.Snippet(words, 200), words)
+}
+
+// FetchBody fetches the body of a message the user opens, over a
+// connection of its own so that it does not wait for a sync.
+func (e *Engine) FetchBody(ctx context.Context, m store.Message) error {
+	e.fetchMu.Lock()
+	defer e.fetchMu.Unlock()
+	e.mu.Lock()
+	b, ok := e.mailboxes[m.Mailbox]
+	e.mu.Unlock()
+	if !ok {
+		boxes, err := e.cfg.Store.Mailboxes(e.cfg.Account.ID)
+		if err != nil {
+			return err
+		}
+		if b, ok = find2(boxes, m.Mailbox); !ok {
+			return errors.New("the message's mailbox is gone")
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		err := e.fetchOn(ctx, b.Name, m)
+		if err == nil || attempt == 1 || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+			return err
+		}
+		// A connection the server dropped while idle: once more on a new one.
+		e.closeFetch()
+	}
+}
+
+// FetchPart fetches one part of a message, as an attachment the user
+// opens, decoded.
+func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error) {
+	e.fetchMu.Lock()
+	defer e.fetchMu.Unlock()
+	boxes, err := e.cfg.Store.Mailboxes(e.cfg.Account.ID)
+	if err != nil {
+		return nil, err
+	}
+	b, ok := find2(boxes, m.Mailbox)
+	if !ok {
+		return nil, errors.New("the message's mailbox is gone")
+	}
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		data, err = e.partOn(ctx, b.Name, m.UID, p)
+		if err == nil || attempt == 1 || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+			return data, err
+		}
+		e.closeFetch()
+	}
+}
+
+func (e *Engine) partOn(ctx context.Context, mailbox string, uid uint32, p mailmime.Part) ([]byte, error) {
+	if err := e.selectFetch(ctx, mailbox); err != nil {
+		return nil, err
+	}
+	section := &imap.FetchItemBodySection{Part: p.Path, Peek: true}
+	bufs, err := e.fetchConn.Fetch(imap.UIDSetNum(imap.UID(uid)), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(bufs) == 0 {
+		return nil, errors.New("the message is gone from the server")
+	}
+	return mailmime.Bytes(p, bufs[0].FindBodySection(section)), nil
+}
+
+func find2(boxes []store.Mailbox, id int64) (store.Mailbox, bool) {
+	for _, b := range boxes {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return store.Mailbox{}, false
+}
+
+func (e *Engine) fetchOn(ctx context.Context, mailbox string, m store.Message) error {
+	if err := e.selectFetch(ctx, mailbox); err != nil {
+		return err
+	}
+	return e.fetchBody(e.fetchConn, m)
+}
+
+// selectFetch makes the connection for what the user opens, with mailbox
+// selected.
+func (e *Engine) selectFetch(ctx context.Context, mailbox string) error {
+	if e.fetchConn == nil {
+		c, err := e.dial(ctx, nil)
+		if err != nil {
+			return err
+		}
+		e.fetchConn, e.selected = c, ""
+	}
+	if e.selected != mailbox {
+		if _, err := e.fetchConn.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+			return err
+		}
+		e.selected = mailbox
+	}
+	return nil
+}
+
+func (e *Engine) closeFetch() {
+	if e.fetchConn != nil {
+		e.fetchConn.Close()
+		e.fetchConn, e.selected = nil, ""
+	}
+}
+
+// idle waits on a connection of its own for news of the inbox, and tells
+// changed when there is some.
+func (e *Engine) idle(ctx context.Context, inbox string, changed chan<- struct{}) {
+	notify := func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+	h := &imapclient.UnilateralDataHandler{
+		Expunge: func(uint32) { notify() },
+		Mailbox: func(d *imapclient.UnilateralDataMailbox) {
+			if d.NumMessages != nil {
+				notify()
+			}
+		},
+		Fetch: func(*imapclient.FetchMessageData) { notify() },
+	}
+	for ctx.Err() == nil {
+		err := e.idleOnce(ctx, inbox, h)
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("imap %s: idle: %v", e.cfg.Account.Label(), err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func (e *Engine) idleOnce(ctx context.Context, inbox string, h *imapclient.UnilateralDataHandler) error {
+	c, err := e.dial(ctx, h)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if _, err := c.Select(inbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		return err
+	}
+	for {
+		cmd, err := c.Idle()
+		if err != nil {
+			return err
+		}
+		timer := time.NewTimer(idleRenew)
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		case <-c.Closed():
+		}
+		timer.Stop()
+		if err := cmd.Close(); err != nil {
+			return err
+		}
+		if err := cmd.Wait(); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+}
+
+func uids(list []imap.UID) []uint32 {
+	out := make([]uint32, len(list))
+	for i, u := range list {
+		out[i] = uint32(u)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// minus returns the UIDs of a not in b, both sorted.
+func minus(a, b []uint32) []uint32 {
+	var out []uint32
+	j := 0
+	for _, u := range a {
+		for j < len(b) && b[j] < u {
+			j++
+		}
+		if j < len(b) && b[j] == u {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}

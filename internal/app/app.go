@@ -1,0 +1,289 @@
+// Package app is Fumi's window: the accounts and their mailboxes in the
+// sidebar, the threads of the mailbox chosen, and the reader. It runs an
+// engine per account that keeps the cache in step with the server, and
+// shows what the cache has.
+package app
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/Bush2021/mygo-kit/desk"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+// App is the state of Fumi's window. Its fields belong to the main thread.
+type App struct {
+	win      *mygo.Window
+	store    *store.Store
+	accounts *config.Accounts
+	settings *config.Settings
+	cacheDir string
+	http     *http.Client
+
+	engines map[string]*running // by account ID
+	boxes   map[string][]store.Mailbox
+	nav     string           // the sidebar's choice: "m<mailbox ID>", or navSettings
+	open    map[string]*bool // the sidebar's sections, by account ID
+
+	list    threadList
+	reader  reader
+	web     webPool
+	form    accountForm
+	typed   string    // what the search field holds
+	typedAt time.Time // when it last changed
+	notice  string    // an error no page shows, for a toast
+
+	pending atomic.Bool
+	// post runs a function on the main thread; tests run them themselves.
+	post func(func())
+}
+
+const navSettings = "settings"
+
+// running is an account's engine, as it goes.
+type running struct {
+	engine *imapsync.Engine
+	cancel context.CancelFunc
+	status imapsync.Status
+}
+
+// New opens the cache and reads the accounts.
+func New() (*App, error) {
+	data, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return nil, err
+	}
+	cache, err := mygo.App.Path(mygo.PathCache)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := config.Load(data)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := config.LoadSettings(data)
+	if err != nil {
+		log.Printf("settings: %v", err)
+	}
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return nil, err
+	}
+	st, err := store.Open(filepath.Join(cache, "mail.db"))
+	if err != nil {
+		return nil, err
+	}
+	desk.ShowTheme(settings.Theme)
+	return newApp(st, accounts, settings, cache), nil
+}
+
+func newApp(st *store.Store, accounts *config.Accounts, settings *config.Settings, cache string) *App {
+	a := &App{
+		store: st, accounts: accounts, settings: settings, cacheDir: cache,
+		http:    &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
+		engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
+		post: mygo.RunOnMain,
+	}
+	a.reader.init()
+	a.list.reset("", 0)
+	return a
+}
+
+// Close stops the engines and closes the cache, as the app quits.
+func (a *App) Close() {
+	for _, r := range a.engines {
+		r.cancel()
+	}
+	a.store.Close()
+}
+
+// OpenWindow makes the main window, for desk.Main.
+func (a *App) OpenWindow() *mygo.Window {
+	a.win = mygo.NewWindow(kitWindow(mygo.WindowOptions{
+		Title: "Fumi", Width: 1280, Height: 820, MinWidth: 860, MinHeight: 520, StateKey: "main",
+		Content: ui.View(a.view),
+	}))
+	a.win.OnClosed(func() {
+		a.web = webPool{}
+		a.win = nil
+	})
+	return a.win
+}
+
+// Start starts the engines of the accounts and follows the cache.
+func (a *App) Start() {
+	a.store.OnChange(func(store.Change) { a.changed() })
+	mygo.Network.OnChanged(func(s mygo.NetworkStatus) {
+		if s.Online {
+			for _, r := range a.engines {
+				r.engine.Wake()
+			}
+		}
+	})
+	for _, acc := range a.accounts.List {
+		a.startEngine(acc)
+	}
+	a.reload()
+}
+
+func (a *App) startEngine(acc config.Account) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running{cancel: cancel}
+	r.engine = imapsync.New(imapsync.Config{
+		Account: acc,
+		Password: func() (string, error) {
+			b, err := mygo.Secrets.Get(acc.SecretKey())
+			return string(b), err
+		},
+		Store:   a.store,
+		Metered: func() bool { return mygo.Network.Status().Metered },
+		Status: func(s imapsync.Status) {
+			a.update(func() { r.status = s })
+		},
+	})
+	a.engines[acc.ID] = r
+	go r.engine.Run(ctx)
+}
+
+// update runs fn on the main thread and draws the window again.
+func (a *App) update(fn func()) {
+	a.post(func() {
+		fn()
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	})
+}
+
+// changed reloads what the window shows after the cache changes, at most
+// every 200 ms while it changes, as a sync writes in batches.
+func (a *App) changed() {
+	if !a.pending.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(200*time.Millisecond, func() {
+		a.pending.Store(false)
+		a.update(a.reload)
+	})
+}
+
+// reload reads the mailboxes, the threads of the list and the open thread
+// again, off the main thread.
+func (a *App) reload() {
+	ids := make([]string, 0, len(a.accounts.List))
+	for _, acc := range a.accounts.List {
+		ids = append(ids, acc.ID)
+	}
+	list := a.list.source()
+	thread, mailbox := a.reader.thread, a.reader.mailbox
+	go func() {
+		boxes := map[string][]store.Mailbox{}
+		for _, id := range ids {
+			b, err := a.store.Mailboxes(id)
+			if err != nil {
+				log.Printf("mailboxes: %v", err)
+			}
+			boxes[id] = b
+		}
+		threads, err := list.load(a.store)
+		if err != nil {
+			log.Printf("threads: %v", err)
+		}
+		var msgs []store.Message
+		var bodies map[int64]store.Body
+		if thread != 0 {
+			msgs, bodies = a.loadThread(thread, mailbox)
+		}
+		a.update(func() {
+			a.boxes = boxes
+			if a.list.source() == list {
+				a.list.setThreads(threads)
+			}
+			if a.reader.thread == thread && thread != 0 {
+				a.reader.set(msgs, bodies)
+			}
+			a.ensureNav()
+		})
+	}()
+}
+
+// ensureNav chooses the first account's inbox when the sidebar's choice is
+// gone or was never made.
+func (a *App) ensureNav() {
+	if a.nav == navSettings {
+		return
+	}
+	if _, ok := a.mailbox(a.nav); ok {
+		return
+	}
+	for _, acc := range a.accounts.List {
+		for _, b := range a.boxes[acc.ID] {
+			if b.Role == store.RoleInbox {
+				a.choose("m" + strconv.FormatInt(b.ID, 10))
+				return
+			}
+		}
+	}
+}
+
+// mailbox returns the mailbox of a sidebar ID.
+func (a *App) mailbox(nav string) (store.Mailbox, bool) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(nav, "m"), 10, 64)
+	if err != nil || !strings.HasPrefix(nav, "m") {
+		return store.Mailbox{}, false
+	}
+	for _, boxes := range a.boxes {
+		if i := slices.IndexFunc(boxes, func(b store.Mailbox) bool { return b.ID == id }); i >= 0 {
+			return boxes[i], true
+		}
+	}
+	return store.Mailbox{}, false
+}
+
+// choose shows what the sidebar's item nav names.
+func (a *App) choose(nav string) {
+	a.nav = nav
+	if b, ok := a.mailbox(nav); ok {
+		if a.list.mailbox != b.ID || a.list.query != "" {
+			a.list.reset(b.Account, b.ID)
+			a.reader.close()
+			a.reload()
+		}
+	}
+}
+
+// engine returns the engine of an account.
+func (a *App) engine(account string) *imapsync.Engine {
+	if r, ok := a.engines[account]; ok {
+		return r.engine
+	}
+	return nil
+}
+
+// errorText says an engine's or a request's error in the user's words.
+func errorText(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, imapsync.ErrAuth):
+		return "服务器拒绝了用户名或密码。"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "服务器没有回应。"
+	}
+	return err.Error()
+}
