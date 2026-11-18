@@ -484,8 +484,9 @@ func (e *Engine) fetchBody(c *imapclient.Client, m store.Message) error {
 			return err
 		}
 		if len(bufs) == 0 {
-			// Expunged meanwhile: the next sync removes it.
-			return nil
+			// Expunged since the sync listed it. Left in the cache, it would
+			// be the next message prefetch asks for, over and over.
+			return e.cfg.Store.RemoveUIDs(e.cfg.Account.ID, m.Mailbox, []uint32{m.UID})
 		}
 		buf = bufs[0]
 	}

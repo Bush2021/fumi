@@ -197,3 +197,59 @@ func TestEngineMovesWithoutMove(t *testing.T) {
 		t.Errorf("inbox shows %+v", got)
 	}
 }
+
+func TestEngineRefusesOpsOnAMailboxMadeAgain(t *testing.T) {
+	srv := serve(t)
+	srv.user.Create("Trash", nil)
+	srv.add(t, "Trash", first)
+	e, st, boxes := run(t, srv)
+	trash := targets(t, st, boxes["Trash"])
+	if len(trash) != 1 {
+		t.Fatalf("trash %+v", trash)
+	}
+	st.Enqueue("a", []store.Op{{Message: trash[0].ID, Kind: store.OpExpunge, Due: time.Now().Add(time.Second)}})
+	// Made again while the op waits: UID 1 is another message now.
+	srv.user.Delete("Trash")
+	srv.user.Create("Trash", nil)
+	srv.add(t, "Trash", later)
+	e.Kick()
+	until(t, st, func() bool { _, left := st.NextOp("a"); return !left })
+	if got := look(t, srv, "Trash"); len(got) != 1 {
+		t.Errorf("the new message was deleted: %v", got)
+	}
+}
+
+func TestFetchBodyOfExpungedMessage(t *testing.T) {
+	srv := serve(t)
+	srv.add(t, "Sent", later)
+	e, st, boxes := run(t, srv)
+	sent := targets(t, st, boxes["Sent"])
+	if len(sent) != 1 {
+		t.Fatalf("sent %+v", sent)
+	}
+	m, _, _ := st.Message(sent[0].ID)
+	c, err := imapclient.DialInsecure(srv.addr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.Login("me", "pw").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select("Sent", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	// Another client removes it between the sync and the fetch.
+	if err := c.Store(imap.UIDSetNum(imap.UID(m.UID)), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Expunge().Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fetchBody(c, m); err != nil {
+		t.Fatal(err)
+	}
+	if uids, _ := st.UIDs(boxes["Sent"].ID); len(uids) != 0 {
+		t.Errorf("the message gone stays, for prefetch to ask for again: %v", uids)
+	}
+}

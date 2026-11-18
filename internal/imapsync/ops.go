@@ -76,8 +76,14 @@ func (e *Engine) runMailboxOps(ctx context.Context, c *imapclient.Client, ops []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := c.Select(b.Name, nil).Wait(); err != nil {
+	sel, err := c.Select(b.Name, nil).Wait()
+	if err != nil {
 		return e.settle(ops, err)
+	}
+	// A mailbox made again gives its UIDs to other messages: the ops were
+	// meant for messages that are gone, and the sync resets the mailbox.
+	if b.UIDValidity != 0 && sel.UIDValidity != b.UIDValidity {
+		return e.refuse(ops, errors.New("the mailbox was made again on the server"))
 	}
 	groups := map[opGroup][]store.Op{}
 	var order []opGroup
