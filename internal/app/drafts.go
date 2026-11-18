@@ -388,7 +388,10 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 	for _, ad := range m.Recipients.Cc {
 		cm.cc = append(cm.cc, addressToken(ad))
 	}
-	cm.showCc = len(cm.cc) > 0
+	for _, ad := range m.Recipients.Bcc {
+		cm.bcc = append(cm.bcc, addressToken(ad))
+	}
+	cm.showCc, cm.showBcc = len(cm.cc) > 0, len(cm.bcc) > 0
 	cm.inReplyTo, cm.refs = m.InReplyTo, m.References
 	imgs := map[string]*inlineImage{}
 	if e != nil {

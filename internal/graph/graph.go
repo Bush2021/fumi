@@ -38,7 +38,7 @@ const (
 )
 
 // selected are the properties of a message the sync reads.
-const selected = "subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,isDraft,flag,hasAttachments," +
+const selected = "subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,isDraft,flag,hasAttachments," +
 	"internetMessageId,conversationId,bodyPreview,inferenceClassification"
 
 // Config is what an engine needs of its account.
@@ -296,6 +296,7 @@ type message struct {
 	From     *recipient  `json:"from"`
 	To       []recipient `json:"toRecipients"`
 	Cc       []recipient `json:"ccRecipients"`
+	Bcc      []recipient `json:"bccRecipients"`
 	ReplyTo  []recipient `json:"replyTo"`
 	Received time.Time   `json:"receivedDateTime"`
 	IsRead   bool        `json:"isRead"`
@@ -333,7 +334,7 @@ func (e *Engine) convert(b store.Mailbox, m message) store.Message {
 	if m.From != nil {
 		out.From = m.From.address()
 	}
-	out.Recipients = store.Recipients{To: addresses(m.To), Cc: addresses(m.Cc), ReplyTo: addresses(m.ReplyTo)}
+	out.Recipients = store.Recipients{To: addresses(m.To), Cc: addresses(m.Cc), Bcc: addresses(m.Bcc), ReplyTo: addresses(m.ReplyTo)}
 	// Graph does not give In-Reply-To and References in a delta, but the
 	// conversation, which threads the messages as well.
 	if m.ConversationID != "" {

@@ -58,7 +58,7 @@ const (
 )
 
 // headers are the header fields the sync reads.
-var headers = []string{"From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
+var headers = []string{"From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
 	"List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted", "Content-Type"}
 
 // Config is what an engine needs of its account.
@@ -392,7 +392,7 @@ func (e *Engine) convert(m metadata) store.Message {
 	if from := addressList(h["from"]); len(from) > 0 {
 		out.From = from[0]
 	}
-	out.Recipients = store.Recipients{To: addressList(h["to"]), Cc: addressList(h["cc"]), ReplyTo: addressList(h["reply-to"])}
+	out.Recipients = store.Recipients{To: addressList(h["to"]), Cc: addressList(h["cc"]), Bcc: addressList(h["bcc"]), ReplyTo: addressList(h["reply-to"])}
 	if mid := ids(h["message-id"]); len(mid) > 0 {
 		out.MessageID = mid[0]
 	}

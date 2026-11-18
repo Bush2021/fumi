@@ -34,9 +34,10 @@ func (a Address) Label() string {
 	return a.Addr
 }
 
-// Recipients are a message's To and Cc.
+// Recipients are a message's To, Cc and Bcc. Bcc is known only of the
+// messages the account wrote, as drafts.
 type Recipients struct {
-	To, Cc, ReplyTo []Address
+	To, Cc, Bcc, ReplyTo []Address
 }
 
 // Message is what the cache keeps of a message in a mailbox. The same

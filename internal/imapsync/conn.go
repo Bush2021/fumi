@@ -160,6 +160,7 @@ func message(account string, mailbox int64, buf *imapclient.FetchMessageBuffer) 
 		}
 		m.Recipients.To = addresses(e.To)
 		m.Recipients.Cc = addresses(e.Cc)
+		m.Recipients.Bcc = addresses(e.Bcc)
 		m.Recipients.ReplyTo = addresses(e.ReplyTo)
 	}
 	raw := buf.FindBodySection(fetchHeaders.BodySection[0])
