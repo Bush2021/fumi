@@ -24,7 +24,8 @@ type Settings struct {
 	MicrosoftClientID                  string
 	// Quiet turns off the notifications of new mail in 重要.
 	Quiet bool
-	// Answers are the user's answers to invitations, by the event's UID.
+	// Answers are the user's answers to invitations, by account ID and the
+	// event's UID.
 	Answers map[string]Answer
 	// Categories are the inbox tabs the user chose for senders, by address:
 	// "important", "notifications", "newsletters" or "other".

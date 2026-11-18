@@ -48,7 +48,7 @@ func TestAnswerInvite(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if got := h.settings.Answers["review-1"]; got.Status != invite.Accepted {
+	if got := h.settings.Answers[h.accounts.List[0].ID+"/review-1"]; got.Status != invite.Accepted {
 		t.Errorf("answer %+v", got)
 	}
 	h.loadOutbox()

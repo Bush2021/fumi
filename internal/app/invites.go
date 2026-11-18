@@ -150,7 +150,7 @@ func (a *App) canAnswer(inv *invite.Invite, acc config.Account) bool {
 // answered is the account's answer to the invitation as it is now, ""
 // when it has none.
 func (a *App) answered(inv *invite.Invite, acc config.Account) string {
-	if ans, ok := a.settings.Answers[inv.UID]; ok && ans.Sequence >= inv.Sequence {
+	if ans, ok := a.settings.Answers[answerKey(acc, inv)]; ok && ans.Sequence >= inv.Sequence {
 		return ans.Status
 	}
 	if me, ok := inv.Attendee(acc.Email); ok && me.Status != invite.NeedsAction {
@@ -183,9 +183,15 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	if a.settings.Answers == nil {
 		a.settings.Answers = map[string]config.Answer{}
 	}
-	a.settings.Answers[inv.UID] = config.Answer{Status: status, Sequence: inv.Sequence}
+	a.settings.Answers[answerKey(acc, inv)] = config.Answer{Status: status, Sequence: inv.Sequence}
 	a.saveSettings()
 	a.queue(mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg)
+}
+
+// answerKey is where Settings.Answers keeps an account's answer: the same
+// invitation can come to several accounts, each answering for itself.
+func answerKey(acc config.Account, inv *invite.Invite) string {
+	return acc.ID + "/" + inv.UID
 }
 
 // exportEvent saves the invitation as an .ics file, for a calendar app.
