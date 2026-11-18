@@ -105,6 +105,10 @@ func (a *App) tokens(acc config.Account) oauth2.TokenSource {
 }
 
 func saveToken(acc config.Account, p oauth.Provider, t *oauth2.Token) error {
+	// Credential Manager keeps at most 2560 bytes, which a Microsoft access
+	// token and refresh token can pass together. The refresh token is
+	// enough: it gets a new access token at start.
+	t = &oauth2.Token{RefreshToken: t.RefreshToken, TokenType: t.TokenType}
 	b, err := json.Marshal(kept{Token: t, ClientID: p.Config.ClientID, ClientSecret: p.Config.ClientSecret})
 	if err != nil {
 		return err
