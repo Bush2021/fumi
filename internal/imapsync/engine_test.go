@@ -64,6 +64,9 @@ var later = crlf(`From: Cy <cy@example.com>
 To: me@example.com
 Subject: News
 Message-ID: <c@example.com>
+List-Unsubscribe: <mailto:leave@example.com?subject=stop>,
+ <https://example.com/u/1>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
 Date: Tue, 03 Nov 2026 10:00:00 +0000
 Content-Type: text/plain
 
@@ -199,6 +202,14 @@ func TestEngineSyncs(t *testing.T) {
 	srv.add(t, "INBOX", later)
 	e.Wake()
 	until(t, st, func() bool { uids, _ := st.UIDs(inbox.ID); return len(uids) == 3 })
+	if hits, _ := st.Search("a", store.ParseQuery("subject:News"), 1); len(hits) == 1 {
+		news, _ := st.ThreadMessages(hits[0].Thread, inbox.ID)
+		if len(news) != 1 || news[0].ListUnsubscribe != "<mailto:leave@example.com?subject=stop>, <https://example.com/u/1>" || !news[0].OneClick {
+			t.Errorf("unsubscribe %+v", news)
+		}
+	} else {
+		t.Errorf("hits %v", hits)
+	}
 
 	// Another client reads and expunges.
 	c, err := imapclient.DialInsecure(srv.addr, nil)

@@ -131,7 +131,7 @@ func role(d *imap.ListData) string {
 
 // headerFields are the fields of the header the envelope leaves out that
 // the cache keeps.
-var headerFields = []string{"References", "List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted"}
+var headerFields = []string{"References", "List-Unsubscribe", "List-Unsubscribe-Post", "List-Id", "Precedence", "Auto-Submitted"}
 
 // fetchHeaders are what a message's sync fetches of it.
 var fetchHeaders = &imap.FetchOptions{
@@ -168,6 +168,7 @@ func message(account string, mailbox int64, buf *imapclient.FetchMessageBuffer) 
 		h, _ := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(raw, '\r', '\n')))).ReadMIMEHeader()
 		m.References = messageIDs(h.Get("References"))
 		m.ListUnsubscribe = strings.Join(strings.Fields(h.Get("List-Unsubscribe")), " ")
+		m.OneClick = mailmime.IsOneClick(h.Get("List-Unsubscribe-Post"))
 		m.Kind = store.KindOf(m.From.Addr, m.ListUnsubscribe, h.Get("List-Id"), h.Get("Precedence"), h.Get("Auto-Submitted"))
 	} else {
 		m.Kind = store.KindOf(m.From.Addr, "", "", "", "")

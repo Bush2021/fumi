@@ -63,7 +63,9 @@ type Message struct {
 	// ListUnsubscribe is the List-Unsubscribe header of a mailing list's
 	// message.
 	ListUnsubscribe string
-	Kind            Kind
+	// OneClick tells a List-Unsubscribe-Post field (RFC 8058).
+	OneClick bool
+	Kind     Kind
 	// Remote is the server's ID of the message, for the backends that name
 	// messages by IDs rather than UIDs, whose UID is 0.
 	Remote string
@@ -151,11 +153,11 @@ func addMessage(c *conn, m *Message) error {
 	rcpt, _ := json.Marshal(m.Recipients)
 	structure, _ := json.Marshal(m.Structure)
 	err = c.exec(`INSERT INTO messages (account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr,
-		recipients, in_reply_to, refs, flags, size, structure, attachments, snippet, has_body, list_unsubscribe, kind, remote)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		recipients, in_reply_to, refs, flags, size, structure, attachments, snippet, has_body, list_unsubscribe, one_click, kind, remote)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.Account, m.Mailbox, m.UID, m.MessageID, m.Thread, m.Date.Unix(), m.Subject, m.From.Name, m.From.Addr,
 		string(rcpt), m.InReplyTo, strings.Join(m.References, " "), int64(m.Flags), m.Size, string(structure),
-		len(m.Structure.Attachments) > 0 || m.Attached, m.Snippet, m.HasBody, m.ListUnsubscribe, int(m.Kind), m.Remote)
+		len(m.Structure.Attachments) > 0 || m.Attached, m.Snippet, m.HasBody, m.ListUnsubscribe, m.OneClick, int(m.Kind), m.Remote)
 	if err != nil {
 		return err
 	}
@@ -331,7 +333,7 @@ func (s *Store) InlinePart(id int64, cid string) (string, []byte, bool) {
 }
 
 const messageColumns = "id, account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr, recipients, " +
-	"in_reply_to, refs, flags, size, structure, snippet, has_body, list_unsubscribe, kind, remote"
+	"in_reply_to, refs, flags, size, structure, snippet, has_body, list_unsubscribe, kind, remote, one_click"
 
 func scanMessage(st *sqlite3.Stmt) Message {
 	m := Message{
@@ -340,6 +342,7 @@ func scanMessage(st *sqlite3.Stmt) Message {
 		Subject: st.ColumnText(7), From: Address{st.ColumnText(8), st.ColumnText(9)},
 		InReplyTo: st.ColumnText(11), References: strings.Fields(st.ColumnText(12)), Flags: Flags(st.ColumnInt64(13)),
 		Size: uint32(st.ColumnInt64(14)), Snippet: st.ColumnText(16), HasBody: st.ColumnBool(17), ListUnsubscribe: st.ColumnText(18), Kind: Kind(st.ColumnInt(19)), Remote: st.ColumnText(20),
+		OneClick: st.ColumnBool(21),
 	}
 	json.Unmarshal(st.ColumnRawText(10), &m.Recipients)
 	json.Unmarshal(st.ColumnRawText(15), &m.Structure)

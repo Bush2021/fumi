@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 6
+const version = 7
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -58,6 +58,7 @@ CREATE TABLE messages (
 	snippet TEXT NOT NULL DEFAULT '',
 	has_body INTEGER NOT NULL DEFAULT 0,
 	list_unsubscribe TEXT NOT NULL,
+	one_click INTEGER NOT NULL DEFAULT 0,
 	kind INTEGER NOT NULL,
 	hidden INTEGER NOT NULL DEFAULT 0,
 	remote TEXT NOT NULL DEFAULT '',

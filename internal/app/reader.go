@@ -194,6 +194,7 @@ func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
 					if m.From.Name != "" {
 						kit.Muted(c, m.From.Addr).SingleLine().MinWidth(0)
 					}
+					a.unsubscribeButton(c, m)
 				})
 				if open {
 					line := "发给 " + addressList(m.Recipients.To)

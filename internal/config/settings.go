@@ -30,6 +30,8 @@ type Settings struct {
 	// Categories are the inbox tabs the user chose for senders, by address:
 	// "important", "notifications", "newsletters" or "other".
 	Categories map[string]string
+	// Unsubscribed are the senders whose lists the user left, by address.
+	Unsubscribed []string `json:",omitempty"`
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

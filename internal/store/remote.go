@@ -84,6 +84,16 @@ func (s *Store) ByRemote(account, remote string) ([]Message, error) {
 	return out, err
 }
 
+// SetUnsubscribe keeps how every copy of a message lets its reader leave
+// its list, read from the message itself by a backend whose sync does not
+// tell it.
+func (s *Store) SetUnsubscribe(account, remote, field string, oneClick bool) error {
+	return s.tx(func(c *conn) error {
+		return c.exec("UPDATE messages SET list_unsubscribe = ?, one_click = ? WHERE account = ? AND remote = ?",
+			field, oneClick, account, remote)
+	})
+}
+
 // SetStructure keeps the structure of every copy of a message, read from
 // the message itself by a backend whose sync does not tell it.
 func (s *Store) SetStructure(account, remote string, st mailmime.Structure) error {

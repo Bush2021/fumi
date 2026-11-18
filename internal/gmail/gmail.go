@@ -59,7 +59,7 @@ const (
 
 // headers are the header fields the sync reads.
 var headers = []string{"From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
-	"List-Unsubscribe", "List-Id", "Precedence", "Auto-Submitted", "Content-Type"}
+	"List-Unsubscribe", "List-Unsubscribe-Post", "List-Id", "Precedence", "Auto-Submitted", "Content-Type"}
 
 // Config is what an engine needs of its account.
 type Config struct {
@@ -385,7 +385,8 @@ func (e *Engine) convert(m metadata) store.Message {
 		}
 	}
 	out := store.Message{Account: e.account(), Remote: m.ID, Subject: decodeWords(h["subject"]), Flags: flagsOf(m.LabelIDs),
-		Size: m.SizeEstimate, Snippet: m.Snippet, ListUnsubscribe: strings.Join(strings.Fields(h["list-unsubscribe"]), " ")}
+		Size: m.SizeEstimate, Snippet: m.Snippet, ListUnsubscribe: strings.Join(strings.Fields(h["list-unsubscribe"]), " "),
+		OneClick: mailmime.IsOneClick(h["list-unsubscribe-post"])}
 	if ms, err := strconv.ParseInt(m.InternalDate, 10, 64); err == nil {
 		out.Date = time.UnixMilli(ms)
 	}

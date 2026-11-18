@@ -25,6 +25,7 @@ func (a *App) view(c *ui.Context) {
 	a.smtpDialog(c)
 	a.signatureDialog(c)
 	a.identityDialog(c)
+	a.unsubscribeDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
 	if a.notice != "" {

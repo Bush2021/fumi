@@ -71,6 +71,7 @@ type App struct {
 	smtpForm  smtpForm
 	sigForm   signatureForm
 	idForm    identityForm
+	unsub     unsubscription
 	signing   string // the account signing in again
 
 	notifyKick chan struct{}

@@ -15,7 +15,11 @@ import (
 // them, and the content of each, with its transfer encoding undone.
 type Raw struct {
 	Structure Structure
-	content   map[string][]byte
+	// ListUnsubscribe and OneClick are of the message's header: its
+	// List-Unsubscribe field, and whether it has List-Unsubscribe-Post.
+	ListUnsubscribe string
+	OneClick        bool
+	content         map[string][]byte
 }
 
 // ParseRaw reads a whole message.
@@ -25,6 +29,8 @@ func ParseRaw(raw []byte) (*Raw, error) {
 		return nil, err
 	}
 	r := &Raw{content: map[string][]byte{}}
+	r.ListUnsubscribe = strings.Join(strings.Fields(e.Header.Get("List-Unsubscribe")), " ")
+	r.OneClick = IsOneClick(e.Header.Get("List-Unsubscribe-Post"))
 	r.walk(e, err, nil)
 	return r, nil
 }

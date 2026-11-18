@@ -20,6 +20,11 @@ func SaveRaw(st *store.Store, m store.Message, raw []byte) error {
 	if err := st.SetStructure(m.Account, m.Remote, s); err != nil {
 		return err
 	}
+	if r.ListUnsubscribe != "" && (r.ListUnsubscribe != m.ListUnsubscribe || r.OneClick != m.OneClick) {
+		if err := st.SetUnsubscribe(m.Account, m.Remote, r.ListUnsubscribe, r.OneClick); err != nil {
+			return err
+		}
+	}
 	var body store.Body
 	if s.Text != nil {
 		body.Text = r.Text(*s.Text)
