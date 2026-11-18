@@ -84,6 +84,7 @@ func (a *App) sidebar(c *ui.Context) {
 		})
 	}
 	nav := a.nav
+	var menuRun func()
 	side := ui.Sidebar(c, &nav, func() {
 		if len(a.accounts.List) > 1 {
 			n := 0
@@ -122,6 +123,7 @@ func (a *App) sidebar(c *ui.Context) {
 						badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(b.Unread))) }
 					}
 					item := kit.NavItem(c.Key(id), id, icon, mailboxName(b), a.nav == id, badge)
+					item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, b, &menuRun) })
 					if b.Role == "" && b.Depth() > 0 {
 						item.PaddingStart(float32(12 * b.Depth()))
 					}
@@ -136,7 +138,17 @@ func (a *App) sidebar(c *ui.Context) {
 	if side.Changed() {
 		a.choose(nav)
 	}
+	if menuRun != nil {
+		menuRun()
+	}
 	a.statusFoot(c)
+}
+
+// mailboxMenu is the context menu of a mailbox in the sidebar.
+func (a *App) mailboxMenu(m *ui.Menu, b store.Mailbox, run *func()) {
+	if m.Item("全部标为已读").Disabled(b.Unread == 0 && b.Role != store.RoleInbox).Chosen() {
+		*run = func() { a.markMailboxRead(b) }
+	}
 }
 
 // statusFoot says at the sidebar's foot what the engines are doing.
@@ -220,6 +232,9 @@ func (a *App) listPane(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.Title(c, title).Grow(1)
+			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, "全部标为已读", "全部标为已读").Clicked() {
+				a.markAllRead()
+			}
 			if kit.IconButton(c, "refresh", iconRefresh, "刷新", "").Clicked() {
 				for id, r := range a.engines {
 					if l.unified || (hasBox && id == b.Account) {

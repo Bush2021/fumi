@@ -25,6 +25,8 @@ const (
 	verbArchive
 	verbDelete
 	verbMove
+	verbJunk
+	verbNotJunk
 )
 
 // undoWindow is how long a move waits before the engine makes it: as long
@@ -148,6 +150,12 @@ func (a *App) canIn(v verb, account string, mailbox int64) bool {
 	case verbArchive:
 		b, ok := a.archiveBox(account)
 		return ok && (mailbox == 0 || cur.ID != b.ID)
+	case verbJunk:
+		_, ok := a.roleBox(account, store.RoleJunk)
+		return ok && cur.Role != store.RoleJunk
+	case verbNotJunk:
+		_, ok := a.roleBox(account, store.RoleInbox)
+		return ok && cur.Role == store.RoleJunk
 	case verbDelete:
 		if cur.Role == store.RoleTrash {
 			// Gmail empties its trash itself, and lets Fumi only move to it.
@@ -206,6 +214,12 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 				b, _ := a.roleBox(g.account, store.RoleTrash)
 				j.dest = b.ID
 			}
+		case verbJunk:
+			b, _ := a.roleBox(g.account, store.RoleJunk)
+			j.dest = b.ID
+		case verbNotJunk:
+			b, _ := a.roleBox(g.account, store.RoleInbox)
+			j.dest = b.ID
 		case verbMove:
 			if dest == g.mailbox {
 				return
@@ -345,6 +359,10 @@ func movedText(v verb, n int, to string) string {
 		return "已归档" + what
 	case verbDelete:
 		return "已删除" + what
+	case verbJunk:
+		return "已将" + what + "标为垃圾邮件"
+	case verbNotJunk:
+		return "已将" + what + "移回收件箱"
 	}
 	if n > 1 {
 		what += " "
@@ -443,6 +461,38 @@ func (a *App) markRead(account string, thread, mailbox int64) {
 	})
 }
 
+// markAllRead marks read every thread the list shows: those of the tab
+// shown of an inbox, or a search's results.
+func (a *App) markAllRead() {
+	a.act(verbRead, slices.Clone(a.list.threads), 0)
+}
+
+// markMailboxRead marks read every message of a mailbox, as its menu in
+// the sidebar asks.
+func (a *App) markMailboxRead(b store.Mailbox) {
+	e := a.engine(b.Account)
+	go func() {
+		threads, err := a.store.Threads(b.ID)
+		var targets []store.Target
+		if err == nil && len(threads) > 0 {
+			targets, err = a.store.Targets(b.Account, b.ID, threads)
+		}
+		if ops := opsFor(verbRead, targets, b.ID, 0, false, time.Now()); err == nil && len(ops) > 0 {
+			_, err = a.store.Enqueue(b.Account, ops)
+		}
+		a.update(func() {
+			if err != nil {
+				log.Printf("read all: %v", err)
+				a.notice = "没能全部标为已读：" + errorText(err)
+				return
+			}
+			if e != nil {
+				e.Kick()
+			}
+		})
+	}()
+}
+
 // confirmation is the question a delete for good asks.
 type confirmation struct {
 	open    bool
@@ -504,6 +554,12 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.act(verbDelete, a.picked(), 0)
 	case c.Shortcut(0, ui.KeyS):
 		a.act(verbStar, a.picked(), 0)
+	case c.Shortcut(ui.Shift, ui.Key1):
+		if a.can(verbNotJunk) {
+			a.act(verbNotJunk, a.picked(), 0)
+		} else {
+			a.act(verbJunk, a.picked(), 0)
+		}
 	case c.Shortcut(ui.Shift, ui.KeyI):
 		a.act(verbRead, a.picked(), 0)
 	case c.Shortcut(ui.Shift, ui.KeyU):
@@ -539,6 +595,12 @@ func (a *App) actionButtons(c *ui.Context) {
 		if a.can(verbDelete) && kit.IconButton(c, "delete", iconTrash, "删除", "删除（#）").Clicked() {
 			a.act(verbDelete, threads, 0)
 		}
+		if a.can(verbJunk) && kit.IconButton(c, "junk", iconJunk, "标为垃圾邮件", "标为垃圾邮件（!）").Clicked() {
+			a.act(verbJunk, threads, 0)
+		}
+		if a.can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, "不是垃圾邮件", "不是垃圾邮件（!）").Clicked() {
+			a.act(verbNotJunk, threads, 0)
+		}
 		if kit.IconButton(c, "unread", iconMail, "标为未读", "标为未读（Shift+U）").Clicked() {
 			a.act(verbUnread, threads, 0)
 		}
@@ -560,6 +622,13 @@ func (a *App) rowMenu(m *ui.Menu, run *func()) {
 	}
 	if m.Item("删除").Shortcut(0, ui.KeyDelete).Disabled(!a.can(verbDelete)).Chosen() {
 		*run = do(verbDelete)
+	}
+	if a.can(verbNotJunk) {
+		if m.Item("不是垃圾邮件").Shortcut(ui.Shift, ui.Key1).Chosen() {
+			*run = do(verbNotJunk)
+		}
+	} else if m.Item("标为垃圾邮件").Shortcut(ui.Shift, ui.Key1).Disabled(!a.can(verbJunk)).Chosen() {
+		*run = do(verbJunk)
 	}
 	m.Separator()
 	if m.Item("标为已读").Shortcut(ui.Shift, ui.KeyI).Chosen() {

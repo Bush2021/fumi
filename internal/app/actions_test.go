@@ -221,3 +221,70 @@ func TestPickSeveral(t *testing.T) {
 		t.Errorf("%q", h.tt.Texts())
 	}
 }
+
+// moves returns the moves waiting for the engine.
+func (h *harness) moves() []store.Op {
+	due, _ := h.store.DueOps("a", time.Now().Add(time.Hour))
+	return slices.DeleteFunc(due, func(op store.Op) bool { return op.Kind != store.OpMove })
+}
+
+func TestJunk(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	h.tt.Key(ui.Shift, ui.Key1)
+	h.settle()
+	if h.tt.HasText("GitHub") || !h.tt.HasText("已将会话标为垃圾邮件") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	due := h.moves()
+	if len(due) != 1 || due[0].Dest != h.box("Junk").ID {
+		t.Fatalf("ops %+v", due)
+	}
+	// Made on the server, the message is in the junk, where ! takes it back.
+	h.store.FinishOps("a", due, true)
+	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: h.box("Junk").ID, UID: 1, MessageID: "g1",
+		Subject: "[Bush2021/fumi] Add the reader (#12)", From: store.Address{Name: "GitHub", Addr: "notifications@github.com"}, Date: time.Now()}})
+	h.settle()
+	h.choose("m" + strconv.FormatInt(h.box("Junk").ID, 10))
+	h.settle()
+	h.tt.Click("GitHub")
+	h.settle()
+	if !h.tt.HasText("不是垃圾邮件") {
+		t.Fatalf("no button: %q", h.tt.Texts())
+	}
+	h.tt.Key(ui.Shift, ui.Key1)
+	h.settle()
+	due = h.moves()
+	if len(due) != 1 || due[0].Dest != h.box("INBOX").ID || !h.tt.HasText("已将会话移回收件箱") {
+		t.Errorf("ops %+v, %q", due, h.tt.Texts())
+	}
+}
+
+func TestMarkAllRead(t *testing.T) {
+	h := newHarness(t, false)
+	if err := h.tt.Click("全部标为已读"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	for id, f := range h.flags(t, "INBOX") {
+		if f&store.Seen == 0 {
+			t.Errorf("%s unread", id)
+		}
+	}
+	// The sidebar's menu does a mailbox not shown.
+	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: h.box("Projects").ID, UID: 1, MessageID: "p1",
+		Subject: "Roadmap", From: store.Address{Addr: "lin@example.com"}, Date: time.Now()}})
+	h.settle()
+	if err := h.tt.RightClick("Projects"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if err := h.tt.ChooseMenuItem("全部标为已读"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if f := h.flags(t, "Projects"); f["p1"]&store.Seen == 0 {
+		t.Errorf("flags %v", f)
+	}
+}

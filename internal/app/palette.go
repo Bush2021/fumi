@@ -81,6 +81,8 @@ func (a *App) commands() []command {
 		}
 		add(verbArchive, "归档", "archive guidang", "E", iconArchive)
 		add(verbDelete, "删除", "delete trash shanchu", "#", iconTrash)
+		add(verbJunk, "标为垃圾邮件", "junk spam laji", "!", iconJunk)
+		add(verbNotJunk, "不是垃圾邮件", "not junk spam laji", "!", iconInbox)
 		add(verbRead, "标为已读", "read yidu", "Shift+I", iconMailOpen)
 		add(verbUnread, "标为未读", "unread weidu", "Shift+U", iconMail)
 		add(verbStar, "加星标或取消", "star flag xingbiao", "S", iconStar)
@@ -97,6 +99,9 @@ func (a *App) commands() []command {
 				}
 			}
 		}
+	}
+	if len(a.list.threads) > 0 && a.list.loaded {
+		out = append(out, command{label: "全部标为已读", words: "mark all read quanbu yidu", icon: iconCheckAll, run: a.markAllRead})
 	}
 	if len(a.undo.parts) > 0 {
 		u := a.undo
