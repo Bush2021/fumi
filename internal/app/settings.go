@@ -5,8 +5,8 @@ import (
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/discover"
-	"github.com/Bush2021/fumi/internal/imapsync"
 )
 
 var themes = []string{desk.ThemeSystem, desk.ThemeLight, desk.ThemeDark}
@@ -54,7 +54,7 @@ func (a *App) settingsPage(c *ui.Context) {
 					detail += " · 还没有发信服务器"
 				}
 				if r := a.engines[acc.ID]; r != nil && r.status.Err != nil &&
-					(r.status.State == imapsync.Failed || r.status.State == imapsync.Offline) {
+					(r.status.State == backend.Failed || r.status.State == backend.Offline) {
 					detail = errorText(r.status.Err)
 				}
 				id := acc.ID

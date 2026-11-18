@@ -12,6 +12,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/store"
@@ -34,33 +35,19 @@ const (
 	idleRenew = 25 * time.Minute
 )
 
-// State is what an engine is doing.
-type State int
-
-const (
-	Connecting State = iota
-	Syncing
-	Ready   // in step with the server, waiting for news
-	Offline // the server cannot be reached; it tries again
-	Failed  // the server refused the account's sign-in
-)
-
-// Status is an engine's state, with the error that put it there.
-type Status struct {
-	State State
-	Err   error
-}
-
 // Config is what an engine needs of its account.
 type Config struct {
 	Account  config.Account
 	Password func() (string, error)
+	// SMTP returns the account's SMTP server as it is now: the user may set
+	// it after the engine started.
+	SMTP func() config.Server
 	Store    *store.Store
 	// Metered tells a connection that counts the data, on which bodies are
 	// fetched only as they are opened.
 	Metered func() bool
 	// Status receives each change of state, on the engine's goroutine.
-	Status func(Status)
+	Status func(backend.Status)
 	// Refused receives the server's refusal of an op, which the cache has
 	// taken back, on the engine's goroutine.
 	Refused func(error)
@@ -100,16 +87,16 @@ func (e *Engine) Kick() {
 	}
 }
 
-func (e *Engine) status(s State, err error) {
+func (e *Engine) status(s backend.State, err error) {
 	if e.cfg.Status != nil {
-		e.cfg.Status(Status{s, err})
+		e.cfg.Status(backend.Status{State: s, Err: err})
 	}
 }
 
 func (e *Engine) dial(ctx context.Context, h *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	pw, err := e.cfg.Password()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAuth, err)
+		return nil, fmt.Errorf("%w: %v", backend.ErrAuth, err)
 	}
 	a := e.cfg.Account
 	return dial(ctx, a.IMAP, a.Username, pw, h)
@@ -120,13 +107,13 @@ func (e *Engine) Run(ctx context.Context) {
 	defer e.closeFetch()
 	wait := 5 * time.Second
 	for {
-		e.status(Connecting, nil)
+		e.status(backend.Connecting, nil)
 		err := e.session(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, ErrAuth) {
-			e.status(Failed, err)
+		if errors.Is(err, backend.ErrAuth) {
+			e.status(backend.Failed, err)
 			// A refused password waits for the user to give another.
 			select {
 			case <-ctx.Done():
@@ -136,7 +123,7 @@ func (e *Engine) Run(ctx context.Context) {
 			}
 		}
 		log.Printf("imap %s: %v", e.cfg.Account.Label(), err)
-		e.status(Offline, err)
+		e.status(backend.Offline, err)
 		select {
 		case <-ctx.Done():
 			return
@@ -155,7 +142,7 @@ func (e *Engine) session(ctx context.Context) error {
 		return err
 	}
 	defer c.Close()
-	e.status(Syncing, nil)
+	e.status(backend.Syncing, nil)
 	boxes, err := e.listMailboxes(c)
 	if err != nil {
 		return err
@@ -166,7 +153,7 @@ func (e *Engine) session(ctx context.Context) error {
 	if err := e.syncAll(ctx, c, boxes); err != nil {
 		return err
 	}
-	e.status(Ready, nil)
+	e.status(backend.Ready, nil)
 
 	inboxChanged := make(chan struct{}, 1)
 	idleCtx, stopIdle := context.WithCancel(ctx)
@@ -195,26 +182,26 @@ func (e *Engine) session(ctx context.Context) error {
 		case <-c.Closed():
 			return errors.New("the server closed the connection")
 		case <-inboxChanged:
-			e.status(Syncing, nil)
+			e.status(backend.Syncing, nil)
 			if err := e.syncMailbox(ctx, c, inbox); err != nil {
 				return err
 			}
-			e.status(Ready, nil)
+			e.status(backend.Ready, nil)
 		case <-e.wake:
-			e.status(Syncing, nil)
+			e.status(backend.Syncing, nil)
 			if boxes, err = e.listMailboxes(c); err != nil {
 				return err
 			}
 			if err := e.syncAll(ctx, c, boxes); err != nil {
 				return err
 			}
-			e.status(Ready, nil)
+			e.status(backend.Ready, nil)
 		case <-ticker.C:
-			e.status(Syncing, nil)
+			e.status(backend.Syncing, nil)
 			if err := e.syncAll(ctx, c, boxes); err != nil {
 				return err
 			}
-			e.status(Ready, nil)
+			e.status(backend.Ready, nil)
 		}
 	}
 }
@@ -543,7 +530,7 @@ func (e *Engine) FetchBody(ctx context.Context, m store.Message) error {
 	}
 	for attempt := 0; ; attempt++ {
 		err := e.fetchOn(ctx, b.Name, m)
-		if err == nil || attempt == 1 || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+		if err == nil || attempt == 1 || errors.Is(err, backend.ErrAuth) || ctx.Err() != nil {
 			return err
 		}
 		// A connection the server dropped while idle: once more on a new one.
@@ -567,7 +554,7 @@ func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part
 	var data []byte
 	for attempt := 0; ; attempt++ {
 		data, err = e.partOn(ctx, b.Name, m.UID, p)
-		if err == nil || attempt == 1 || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+		if err == nil || attempt == 1 || errors.Is(err, backend.ErrAuth) || ctx.Err() != nil {
 			return data, err
 		}
 		e.closeFetch()

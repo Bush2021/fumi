@@ -6,11 +6,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/emersion/go-imap/v2"
-
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
-	"github.com/Bush2021/fumi/internal/imapsync"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -85,7 +82,7 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 	type found struct {
 		acc    config.Account
 		ok     bool
-		engine *imapsync.Engine
+		engine backend.Engine
 	}
 	f := onMain(a, func() found {
 		acc, ok := a.account(it.Account)
@@ -101,24 +98,24 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 	if !f.ok {
 		return fail(errors.New("这个账户已经移除了。"), true)
 	}
+	if f.engine == nil {
+		return errors.New("the account's engine is not running")
+	}
 	if !it.Sent {
-		if f.acc.SMTP.Host == "" {
-			return fail(errors.New("还不知道发信服务器：在设置里填写 SMTP 服务器。"), true)
-		}
 		raw, err := a.outbox.Raw(it.ID)
-		if err != nil {
-			return fail(err, true)
+		var kept []byte
+		if err == nil {
+			kept, err = a.outbox.Copy(it.ID)
 		}
-		pw, err := mygo.Secrets.Get(f.acc.SecretKey())
 		if err != nil {
 			return fail(err, true)
 		}
 		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		err = mailout.Send(sctx, f.acc.SMTP, f.acc.Username, string(pw), it.From, it.Rcpt, raw)
+		err = f.engine.Send(sctx, it.From, it.Rcpt, raw, kept)
 		cancel()
 		if err != nil {
 			log.Printf("send %s: %v", it.ID, err)
-			return fail(err, mailout.Permanent(err))
+			return fail(err, backend.Permanent(err))
 		}
 		it.Sent, it.Err, it.Stuck = true, "", false
 		if err := a.outbox.Save(it); err != nil {
@@ -131,16 +128,13 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		}
 		a.update(func() { a.toasts = append(a.toasts, toastSent(it)) })
 	}
-	if f.engine == nil {
-		return errors.New("the account's engine is not running")
-	}
 	copy, err := a.outbox.Copy(it.ID)
 	if err == nil {
 		actx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		_, err = f.engine.Append(actx, store.RoleSent, copy, imap.FlagSeen)
+		err = f.engine.KeepSent(actx, copy)
 		cancel()
 	}
-	if err != nil && !errors.Is(err, imapsync.ErrNoMailbox) {
+	if err != nil {
 		log.Printf("sent copy %s: %v", it.ID, err)
 		return fail(err, false)
 	}

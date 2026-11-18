@@ -8,7 +8,7 @@ import (
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -151,11 +151,11 @@ func (a *App) statusFoot(c *ui.Context) {
 		}
 		rank, w, col := 0, "已同步", t.Success
 		switch r.status.State {
-		case imapsync.Connecting, imapsync.Syncing:
+		case backend.Connecting, backend.Syncing:
 			rank, w, col = 1, "正在同步", t.Warning
-		case imapsync.Offline:
+		case backend.Offline:
 			rank, w, col = 2, "无法连接", t.Danger
-		case imapsync.Failed:
+		case backend.Failed:
 			rank, w, col = 3, "登录失败", t.Danger
 		}
 		if rank > worst {
@@ -343,5 +343,5 @@ func subjectOf(r store.ThreadRow) string {
 // syncing tells an account whose engine has not finished its first sync.
 func (a *App) syncing(account string) bool {
 	r := a.engines[account]
-	return r != nil && (r.status.State == imapsync.Syncing || r.status.State == imapsync.Connecting)
+	return r != nil && (r.status.State == backend.Syncing || r.status.State == backend.Connecting)
 }

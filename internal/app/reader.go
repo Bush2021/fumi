@@ -33,7 +33,7 @@ type reader struct {
 	errs    map[int64]string // why a body did not come
 	remote  map[int64]bool   // messages whose remote images the user asked for
 	docs    map[docKey]mailmime.Document
-	getting map[string]bool // attachments being fetched, by message and part
+	getting map[string]bool          // attachments being fetched, by message and part
 	invites map[int64]*invite.Invite // parsed, nil for what did not parse
 }
 

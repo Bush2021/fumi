@@ -7,11 +7,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/store"
 )
-
-// ErrNoMailbox is an account without a mailbox of the role asked for.
-var ErrNoMailbox = errors.New("the account has no such mailbox")
 
 // role returns the account's mailbox of a role.
 func (e *Engine) roleBox(role string) (store.Mailbox, error) {
@@ -21,7 +19,7 @@ func (e *Engine) roleBox(role string) (store.Mailbox, error) {
 	}
 	b, ok := find(boxes, role)
 	if !ok || b.NoSelect {
-		return store.Mailbox{}, ErrNoMailbox
+		return store.Mailbox{}, backend.ErrNoMailbox
 	}
 	return b, nil
 }
@@ -36,7 +34,7 @@ func (e *Engine) onFetch(ctx context.Context, fn func() error) error {
 		if err == nil {
 			err = fn()
 		}
-		if err == nil || attempt == 1 || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+		if err == nil || attempt == 1 || errors.Is(err, backend.ErrAuth) || ctx.Err() != nil {
 			return err
 		}
 		if _, ok := errors.AsType[*imap.Error](err); ok {
@@ -46,10 +44,10 @@ func (e *Engine) onFetch(ctx context.Context, fn func() error) error {
 	}
 }
 
-// Append adds a message to the account's mailbox of a role, as a sent
+// append adds a message to the account's mailbox of a role, as a sent
 // message to the Sent mailbox, and syncs it into the cache. It returns its
 // UID where the server tells (UIDPLUS), else 0.
-func (e *Engine) Append(ctx context.Context, role string, raw []byte, flags ...imap.Flag) (uint32, error) {
+func (e *Engine) append(ctx context.Context, role string, raw []byte, flags ...imap.Flag) (uint32, error) {
 	b, err := e.roleBox(role)
 	if err != nil {
 		return 0, err
@@ -77,11 +75,11 @@ func (e *Engine) Append(ctx context.Context, role string, raw []byte, flags ...i
 	return uid, err
 }
 
-// DiscardDrafts deletes from the Drafts mailbox the copies of a draft, by
+// discardDrafts deletes from the Drafts mailbox the copies of a draft, by
 // its Message-ID, but the one of UID keep: the copies its saves left, or
 // all of them, with keep 0, once it is sent or thrown away. They are
 // expunged only where UIDPLUS limits the expunge to them.
-func (e *Engine) DiscardDrafts(ctx context.Context, messageID string, keep uint32) error {
+func (e *Engine) discardDrafts(ctx context.Context, messageID string, keep uint32) error {
 	b, err := e.roleBox(store.RoleDrafts)
 	if err != nil {
 		return err

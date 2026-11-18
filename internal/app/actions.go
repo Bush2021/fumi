@@ -10,7 +10,7 @@ import (
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -203,7 +203,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 		a.advance(threads)
 	}
 	now := time.Now()
-	engines := map[string]*imapsync.Engine{}
+	engines := map[string]backend.Engine{}
 	for _, j := range jobs {
 		engines[j.account] = a.engine(j.account)
 	}

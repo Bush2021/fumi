@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
 	"github.com/Bush2021/fumi/internal/imapsync"
@@ -21,14 +22,14 @@ var securities = map[string]config.Security{"SSL/TLS": config.TLS, "STARTTLS": c
 
 // accountForm is the dialog that adds an account.
 type accountForm struct {
-	open                     bool
-	email, password, name    string
-	host, port, security     string
-	username                 string
-	server                   bool // the server's fields show
-	busy                     bool
-	step                     string // what busy is doing
-	err                      string
+	open                  bool
+	email, password, name string
+	host, port, security  string
+	username              string
+	server                bool // the server's fields show
+	busy                  bool
+	step                  string // what busy is doing
+	err                   string
 }
 
 func (f *accountForm) start() {
@@ -141,7 +142,7 @@ func (a *App) addAccount() {
 			f.busy = false
 			if err != nil {
 				f.server = true
-				if errors.Is(err, imapsync.ErrAuth) {
+				if errors.Is(err, backend.ErrAuth) {
 					f.err = "服务器拒绝了用户名或密码。有的邮箱要用专门的应用密码登录。"
 				} else {
 					f.err = "连不上 " + discover.Label(server) + "：" + errorText(err)

@@ -14,6 +14,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -234,7 +235,7 @@ func TestEngineRefusedPassword(t *testing.T) {
 	srv := serve(t)
 	host, port, _ := net.SplitHostPort(srv.addr)
 	err := Test(context.Background(), config.Server{Host: host, Port: atoi(port), Security: config.Plain}, "me", "wrong")
-	if err == nil || !strings.Contains(err.Error(), ErrAuth.Error()) {
+	if err == nil || !strings.Contains(err.Error(), backend.ErrAuth.Error()) {
 		t.Errorf("err %v", err)
 	}
 }

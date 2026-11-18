@@ -21,13 +21,11 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-message/charset"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/store"
 )
-
-// ErrAuth is a server's refusal of the user name or the password.
-var ErrAuth = errors.New("the server refused the user name or the password")
 
 // dial connects to a server and signs in.
 func dial(ctx context.Context, s config.Server, username, password string, h *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
@@ -59,7 +57,7 @@ func dial(ctx context.Context, s config.Server, username, password string, h *im
 				c.Close()
 				var ierr *imap.Error
 				if errors.As(err, &ierr) && (ierr.Code == imap.ResponseCodeAuthenticationFailed || ierr.Type == imap.StatusResponseTypeNo) {
-					err = fmt.Errorf("%w: %s", ErrAuth, ierr.Text)
+					err = fmt.Errorf("%w: %s", backend.ErrAuth, ierr.Text)
 				}
 			}
 		}

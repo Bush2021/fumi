@@ -11,6 +11,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -26,8 +27,8 @@ func run(t *testing.T, srv server) (*Engine, *store.Store, map[string]store.Mail
 	host, port, _ := net.SplitHostPort(srv.addr)
 	acc := config.Account{ID: "a", Username: "me", IMAP: config.Server{Host: host, Port: atoi(port), Security: config.Plain}}
 	ready := make(chan struct{}, 1)
-	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st, Status: func(s Status) {
-		if s.State == Ready {
+	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st, Status: func(s backend.Status) {
+		if s.State == backend.Ready {
 			select {
 			case ready <- struct{}{}:
 			default:
@@ -136,29 +137,29 @@ func TestEngineAppends(t *testing.T) {
 	srv.user.Create("Drafts", nil)
 	e, st, boxes := run(t, srv)
 	ctx := context.Background()
-	if _, err := e.Append(ctx, store.RoleSent, []byte(later), imap.FlagSeen); err != nil {
+	if _, err := e.append(ctx, store.RoleSent, []byte(later), imap.FlagSeen); err != nil {
 		t.Fatal(err)
 	}
 	until(t, st, func() bool { return len(targets(t, st, boxes["Sent"])) == 1 })
 	draft := func(body string) []byte {
 		return []byte(crlf("From: me@example.com\nSubject: Draft\nMessage-ID: <d@example.com>\n\n" + body + "\n"))
 	}
-	first, err := e.Append(ctx, store.RoleDrafts, draft("one"), imap.FlagDraft)
+	first, err := e.append(ctx, store.RoleDrafts, draft("one"), imap.FlagDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.Append(ctx, store.RoleDrafts, draft("two"), imap.FlagDraft)
+	second, err := e.append(ctx, store.RoleDrafts, draft("two"), imap.FlagDraft)
 	if err != nil || first == 0 || second == first {
 		t.Fatalf("uids %d %d %v", first, second, err)
 	}
-	if err := e.DiscardDrafts(ctx, "<d@example.com>", second); err != nil {
+	if err := e.discardDrafts(ctx, "<d@example.com>", second); err != nil {
 		t.Fatal(err)
 	}
 	left := look(t, srv, "Drafts")
 	if _, ok := left[second]; len(left) != 1 || !ok {
 		t.Errorf("drafts %v", left)
 	}
-	if err := e.DiscardDrafts(ctx, "<d@example.com>", 0); err != nil {
+	if err := e.discardDrafts(ctx, "<d@example.com>", 0); err != nil {
 		t.Fatal(err)
 	}
 	if left := look(t, srv, "Drafts"); len(left) != 0 {

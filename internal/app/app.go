@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
 	"github.com/Bush2021/fumi/internal/imapsync"
@@ -91,9 +92,9 @@ const (
 
 // running is an account's engine, as it goes.
 type running struct {
-	engine *imapsync.Engine
+	engine backend.Engine
 	cancel context.CancelFunc
-	status imapsync.Status
+	status backend.Status
 }
 
 // New opens the cache and reads the accounts.
@@ -231,9 +232,15 @@ func (a *App) startEngine(acc config.Account) {
 			b, err := mygo.Secrets.Get(acc.SecretKey())
 			return string(b), err
 		},
+		SMTP: func() config.Server {
+			return onMain(a, func() config.Server {
+				cur, _ := a.account(acc.ID)
+				return cur.SMTP
+			})
+		},
 		Store:   a.store,
 		Metered: func() bool { return mygo.Network.Status().Metered },
-		Status: func(s imapsync.Status) {
+		Status: func(s backend.Status) {
 			a.update(func() { r.status = s })
 		},
 		Refused: func(err error) {
@@ -380,7 +387,7 @@ func (a *App) choose(nav string) {
 }
 
 // engine returns the engine of an account.
-func (a *App) engine(account string) *imapsync.Engine {
+func (a *App) engine(account string) backend.Engine {
 	if r, ok := a.engines[account]; ok {
 		return r.engine
 	}
@@ -392,8 +399,10 @@ func errorText(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, imapsync.ErrAuth):
+	case errors.Is(err, backend.ErrAuth):
 		return "服务器拒绝了用户名或密码。"
+	case errors.Is(err, backend.ErrNoSMTP):
+		return "还不知道发信服务器：在设置里填写 SMTP 服务器。"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "服务器没有回应。"
 	}

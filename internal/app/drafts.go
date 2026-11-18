@@ -15,10 +15,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
-	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-message/mail"
 
-	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -154,19 +153,15 @@ func (a *App) saveServer(cm *composer) {
 	state := cm.state()
 	go func() {
 		raw, _, err := mailout.Build(m, true)
-		var uid uint32
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if err == nil {
-			uid, err = e.Append(ctx, store.RoleDrafts, raw, imap.FlagDraft, imap.FlagSeen)
-		}
-		if err == nil && uid != 0 {
-			err = e.DiscardDrafts(ctx, "<"+cm.messageID+">", uid)
+			err = e.SaveDraft(ctx, cm.messageID, raw)
 		}
 		a.update(func() {
 			cm.saving = false
 			switch {
-			case err != nil && !errors.Is(err, imapsync.ErrNoMailbox):
+			case err != nil && !errors.Is(err, backend.ErrNoMailbox):
 				log.Printf("draft on the server: %v", err)
 				cm.serverDirty = true
 			case cm.state() == state && !cm.sent && !cm.dropped:
@@ -195,7 +190,7 @@ func (a *App) dropDraft(cm *composer) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := e.DiscardDrafts(ctx, "<"+id+">", 0); err != nil && !errors.Is(err, imapsync.ErrNoMailbox) {
+		if err := e.DiscardDraft(ctx, id); err != nil && !errors.Is(err, backend.ErrNoMailbox) {
 			log.Printf("draft on the server: %v", err)
 		}
 	}()
@@ -333,7 +328,7 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 
 // draftFromMessage makes a composer of a draft another client saved: its
 // body, quote and all, becomes what the user edits.
-func (a *App) draftFromMessage(e *imapsync.Engine, m store.Message) (*composer, error) {
+func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, ok, err := a.store.Body(m.ID)
