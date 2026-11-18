@@ -1,6 +1,6 @@
 module github.com/Bush2021/fumi
 
-go 1.27.4
+go 1.27.3
 
 replace github.com/Bush2021/mygo-kit => ../mygo-kit
 
