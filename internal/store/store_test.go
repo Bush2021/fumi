@@ -120,3 +120,32 @@ func TestRemoveAndFlags(t *testing.T) {
 		t.Errorf("a removed message is found: %v", got)
 	}
 }
+
+func TestSearchFields(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Trash", Role: RoleTrash}})
+	inbox, trash := boxes[0].ID, boxes[1].ID
+	if boxes[0].Role != RoleInbox {
+		inbox, trash = trash, inbox
+	}
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: inbox, UID: 1, MessageID: "1", Subject: "Plan", From: Address{"Ada", "ada@x"},
+			Recipients: Recipients{To: []Address{{"Bo", "bo@x"}}, Cc: []Address{{"Cy", "cy@x"}}}},
+		{Account: "a", Mailbox: trash, UID: 1, MessageID: "2", Subject: "Trashed", From: Address{"Zed", "zed@x"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int{
+		"from:ada": 1, "to:ada": 0, "to:bo": 1, "from:bo": 0, "cc:cy": 1, "cc:bo": 0, "ada": 1,
+		// A thread only in the trash is not shown among the results.
+		"trashed": 0, "from:zed": 0,
+	} {
+		got, err := s.Search("a", ParseQuery(q), 10)
+		if err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if len(got) != want {
+			t.Errorf("%q found %d threads, want %d", q, len(got), want)
+		}
+	}
+}

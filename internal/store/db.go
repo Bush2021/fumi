@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 5
+const version = 6
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -92,8 +92,10 @@ CREATE TABLE inline_parts (
 	data BLOB NOT NULL,
 	PRIMARY KEY (message, cid)
 ) WITHOUT ROWID;
+-- AUTOINCREMENT: an op replaced while the engine makes it must not hand
+-- its ID to the new one, which finishing the old would then delete.
 CREATE TABLE ops (
-	id INTEGER PRIMARY KEY,
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	account TEXT NOT NULL,
 	message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
 	kind INTEGER NOT NULL,
@@ -104,7 +106,7 @@ CREATE TABLE ops (
 );
 CREATE INDEX ops_by_due ON ops (account, due);
 CREATE INDEX ops_by_message ON ops (message);
-CREATE VIRTUAL TABLE search USING fts5(subject, people, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE search USING fts5(subject, sender, recipient, cc, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER messages_unindex AFTER DELETE ON messages BEGIN
 	DELETE FROM search WHERE rowid = old.id;
 END;

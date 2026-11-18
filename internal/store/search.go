@@ -116,8 +116,9 @@ func ParseQuery(s string) Query {
 		if ok && val != "" {
 			switch strings.ToLower(key) {
 			case "from", "to", "cc":
+				column := map[string]string{"from": "sender", "to": "recipient", "cc": "cc"}[strings.ToLower(key)]
 				if p := phrase(val); p != "" {
-					parts = append(parts, "people : "+p)
+					parts = append(parts, column+" : "+p)
 				}
 				continue
 			case "subject":
@@ -176,7 +177,9 @@ func fields(s string) []string {
 // Search returns the threads of an account, or of every account when it is
 // "", with messages that match q, the latest first, at most limit of them.
 func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
-	where := visible
+	// As ThreadRows of a search, which shows none of the trash or the junk:
+	// a thread found only there would be a blank row.
+	where := visible + " AND x.role NOT IN ('trash', 'junk')"
 	var args []any
 	if account != "" {
 		where += " AND m.account = ?"
@@ -188,6 +191,7 @@ func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
 		where += " AND search MATCH ?"
 		args = append(args, q.Match)
 	}
+	from += " JOIN mailboxes x ON x.id = m.mailbox"
 	if q.Unread {
 		where += " AND m.flags & 1 = 0"
 	}

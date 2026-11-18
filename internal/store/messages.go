@@ -170,19 +170,20 @@ func addMessage(c *conn, m *Message) error {
 			}
 		}
 	}
-	return c.exec("INSERT INTO search (rowid, subject, people, body) VALUES (?, ?, ?, ?)",
-		m.ID, indexText(m.Subject), indexText(people(m)), indexText(m.Snippet))
+	return c.index(m.ID, m, m.Snippet)
 }
 
-func people(m *Message) string {
+// index puts a message in the search index, with words of its body.
+func (c *conn) index(id int64, m *Message, words string) error {
+	return c.exec("INSERT INTO search (rowid, subject, sender, recipient, cc, body) VALUES (?, ?, ?, ?, ?, ?)",
+		id, indexText(m.Subject), indexText(addressText(m.From)), indexText(addressText(m.Recipients.To...)),
+		indexText(addressText(m.Recipients.Cc...)), indexText(words))
+}
+
+func addressText(list ...Address) string {
 	var b strings.Builder
-	add := func(a Address) { b.WriteString(a.Name + " " + a.Addr + " ") }
-	add(m.From)
-	for _, a := range m.Recipients.To {
-		add(a)
-	}
-	for _, a := range m.Recipients.Cc {
-		add(a)
+	for _, a := range list {
+		b.WriteString(a.Name + " " + a.Addr + " ")
 	}
 	return b.String()
 }
@@ -298,8 +299,7 @@ func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snip
 		if err := c.exec("DELETE FROM search WHERE rowid = ?", id); err != nil {
 			return err
 		}
-		return c.exec("INSERT INTO search (rowid, subject, people, body) VALUES (?, ?, ?, ?)",
-			id, indexText(m.Subject), indexText(people(&m)), indexText(words))
+		return c.index(id, &m, words)
 	})
 	if err == nil {
 		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})

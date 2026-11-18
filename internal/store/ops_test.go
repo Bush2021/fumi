@@ -113,3 +113,26 @@ func TestOps(t *testing.T) {
 		t.Errorf("uids %v", uids)
 	}
 }
+
+func TestOpReplacedWhileMade(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	inbox := boxes[0].ID
+	if err := s.AddMessages([]Message{{Account: "a", Mailbox: inbox, UID: 1, MessageID: "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	threads, _ := s.Threads(inbox)
+	targets, _ := s.Targets("a", inbox, threads)
+	now := time.Now()
+	s.Enqueue("a", []Op{{Message: targets[0].ID, Kind: OpFlag, Flag: Seen, Set: true, Due: now}})
+	making, _ := s.DueOps("a", now)
+	// Marked unread again while the engine marks it read: finishing the
+	// first must leave the second.
+	s.Enqueue("a", []Op{{Message: targets[0].ID, Kind: OpFlag, Flag: Seen, Set: false, Due: now}})
+	if err := s.FinishOps("a", making, true); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := s.DueOps("a", now); len(left) != 1 || left[0].Set {
+		t.Errorf("ops left %+v", left)
+	}
+}
