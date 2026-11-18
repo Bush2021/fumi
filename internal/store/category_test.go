@@ -48,6 +48,13 @@ func TestInboxThreads(t *testing.T) {
 	if err != nil || len(unread) != 3 {
 		t.Fatalf("unread %+v %v", unread, err)
 	}
+	arrived, err := s.Arrivals(1, 10)
+	if err != nil || len(arrived) != 3 || arrived[0].From != "dee@x" || arrived[0].Category() != Important || arrived[2].Category() != Other {
+		t.Fatalf("arrivals %+v %v", arrived, err)
+	}
+	if last, _ := s.LastMessage(); last != 7 {
+		t.Errorf("last %d", last)
+	}
 	got, err := s.InboxThreads("a", inbox, false)
 	if err != nil {
 		t.Fatal(err)

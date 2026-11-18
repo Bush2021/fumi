@@ -74,6 +74,43 @@ func (t InboxThread) Category() Category {
 	return Other
 }
 
+// Arrival is a message that came into an inbox, with what decides its
+// tab.
+type Arrival struct {
+	InboxThread
+	ID      int64
+	Account string
+	Mailbox int64
+	Name    string // the sender's
+	Subject string
+}
+
+// LastMessage is the ID of the message the cache added last.
+func (s *Store) LastMessage() (int64, error) {
+	var id int64
+	err := s.r.query("SELECT coalesce(max(id), 0) FROM messages", nil, func(st *sqlite3.Stmt) { id = st.ColumnInt64(0) })
+	return id, err
+}
+
+// Arrivals returns the unread messages of inboxes the cache added after
+// the message after, the latest first, at most limit of them.
+func (s *Store) Arrivals(after int64, limit int) ([]Arrival, error) {
+	var out []Arrival
+	err := s.r.query(`SELECT m.id, m.account, m.mailbox, m.thread, m.date, m.from_name, m.from_addr, m.subject, m.kind,
+			EXISTS (SELECT 1 FROM correspondents c WHERE c.account = m.account AND c.addr = m.from_addr)
+			OR EXISTS (SELECT 1 FROM messages s JOIN mailboxes y ON y.id = s.mailbox WHERE s.thread = m.thread AND y.role = 'sent')
+		FROM messages m JOIN mailboxes x ON x.id = m.mailbox
+		WHERE m.id > ? AND x.role = 'inbox' AND m.flags & 1 = 0 AND `+visible+` ORDER BY m.date DESC LIMIT ?`,
+		[]any{after, limit}, func(st *sqlite3.Stmt) {
+			out = append(out, Arrival{
+				Thread: st.ColumnInt64(3), Date: time.Unix(st.ColumnInt64(4), 0), From: st.ColumnText(6),
+				Kind: Kind(st.ColumnInt(8)), Known: st.ColumnBool(9), Unread: true,
+				ID: st.ColumnInt64(0), Account: st.ColumnText(1), Mailbox: st.ColumnInt64(2), Name: st.ColumnText(5), Subject: st.ColumnText(7),
+			})
+		})
+	return out, err
+}
+
 // InboxThreads returns the threads with messages in a mailbox, the latest
 // first, with what decides their tab; only those with unread messages
 // there when unread is true.

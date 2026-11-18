@@ -45,10 +45,20 @@ func main() {
 	}
 	win := desk.NewMain(a.OpenWindow, nil)
 	mygo.App.OnSecondInstance(func([]string, string) { win.Show() })
+	mygo.App.OnNotificationClick(func(id string) {
+		win.Show()
+		a.OpenNotification(id)
+	})
 	mygo.App.OnQuit(a.Close)
 	mygo.App.WhenReady(func() {
 		a.Start()
-		win.Show()
+		if err := a.AddTray(win.Show); err != nil {
+			log.Printf("tray: %v", err)
+		}
+		// At login it starts in the tray, to tell of new mail.
+		if !mygo.App.WasOpenedAtLogin() {
+			win.Show()
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

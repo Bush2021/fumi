@@ -119,6 +119,7 @@ type threadList struct {
 	chosen  int
 	picks   ui.Selection[int64] // the threads chosen, when several are
 	opened  int64               // the thread the reader shows
+	want    int64               // a thread to choose when the threads come
 }
 
 func (l *threadList) source() listSource {
@@ -138,11 +139,19 @@ func (l *threadList) choose(i int) {
 	if i >= 0 && i < len(l.threads) {
 		l.picks.Add(l.threads[i])
 	}
+	// The view sets it too, but a list reset has not been built yet.
+	l.state.Selected = &l.chosen
 	l.state.Choose(i)
 }
 
 func (l *threadList) setThreads(got listed) {
 	l.threads, l.from, l.owners, l.unread = got.threads, got.from, got.owners, got.unread
+	if l.want != 0 {
+		if i := slices.Index(l.threads, l.want); i >= 0 {
+			l.choose(i)
+			l.want = 0
+		}
+	}
 	l.loaded = true
 	clear(l.fresh)
 }

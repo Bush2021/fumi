@@ -17,6 +17,8 @@ type Settings struct {
 	ListWidth float32
 	// RemoteFrom are the senders whose remote images load without asking.
 	RemoteFrom []string
+	// Quiet turns off the notifications of new mail in 重要.
+	Quiet bool
 	// Categories are the inbox tabs the user chose for senders, by address:
 	// "important", "notifications", "newsletters" or "other".
 	Categories map[string]string

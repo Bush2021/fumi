@@ -65,6 +65,19 @@ type App struct {
 	draftsDir string
 	smtpForm  smtpForm
 
+	notifyKick chan struct{}
+	// notifyFrom is, by account, how old mail may be and still be told of:
+	// what an engine finds of before it started is not news, as a new
+	// account's first sync or a cache synced again.
+	notifyFrom map[string]time.Time
+	// revealing is the thread of a notification clicked before the
+	// mailboxes were read, as one that started Fumi.
+	revealing   *[2]int64
+	loginItem   *mygo.MenuItem // the tray's 开机启动
+	openAtLogin bool
+	// showNotification shows a desktop notification; tests keep them.
+	showNotification func(mygo.NotificationOptions)
+
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.
 	post func(func())
@@ -120,10 +133,11 @@ func New() (*App, error) {
 
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
-		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), accounts: accounts, settings: settings, cacheDir: cache,
+		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache,
 		http:    &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
-		post: mygo.RunOnMain,
+		post:             mygo.RunOnMain,
+		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 	}
 	a.reader.init()
 	a.list.show(listSource{})
@@ -154,7 +168,16 @@ func (a *App) OpenWindow() *mygo.Window {
 
 // Start starts the engines of the accounts and follows the cache.
 func (a *App) Start() {
-	a.store.OnChange(func(store.Change) { a.changed() })
+	a.store.OnChange(func(store.Change) {
+		a.changed()
+		a.kickNotifier()
+	})
+	a.openAtLogin = mygo.App.OpenAtLogin()
+	last, err := a.store.LastMessage()
+	if err != nil {
+		log.Printf("notify: %v", err)
+	}
+	go a.runNotifier(last)
 	mygo.Network.OnChanged(func(s mygo.NetworkStatus) {
 		if s.Online {
 			for _, r := range a.engines {
@@ -218,6 +241,8 @@ func (a *App) startEngine(acc config.Account) {
 		},
 	})
 	a.engines[acc.ID] = r
+	// A sender's clock may run a little behind.
+	a.notifyFrom[acc.ID] = time.Now().Add(-10 * time.Minute)
 	go r.engine.Run(ctx)
 }
 
@@ -293,6 +318,12 @@ func (a *App) reload() {
 				a.reader.set(msgs, bodies)
 			}
 			a.ensureNav()
+			if p := a.revealing; p != nil {
+				if _, ok := a.mailbox("m" + strconv.FormatInt(p[0], 10)); ok {
+					a.revealing = nil
+					a.reveal(p[0], p[1])
+				}
+			}
 		})
 	}()
 }

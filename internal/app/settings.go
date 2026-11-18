@@ -29,6 +29,21 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 			})
 		})
+		kit.Panel(c, func() {
+			kit.SettingRow(c.Key("notify"), "新邮件通知", "只通知「重要」里的新邮件。", func() {
+				on := !a.settings.Quiet
+				if ui.Switch(c, &on).Label("新邮件通知").Changed() {
+					a.settings.Quiet = !on
+					a.saveSettings()
+				}
+			})
+			kit.SettingRow(c.Key("login"), "开机启动", "登录 Windows 时在托盘里启动，不打开窗口。", func() {
+				on := a.openAtLogin
+				if ui.Switch(c, &on).Label("开机启动").Changed() {
+					a.setOpenAtLogin(on)
+				}
+			})
+		})
 		kit.Heading(c, "账户")
 		kit.Panel(c, func() {
 			for _, acc := range a.accounts.List {
