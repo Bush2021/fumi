@@ -536,7 +536,7 @@ func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte)
 	// from and takes out.
 	err := e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/sendMail", Type: "text/plain",
 		Body: []byte(base64.StdEncoding.EncodeToString(copy))}, nil)
-	if s := backend.StatusOf(err); s >= 400 && s < 500 {
+	if s := backend.StatusOf(err); s >= 400 && s < 500 && s != http.StatusTooManyRequests {
 		return fmt.Errorf("%w: %v", backend.ErrPermanent, err)
 	}
 	if err == nil {
