@@ -185,7 +185,11 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	}
 	a.settings.Answers[answerKey(acc, inv)] = config.Answer{Status: status, Sequence: inv.Sequence}
 	a.saveSettings()
-	a.queue(mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg)
+	a.queue(mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(err error) {
+		if err != nil {
+			a.notice = "邮件没能放进发件箱：" + err.Error()
+		}
+	})
 }
 
 // answerKey is where Settings.Answers keeps an account's answer: the same

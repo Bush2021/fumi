@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 	"github.com/emersion/go-message/mail"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/mailout"
@@ -55,7 +56,8 @@ type composer struct {
 	answers     int64
 	thread      int64 // the thread it replies in, below which it shows
 	files       []attachment
-	fetching    int // a forward's attachments being fetched
+	fetching    int  // attachments being read or fetched
+	queuing     bool // the message is being put in the outbox
 	err         string
 	win         *mygo.Window
 	first, body ui.Handle // the field the composer starts in, and the editor
@@ -68,6 +70,7 @@ type composer struct {
 	localDirty  bool // changed since the draft was last written to disk
 	serverDirty bool // changed since it was last put on the server
 	saving      bool
+	onServers   []string // accounts whose Drafts mailbox got a copy of the draft
 	sent        bool
 	dropped     bool
 }
@@ -227,13 +230,18 @@ func (a *App) reply(kind replyKind) {
 	a.inline = cm
 	e := a.engine(m.Account)
 	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
 		b, ok, err := a.store.Body(m.ID)
 		if (!ok || err != nil) && e != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			if err = e.FetchBody(ctx, m); err == nil {
 				b, ok, err = a.store.Body(m.ID)
 			}
-			cancel()
+		}
+		var inline []mailout.Inline
+		var imgErr error
+		if err == nil && ok {
+			inline, imgErr = a.quotedImages(ctx, e, m, b.HTML)
 		}
 		a.update(func() {
 			if err != nil || !ok {
@@ -242,6 +250,10 @@ func (a *App) reply(kind replyKind) {
 				return
 			}
 			cm.withBody(b)
+			cm.quote.Inline = inline
+			if imgErr != nil {
+				cm.err = "原文的图片没能全部载入：" + errorText(imgErr)
+			}
 		})
 	}()
 	if kind == forward && e != nil {
@@ -262,6 +274,31 @@ func (a *App) reply(kind replyKind) {
 			}()
 		}
 	}
+}
+
+// quotedImages are the pictures the HTML of m shows by "cid:" URLs, which
+// a reply or a forward of it must carry for its quote to show them.
+func (a *App) quotedImages(ctx context.Context, e backend.Engine, m store.Message, html string) ([]mailout.Inline, error) {
+	var out []mailout.Inline
+	var errs []error
+	for _, p := range m.Structure.Related {
+		if p.ContentID == "" || !strings.Contains(html, "cid:"+p.ContentID) {
+			continue
+		}
+		typ, data, ok := a.store.InlinePart(m.ID, p.ContentID)
+		if !ok && e != nil {
+			var err error
+			if data, err = e.FetchPart(ctx, m, p); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			typ, ok = p.Type, true
+		}
+		if ok {
+			out = append(out, mailout.Inline{ContentID: p.ContentID, Name: p.Name, Type: typ, Data: data})
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 // openComposer shows a composer in a window of its own.
@@ -393,7 +430,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 				if cm.fetching > 0 {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c)
-						kit.Muted(c, "正在载入原信的附件")
+						kit.Muted(c, "正在载入附件")
 					})
 				}
 			})
@@ -402,7 +439,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			ui.Text(c, cm.err).TextColor(t.Danger).Selectable()
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			send := ui.PrimaryButton(c.Key("send"), "发送").Disabled(cm.quoting || cm.fetching > 0).Tooltip("Ctrl+Enter")
+			send := ui.PrimaryButton(c.Key("send"), "发送").Disabled(cm.quoting || cm.fetching > 0 || cm.queuing).Tooltip("Ctrl+Enter")
 			if send.Clicked() {
 				a.send(cm)
 			}
@@ -526,6 +563,7 @@ func (a *App) pickFiles(cm *composer) {
 // large to send.
 func (a *App) attachFiles(cm *composer, paths []string) {
 	total := cm.size()
+	cm.fetching++
 	go func() {
 		var add []attachment
 		var errs []error
@@ -549,6 +587,7 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 			add = append(add, attachment{filepath.Base(p), mailout.TypeOf(p), data})
 		}
 		a.update(func() {
+			cm.fetching--
 			cm.files = append(cm.files, add...)
 			if err := errors.Join(errs...); err != nil {
 				cm.err = err.Error()
@@ -560,9 +599,11 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 	}()
 }
 
-// send puts a composer's message in the outbox and closes it.
+// send puts a composer's message in the outbox, then closes the composer
+// and drops its draft: until the outbox has the message, they are all
+// there is of it.
 func (a *App) send(cm *composer) {
-	if cm.quoting || cm.fetching > 0 {
+	if cm.quoting || cm.fetching > 0 || cm.queuing {
 		return
 	}
 	acc, ok := a.account(cm.account)
@@ -579,14 +620,25 @@ func (a *App) send(cm *composer) {
 		return
 	}
 	item := mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers}
-	cm.sent = true
-	a.dropDraft(cm)
-	a.closeComposer(cm)
-	a.queue(item, m)
+	cm.queuing, cm.err = true, ""
+	a.queue(item, m, func(err error) {
+		cm.queuing = false
+		if err != nil {
+			cm.err = "邮件没能放进发件箱：" + err.Error()
+			if cm.win == nil && a.inline != cm {
+				a.notice = cm.err
+			}
+			return
+		}
+		cm.sent = true
+		a.dropDraft(cm)
+		a.closeComposer(cm)
+	})
 }
 
-// queue builds a message and puts it in the outbox for the sender.
-func (a *App) queue(item mailout.Item, m mailout.Message) {
+// queue builds a message and puts it in the outbox for the sender, then
+// calls done on the main thread.
+func (a *App) queue(item mailout.Item, m mailout.Message, done func(error)) {
 	go func() {
 		raw, id, err := mailout.Build(m, false)
 		var kept []byte
@@ -600,12 +652,12 @@ func (a *App) queue(item mailout.Item, m mailout.Message) {
 		a.update(func() {
 			if err != nil {
 				log.Printf("send: %v", err)
-				a.notice = "邮件没能放进发件箱：" + err.Error()
-				return
+			} else {
+				a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: "正在发送…"})
+				a.loadOutbox()
+				a.kickSender()
 			}
-			a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: "正在发送…"})
-			a.loadOutbox()
-			a.kickSender()
+			done(err)
 		})
 	}()
 }

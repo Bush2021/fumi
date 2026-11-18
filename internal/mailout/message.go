@@ -8,6 +8,7 @@ import (
 	"html"
 	"maps"
 	"mime"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,8 @@ type Quote struct {
 	Intro      string // "On …, Ada wrote:", or the forward's header
 	Text, HTML string // the original's bodies; HTML may be empty
 	Forward    bool   // shown as is rather than as a quotation
+	// Inline are the pictures the original's HTML shows by "cid:" URLs.
+	Inline []Inline
 }
 
 // Recipients are the addresses a message goes to, Bcc included.
@@ -176,9 +179,9 @@ func textPart(typ, body string, params map[string]string) part {
 // it shows, then an invitation's answer.
 func alternative(text, htmlBody string, m Message) part {
 	htmlPart := textPart("text/html", htmlBody, nil)
-	if len(m.Inline) > 0 {
+	if inline := slices.Concat(m.Inline, m.Quote.Inline); len(inline) > 0 {
 		related := []part{htmlPart}
-		for _, in := range m.Inline {
+		for _, in := range inline {
 			var h mail.AttachmentHeader
 			h.SetContentType(orOctets(in.Type), nil)
 			h.SetContentDisposition("inline", map[string]string{"filename": in.Name})

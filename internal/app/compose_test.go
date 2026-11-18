@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
 
+	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -128,5 +129,53 @@ func TestSuggestAddresses(t *testing.T) {
 	}
 	if h.inline.subject != "Fwd: [Bush2021/fumi] Add the reader (#12)" {
 		t.Errorf("subject %q", h.inline.subject)
+	}
+}
+
+func TestDraftKeepsReplacedFile(t *testing.T) {
+	h := newHarness(t, false)
+	cm := newComposer("a")
+	cm.messageID = "x@kaede.dev"
+	cm.quote.Inline = []mailout.Inline{{ContentID: "logo@x", Name: "logo.png", Type: "image/png", Data: []byte("png")}}
+	save := func() {
+		done := make(chan struct{})
+		h.saveLocal(cm, true, done)
+		<-done
+	}
+	cm.files = []attachment{{"report.pdf", "application/pdf", []byte("first")}}
+	save()
+	cm.files = []attachment{{"report.pdf", "application/pdf", []byte("second")}}
+	save()
+	back, err := h.loadDraft(store.Message{Account: "a", MessageID: cm.messageID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.files) != 1 || back.files[0].name != "report.pdf" || string(back.files[0].data) != "second" {
+		t.Errorf("files %+v", back.files)
+	}
+	if len(back.quote.Inline) != 1 || string(back.quote.Inline[0].Data) != "png" {
+		t.Errorf("the quote's pictures %+v", back.quote.Inline)
+	}
+}
+
+func TestSendKeepsComposerUntilQueued(t *testing.T) {
+	h := newHarness(t, false)
+	outbox := filepath.Join(filepath.Dir(h.draftsDir), "outbox")
+	os.RemoveAll(outbox)
+	os.WriteFile(outbox, nil, 0o600)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	h.tt.Key(0, ui.KeyR)
+	h.settle()
+	h.tt.Type("收到")
+	h.settle()
+	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.settle()
+	cm := h.inline
+	if cm == nil || cm.sent || cm.dropped || !strings.Contains(cm.err, "发件箱") {
+		t.Fatalf("composer after a failed send %+v", cm)
+	}
+	if _, err := os.Stat(filepath.Join(h.draftDir(cm.messageID), "draft.json")); err != nil {
+		t.Errorf("the draft is gone: %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,9 @@ type draft struct {
 	Answers     int64
 	Files       []string // names of the files beside it, in order
 	Images      []draftImage
-	Signature   string // the signature at the end of Body, as put there
+	QuoteImages []draftImage // Quote.Inline, kept as files beside it
+	Servers     []string     // accounts whose Drafts mailbox got a copy
+	Signature   string       // the signature at the end of Body, as put there
 	// Pending is a draft newer than its copy on the server, which a
 	// restart sends there.
 	Pending bool
@@ -105,7 +108,8 @@ func (a *App) autosave(c *ui.Context, cm *composer) {
 
 func (a *App) draftOf(cm *composer) draft {
 	return draft{Account: cm.account, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
-		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig}
+		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig,
+		Servers: cm.onServers}
 }
 
 // saveLocal writes a composer's draft to disk, its files beside it, and
@@ -115,6 +119,8 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 	d.Pending = pending
 	files := cm.files
 	images := cm.inlineImages()
+	quoted := d.Quote.Inline
+	d.Quote.Inline = nil
 	dir := a.draftDir(cm.messageID)
 	go func() {
 		if done != nil {
@@ -123,8 +129,11 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 		draftWrites.Lock()
 		defer draftWrites.Unlock()
 		err := os.MkdirAll(dir, 0o700)
-		for i, f := range files {
-			name := fmt.Sprintf("%d-%s", i, safeName(f.name))
+		for _, f := range files {
+			// Named by what it holds: a file replaced by another of the
+			// same name must not be taken for the one already written.
+			sum := sha256.Sum256(f.data)
+			name := hex.EncodeToString(sum[:8]) + "-" + safeName(f.name)
 			d.Files = append(d.Files, name)
 			path := filepath.Join(dir, name)
 			if _, serr := os.Stat(path); err == nil && serr != nil {
@@ -138,6 +147,15 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 			path := filepath.Join(dir, name)
 			if _, serr := os.Stat(path); err == nil && serr != nil {
 				err = os.WriteFile(path, img.data, 0o600)
+			}
+		}
+		for _, in := range quoted {
+			sum := sha256.Sum256([]byte(in.ContentID))
+			name := "quote-" + hex.EncodeToString(sum[:8])
+			d.QuoteImages = append(d.QuoteImages, draftImage{CID: in.ContentID, Name: in.Name, Type: in.Type, File: name})
+			path := filepath.Join(dir, name)
+			if _, serr := os.Stat(path); err == nil && serr != nil {
+				err = os.WriteFile(path, in.Data, 0o600)
 			}
 		}
 		var b []byte
@@ -174,6 +192,7 @@ func (a *App) saveServer(cm *composer) {
 	}
 	cm.saving, cm.serverDirty = true, false
 	m.MessageID = cm.messageID
+	account := acc.ID
 	state := cm.state()
 	go func() {
 		raw, _, err := mailout.Build(m, true)
@@ -188,34 +207,44 @@ func (a *App) saveServer(cm *composer) {
 			case err != nil && !errors.Is(err, backend.ErrNoMailbox):
 				log.Printf("draft on the server: %v", err)
 				cm.serverDirty = true
-			case cm.state() == state && !cm.sent && !cm.dropped:
-				a.saveLocal(cm, false, nil)
+			default:
+				if err == nil && !slices.Contains(cm.onServers, account) {
+					cm.onServers = append(cm.onServers, account)
+				}
+				if cm.state() == state && !cm.sent && !cm.dropped {
+					a.saveLocal(cm, false, nil)
+				}
 			}
 		})
 	}()
 }
 
-// dropDraft forgets a composer's draft, on disk and on the server, as it
-// is sent or given up.
+// dropDraft forgets a composer's draft, on disk and on the servers, as it
+// is sent or given up: also on the accounts it was saved from before the
+// user chose another sender.
 func (a *App) dropDraft(cm *composer) {
 	if cm.messageID == "" {
 		return
 	}
 	dir := a.draftDir(cm.messageID)
-	e := a.engine(cm.account)
+	var engines []backend.Engine
+	for _, account := range append(slices.Clone(cm.onServers), cm.account) {
+		if e := a.engine(account); e != nil && !slices.Contains(engines, e) {
+			engines = append(engines, e)
+		}
+	}
 	id := cm.messageID
 	cm.localDirty, cm.serverDirty, cm.dropped = false, false, true
 	go func() {
 		if err := os.RemoveAll(dir); err != nil {
 			log.Printf("draft: %v", err)
 		}
-		if e == nil {
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := e.DiscardDraft(ctx, id); err != nil && !errors.Is(err, backend.ErrNoMailbox) {
-			log.Printf("draft on the server: %v", err)
+		for _, e := range engines {
+			if err := e.DiscardDraft(ctx, id); err != nil && !errors.Is(err, backend.ErrNoMailbox) {
+				log.Printf("draft on the server: %v", err)
+			}
 		}
 	}()
 }
@@ -321,6 +350,9 @@ func (a *App) editDraft(m store.Message) {
 				a.notice = "草稿没能打开：" + errorText(err)
 				return
 			}
+			if !slices.Contains(cm.onServers, m.Account) {
+				cm.onServers = append(cm.onServers, m.Account)
+			}
 			cm.seen = cm.state()
 			cm.body.Focus()
 			a.openComposer(cm)
@@ -351,6 +383,14 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	cm.doc.SetText(withImages(d.Body, imgs))
 	cm.sig = d.Signature
 	cm.quote, cm.inReplyTo, cm.refs, cm.answers = d.Quote, d.InReplyTo, d.References, d.Answers
+	cm.onServers = d.Servers
+	for _, di := range d.QuoteImages {
+		data, err := os.ReadFile(filepath.Join(dir, di.File))
+		if err != nil {
+			return nil, err
+		}
+		cm.quote.Inline = append(cm.quote.Inline, mailout.Inline{ContentID: di.CID, Name: di.Name, Type: di.Type, Data: data})
+	}
 	cm.showCc, cm.showBcc = len(d.Cc) > 0, len(d.Bcc) > 0
 	for _, name := range d.Files {
 		data, err := os.ReadFile(filepath.Join(dir, name))
