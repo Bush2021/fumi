@@ -49,6 +49,7 @@ type fake struct {
 	drafts  map[string]string // draft ID -> message ID
 	sent    []string
 	units   int
+	bare    bool // history records without the messages' labels
 }
 
 func newFake(t *testing.T) *fake {
@@ -100,6 +101,9 @@ func (f *fake) ref(id string) map[string]any {
 	m := f.msgs[id]
 	if m == nil {
 		return map[string]any{"message": map[string]any{"id": id}}
+	}
+	if f.bare {
+		return map[string]any{"message": map[string]any{"id": id, "threadId": m.thread}}
 	}
 	return map[string]any{"message": map[string]any{"id": id, "threadId": m.thread, "labelIds": m.labels}}
 }
@@ -409,5 +413,24 @@ func TestLimiter(t *testing.T) {
 	}
 	if d := time.Since(start); d < 1500*time.Millisecond || d > 3*time.Second {
 		t.Errorf("120 units at 10 a second after a burst of 100 took %v", d)
+	}
+}
+
+func TestHistoryWithoutLabels(t *testing.T) {
+	f := newFake(t)
+	a := f.add("t1", "Lin <lin@example.com>", "周报", time.Hour, "INBOX", "UNREAD")
+	e, st := newEngine(t, f)
+	sync1(t, e)
+	f.mu.Lock()
+	f.bare = true
+	f.setLabels(a, nil, []string{"UNREAD"})
+	f.mu.Unlock()
+	sync1(t, e)
+	inbox := box(t, st, store.RoleInbox, "")
+	if got := subjects(st, inbox); !slices.Equal(got, []string{"周报"}) {
+		t.Errorf("inbox %v", got)
+	}
+	if ms, _ := st.ByRemote("g", a); len(ms) == 0 || ms[0].Flags&store.Seen == 0 {
+		t.Errorf("read in Gmail: %+v", ms)
 	}
 }

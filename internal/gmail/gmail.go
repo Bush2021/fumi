@@ -477,8 +477,8 @@ func (e *Engine) read(ctx context.Context, boxes []store.Mailbox, id string) err
 func (e *Engine) history(ctx context.Context, boxes []store.Mailbox, since string) (string, error) {
 	type ref struct {
 		Message struct {
-			ID       string   `json:"id"`
-			LabelIDs []string `json:"labelIds"`
+			ID       string    `json:"id"`
+			LabelIDs *[]string `json:"labelIds"`
 		} `json:"message"`
 	}
 	page := ""
@@ -503,7 +503,7 @@ func (e *Engine) history(ctx context.Context, boxes []store.Mailbox, since strin
 		}
 		latest = resp.HistoryID
 		// The last state of each message the history touched.
-		labels := map[string][]string{}
+		labels := map[string]*[]string{}
 		var order []string
 		deleted := map[string]bool{}
 		for _, h := range resp.History {
@@ -534,10 +534,12 @@ func (e *Engine) history(ctx context.Context, boxes []store.Mailbox, since strin
 			if err != nil {
 				return since, err
 			}
-			if len(copies) == 0 {
+			// A record need not give the message's labels; without them,
+			// it would be taken out of every mailbox. Read them then.
+			if len(copies) == 0 || labels[id] == nil {
 				err = e.read(ctx, boxes, id)
 			} else {
-				err = e.place(boxes, copies[0], labels[id])
+				err = e.place(boxes, copies[0], *labels[id])
 			}
 			if err != nil {
 				return since, err
