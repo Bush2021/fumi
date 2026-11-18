@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 3
+const version = 4
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -78,7 +78,8 @@ CREATE TABLE correspondents (
 CREATE TABLE bodies (
 	message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,
-	html TEXT NOT NULL
+	html TEXT NOT NULL,
+	calendar TEXT NOT NULL
 );
 CREATE TABLE inline_parts (
 	message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

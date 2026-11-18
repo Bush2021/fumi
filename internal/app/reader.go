@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/invite"
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -33,6 +34,7 @@ type reader struct {
 	remote  map[int64]bool   // messages whose remote images the user asked for
 	docs    map[docKey]mailmime.Document
 	getting map[string]bool // attachments being fetched, by message and part
+	invites map[int64]*invite.Invite // parsed, nil for what did not parse
 }
 
 type docKey struct {
@@ -44,6 +46,7 @@ type docKey struct {
 func (r *reader) init() {
 	r.bodies, r.open, r.fetch, r.errs = map[int64]store.Body{}, map[int64]bool{}, map[int64]bool{}, map[int64]string{}
 	r.remote, r.docs, r.getting = map[int64]bool{}, map[docKey]mailmime.Document{}, map[string]bool{}
+	r.invites = map[int64]*invite.Invite{}
 }
 
 func (r *reader) close() {
@@ -209,6 +212,7 @@ func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
 		}
 		if open {
 			ui.Column(c).FillWidth().PaddingStart(44).Gap(12).Children(func() {
+				a.inviteCard(c, m)
 				a.body(c, m)
 				a.attachments(c, m)
 				if b, ok := a.mailbox("m" + strconv.FormatInt(m.Mailbox, 10)); ok && b.Role == store.RoleDrafts {

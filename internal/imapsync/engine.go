@@ -511,6 +511,8 @@ func (e *Engine) fetchBody(c *imapclient.Client, m store.Message) error {
 			body.Text = mailmime.Text(p, raw)
 		case m.Structure.HTML != nil && slices.Equal(p.Path, m.Structure.HTML.Path):
 			body.HTML = mailmime.Text(p, raw)
+		case m.Structure.Calendar != nil && slices.Equal(p.Path, m.Structure.Calendar.Path):
+			body.Calendar = mailmime.Text(p, raw)
 		default:
 			inline = append(inline, store.Inline{CID: p.ContentID, Type: p.Type, Data: mailmime.Bytes(p, raw)})
 		}

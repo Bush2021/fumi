@@ -7,6 +7,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	// Invitations name their time zones; Windows has no IANA database of
+	// its own for time.LoadLocation.
+	_ "time/tzdata"
 
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"

@@ -19,9 +19,18 @@ type Settings struct {
 	RemoteFrom []string
 	// Quiet turns off the notifications of new mail in 重要.
 	Quiet bool
+	// Answers are the user's answers to invitations, by the event's UID.
+	Answers map[string]Answer
 	// Categories are the inbox tabs the user chose for senders, by address:
 	// "important", "notifications", "newsletters" or "other".
 	Categories map[string]string
+}
+
+// Answer is the user's answer to an invitation: its PARTSTAT, and the
+// SEQUENCE of the event answered, as a changed event asks again.
+type Answer struct {
+	Status   string
+	Sequence int
 }
 
 // LoadSettings reads the settings in dir, the defaults when there are none.

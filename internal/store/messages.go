@@ -260,6 +260,7 @@ type Inline struct {
 // Body is a message's text, as fetched.
 type Body struct {
 	Text, HTML string
+	Calendar   string // iCalendar, of an invitation or a reply to one
 }
 
 // SaveBody keeps the text of a message and the images its HTML shows, and
@@ -267,7 +268,7 @@ type Body struct {
 func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snippet, words string) error {
 	var mailbox int64
 	err := s.tx(func(c *conn) error {
-		if err := c.exec("INSERT OR REPLACE INTO bodies VALUES (?, ?, ?)", id, b.Text, b.HTML); err != nil {
+		if err := c.exec("INSERT OR REPLACE INTO bodies VALUES (?, ?, ?, ?)", id, b.Text, b.HTML, b.Calendar); err != nil {
 			return err
 		}
 		for _, p := range inline {
@@ -304,8 +305,8 @@ func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snip
 func (s *Store) Body(id int64) (Body, bool, error) {
 	var b Body
 	ok := false
-	err := s.r.query("SELECT text, html FROM bodies WHERE message = ?", []any{id}, func(st *sqlite3.Stmt) {
-		b.Text, b.HTML, ok = st.ColumnText(0), st.ColumnText(1), true
+	err := s.r.query("SELECT text, html, calendar FROM bodies WHERE message = ?", []any{id}, func(st *sqlite3.Stmt) {
+		b.Text, b.HTML, b.Calendar, ok = st.ColumnText(0), st.ColumnText(1), st.ColumnText(2), true
 	})
 	return b, ok, err
 }

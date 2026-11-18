@@ -26,6 +26,7 @@ type Part struct {
 type Structure struct {
 	Text        *Part
 	HTML        *Part
+	Calendar    *Part  // an invitation, or a reply to one: iCalendar
 	Related     []Part // parts with a Content-ID, as images the HTML shows
 	Attachments []Part
 }
@@ -63,6 +64,15 @@ func FromIMAP(bs imap.BodyStructure) Structure {
 		if d := single.Disposition(); d != nil && strings.EqualFold(d.Value, "attachment") {
 			attached = true
 		}
+		calendar := p.Type == "text/calendar" || p.Type == "application/ics"
+		if calendar && s.Calendar == nil {
+			s.Calendar = &p
+			// Mail apps send the event as an alternative to the text, and
+			// often as invite.ics too, which stays an attachment.
+			if !attached && p.Name == "" {
+				return true
+			}
+		}
 		switch {
 		case !attached && p.Name == "" && p.Type == "text/plain" && s.Text == nil:
 			s.Text = &p
@@ -80,11 +90,14 @@ func FromIMAP(bs imap.BodyStructure) Structure {
 }
 
 // BodyParts are the parts the reader needs to show the message: its text,
-// and the images its HTML refers to that are no larger than maxRelated.
+// its invitation, and the images its HTML refers to that are no larger than maxRelated.
 func (s Structure) BodyParts(maxRelated uint32) []Part {
 	var parts []Part
 	if s.Text != nil {
 		parts = append(parts, *s.Text)
+	}
+	if s.Calendar != nil {
+		parts = append(parts, *s.Calendar)
 	}
 	if s.HTML != nil {
 		parts = append(parts, *s.HTML)

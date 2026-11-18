@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"html"
 	"io"
+	"maps"
 	"mime"
 	"strings"
 	"time"
@@ -28,6 +29,9 @@ type Message struct {
 	Attachments []Attachment
 	MessageID   string // made by Build when empty
 	Date        time.Time
+	// Calendar is an iTIP message of method CalendarMethod, as the answer
+	// to an invitation, sent as the third alternative to the text.
+	Calendar, CalendarMethod string
 }
 
 // Attachment is a file sent with a message.
@@ -100,7 +104,7 @@ func Build(m Message, bcc bool) ([]byte, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if err := alternatives(w, text, htmlBody); err != nil {
+		if err := alternatives(w, text, htmlBody, m); err != nil {
 			return nil, "", err
 		}
 		if err := w.Close(); err != nil {
@@ -116,7 +120,7 @@ func Build(m Message, bcc bool) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if err := alternatives(iw, text, htmlBody); err != nil {
+	if err := alternatives(iw, text, htmlBody, m); err != nil {
 		return nil, "", err
 	}
 	if err := iw.Close(); err != nil {
@@ -147,10 +151,20 @@ func Build(m Message, bcc bool) ([]byte, string, error) {
 	return buf.Bytes(), m.MessageID, nil
 }
 
-func alternatives(w *mail.InlineWriter, text, htmlBody string) error {
-	for _, p := range []struct{ typ, body string }{{"text/plain", text}, {"text/html", htmlBody}} {
+func alternatives(w *mail.InlineWriter, text, htmlBody string, m Message) error {
+	type part struct {
+		typ, body string
+		params    map[string]string
+	}
+	parts := []part{{"text/plain", text, nil}, {"text/html", htmlBody, nil}}
+	if m.Calendar != "" {
+		parts = append(parts, part{"text/calendar", m.Calendar, map[string]string{"method": m.CalendarMethod}})
+	}
+	for _, p := range parts {
 		var ih mail.InlineHeader
-		ih.SetContentType(p.typ, map[string]string{"charset": "utf-8"})
+		params := map[string]string{"charset": "utf-8"}
+		maps.Copy(params, p.params)
+		ih.SetContentType(p.typ, params)
 		pw, err := w.CreatePart(ih)
 		if err != nil {
 			return err

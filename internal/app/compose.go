@@ -568,6 +568,11 @@ func (a *App) send(cm *composer) {
 	cm.sent = true
 	a.dropDraft(cm)
 	a.closeComposer(cm)
+	a.queue(item, m)
+}
+
+// queue builds a message and puts it in the outbox for the sender.
+func (a *App) queue(item mailout.Item, m mailout.Message) {
 	go func() {
 		raw, id, err := mailout.Build(m, false)
 		var kept []byte

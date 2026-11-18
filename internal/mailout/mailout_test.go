@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -179,5 +180,18 @@ func TestOutbox(t *testing.T) {
 	o.Remove(it.ID)
 	if items, _ := o.List(); len(items) != 0 {
 		t.Errorf("items %+v", items)
+	}
+}
+
+func TestBuildCalendarReply(t *testing.T) {
+	m := Message{From: &mail.Address{Name: "Kaede", Address: "me@kaede.dev"}, To: []*mail.Address{{Address: "mio@work.example"}},
+		Subject: "已接受：设计评审", Text: "Kaede 已接受。", Calendar: "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n", CalendarMethod: "REPLY"}
+	raw, _, err := Build(m, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, "multipart/alternative") || !regexp.MustCompile(`(?i)Content-Type: text/calendar;[^\r\n]*method=REPLY`).MatchString(s) {
+		t.Errorf("no calendar alternative:\n%s", s)
 	}
 }
