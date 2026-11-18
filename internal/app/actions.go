@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -145,13 +146,28 @@ func (a *App) canIn(v verb, account string, mailbox int64) bool {
 	cur, _ := a.mailbox("m" + fmt.Sprint(mailbox))
 	switch v {
 	case verbArchive:
-		_, ok := a.roleBox(account, store.RoleArchive)
-		return ok && (mailbox == 0 || cur.Role != store.RoleArchive)
+		b, ok := a.archiveBox(account)
+		return ok && (mailbox == 0 || cur.ID != b.ID)
 	case verbDelete:
+		if cur.Role == store.RoleTrash {
+			// Gmail empties its trash itself, and lets Fumi only move to it.
+			acc, _ := a.account(account)
+			return acc.Kind != config.KindGmail
+		}
 		_, ok := a.roleBox(account, store.RoleTrash)
-		return ok || cur.Role == store.RoleTrash
+		return ok
 	}
 	return true
+}
+
+// archiveBox is where an account's archive verb moves to: its Archive
+// mailbox, or All Mail where archiving takes the inbox's label off, as in
+// Gmail.
+func (a *App) archiveBox(account string) (store.Mailbox, bool) {
+	if b, ok := a.roleBox(account, store.RoleArchive); ok {
+		return b, true
+	}
+	return a.roleBox(account, store.RoleAll)
 }
 
 // act does v to threads of the list; dest is the mailbox verbMove moves
@@ -177,7 +193,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 		cur, _ := a.mailbox("m" + fmt.Sprint(g.mailbox))
 		switch v {
 		case verbArchive:
-			b, _ := a.roleBox(g.account, store.RoleArchive)
+			b, _ := a.archiveBox(g.account)
 			j.dest = b.ID
 		case verbDelete:
 			if cur.Role == store.RoleTrash {

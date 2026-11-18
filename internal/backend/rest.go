@@ -118,7 +118,8 @@ func (c *REST) send(ctx context.Context, r Request) (*http.Response, error) {
 		herr := &HTTPError{Status: resp.StatusCode, Body: string(msg)}
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized:
-			return nil, fmt.Errorf("%w: %v", ErrAuth, herr)
+			// A token the provider gave and no longer takes: signed out.
+			return nil, fmt.Errorf("%w: %w: %v", ErrAuth, oauth.ErrRevoked, herr)
 		case (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable ||
 			resp.StatusCode == http.StatusBadGateway) && attempt < 4:
 			wait := time.Duration(1<<attempt) * time.Second

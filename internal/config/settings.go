@@ -17,6 +17,11 @@ type Settings struct {
 	ListWidth float32
 	// RemoteFrom are the senders whose remote images load without asking.
 	RemoteFrom []string
+	// The OAuth clients the user registered for signing in to Gmail and to
+	// Microsoft accounts. Google's "Desktop app" secret is not secret: an
+	// installed app cannot keep it.
+	GoogleClientID, GoogleClientSecret string
+	MicrosoftClientID                  string
 	// Quiet turns off the notifications of new mail in 重要.
 	Quiet bool
 	// Answers are the user's answers to invitations, by the event's UID.

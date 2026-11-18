@@ -19,15 +19,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Client IDs of Fumi's registrations with the providers. A Google client
-// of the "Desktop app" type has a secret too, which Google says an
-// installed app cannot keep and need not.
-var (
-	GoogleClientID     = ""
-	GoogleClientSecret = ""
-	MicrosoftClientID  = ""
-)
-
 // Provider is a service an account signs in with.
 type Provider struct {
 	Config oauth2.Config
@@ -41,11 +32,12 @@ type Provider struct {
 // Configured tells a provider Fumi has a client ID for.
 func (p Provider) Configured() bool { return p.Config.ClientID != "" }
 
-// Google is Gmail's sign-in, for the Gmail API.
-func Google() Provider {
+// Google is Gmail's sign-in, for the Gmail API, with the client the user
+// registered.
+func Google(clientID, secret string) Provider {
 	return Provider{
 		Config: oauth2.Config{
-			ClientID: GoogleClientID, ClientSecret: GoogleClientSecret,
+			ClientID: clientID, ClientSecret: secret,
 			Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token",
 				AuthStyle: oauth2.AuthStyleInParams},
 			Scopes: []string{"https://www.googleapis.com/auth/gmail.modify"},
@@ -57,11 +49,12 @@ func Google() Provider {
 	}
 }
 
-// Microsoft is the sign-in of Outlook.com and Microsoft 365, for Graph.
-func Microsoft() Provider {
+// Microsoft is the sign-in of Outlook.com and Microsoft 365, for Graph,
+// with the client the user registered.
+func Microsoft(clientID string) Provider {
 	return Provider{
 		Config: oauth2.Config{
-			ClientID: MicrosoftClientID,
+			ClientID: clientID,
 			Endpoint: oauth2.Endpoint{AuthURL: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
 				TokenURL: "https://login.microsoftonline.com/common/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams},
 			Scopes: []string{"offline_access", "https://graph.microsoft.com/Mail.ReadWrite", "https://graph.microsoft.com/Mail.Send",

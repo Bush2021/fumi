@@ -25,8 +25,9 @@ import (
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
-	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/gmail"
 	"github.com/Bush2021/fumi/internal/mailout"
+	"github.com/Bush2021/fumi/internal/oauth"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -65,6 +66,7 @@ type App struct {
 	inline    *composer   // the reply below the thread it answers
 	draftsDir string
 	smtpForm  smtpForm
+	signing   string // the account signing in again
 
 	notifyKick chan struct{}
 	// notifyFrom is, by account, how old mail may be and still be told of:
@@ -188,7 +190,7 @@ func (a *App) Start() {
 	})
 	for _, acc := range a.accounts.List {
 		a.startEngine(acc)
-		if acc.SMTP.Host == "" {
+		if acc.Kind == config.KindIMAP && acc.SMTP.Host == "" {
 			a.findSMTP(acc)
 		}
 	}
@@ -226,27 +228,7 @@ func (a *App) findSMTP(acc config.Account) {
 func (a *App) startEngine(acc config.Account) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{cancel: cancel}
-	r.engine = imapsync.New(imapsync.Config{
-		Account: acc,
-		Password: func() (string, error) {
-			b, err := mygo.Secrets.Get(acc.SecretKey())
-			return string(b), err
-		},
-		SMTP: func() config.Server {
-			return onMain(a, func() config.Server {
-				cur, _ := a.account(acc.ID)
-				return cur.SMTP
-			})
-		},
-		Store:   a.store,
-		Metered: func() bool { return mygo.Network.Status().Metered },
-		Status: func(s backend.Status) {
-			a.update(func() { r.status = s })
-		},
-		Refused: func(err error) {
-			a.update(func() { a.notice = "服务器没有接受这个改动：" + errorText(err) })
-		},
-	})
+	r.engine = a.newEngine(acc, r)
 	a.engines[acc.ID] = r
 	// A sender's clock may run a little behind.
 	a.notifyFrom[acc.ID] = time.Now().Add(-10 * time.Minute)
@@ -399,6 +381,10 @@ func errorText(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case errors.Is(err, oauth.ErrRevoked):
+		return "登录已经失效，在设置里重新登录。"
+	case errors.Is(err, gmail.ErrNoExpunge):
+		return "Gmail 会在 30 天后自动删除「已删除」里的邮件，不能提前删除。"
 	case errors.Is(err, backend.ErrAuth):
 		return "服务器拒绝了用户名或密码。"
 	case errors.Is(err, backend.ErrNoSMTP):

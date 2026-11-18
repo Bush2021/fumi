@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -30,6 +31,7 @@ type accountForm struct {
 	busy                  bool
 	step                  string // what busy is doing
 	err                   string
+	cancel                func() // stops a sign-in in the browser
 }
 
 func (f *accountForm) start() {
@@ -42,6 +44,21 @@ func (a *App) accountDialog(c *ui.Context) {
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(440).Gap(16).Children(func() {
 			ui.Text(c, "添加账户").FontSize(20).FontWeight(600)
+			ui.Row(c).Gap(8).Children(func() {
+				for _, k := range []struct{ kind, label, missing string }{
+					{config.KindGmail, "用 Google 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Google 客户端 ID。"},
+					{config.KindGraph, "用 Microsoft 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Microsoft 客户端 ID。"},
+				} {
+					btn := ui.Button(c.Key("signin-"+k.kind), k.label).Grow(1).Disabled(f.busy || !a.provider(k.kind).Configured())
+					if !a.provider(k.kind).Configured() {
+						btn.Tooltip(k.missing)
+					}
+					if btn.Clicked() {
+						a.signIn(k.kind, "")
+					}
+				}
+			})
+			kit.Muted(c, "其他邮箱用 IMAP：")
 			ui.Column(c).Gap(12).Children(func() {
 				ui.Field(c, "邮箱地址", func() {
 					ui.TextInput(c.Key("email"), &f.email).AutoFocus().Placeholder("you@example.com").Disabled(f.busy)
@@ -85,6 +102,9 @@ func (a *App) accountDialog(c *ui.Context) {
 					ui.Text(c, f.step).TextColor(t.TextMuted).Grow(1)
 				}
 				if ui.Button(c, "取消").Clicked() {
+					if f.cancel != nil {
+						f.cancel()
+					}
 					f.open = false
 				}
 				add := ui.PrimaryButton(c, "添加").Disabled(f.busy || !strings.Contains(f.email, "@") || f.password == "")

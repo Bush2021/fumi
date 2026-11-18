@@ -41,8 +41,8 @@ type Config struct {
 	Password func() (string, error)
 	// SMTP returns the account's SMTP server as it is now: the user may set
 	// it after the engine started.
-	SMTP func() config.Server
-	Store    *store.Store
+	SMTP  func() config.Server
+	Store *store.Store
 	// Metered tells a connection that counts the data, on which bodies are
 	// fetched only as they are opened.
 	Metered func() bool

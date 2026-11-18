@@ -70,4 +70,6 @@ type Engine interface {
 }
 
 // Permanent tells a failure to send that trying again does not mend.
-func Permanent(err error) bool { return errors.Is(err, ErrPermanent) || errors.Is(err, ErrAuth) || errors.Is(err, ErrNoSMTP) }
+func Permanent(err error) bool {
+	return errors.Is(err, ErrPermanent) || errors.Is(err, ErrAuth) || errors.Is(err, ErrNoSMTP)
+}

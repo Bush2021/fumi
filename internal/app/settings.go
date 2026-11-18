@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
 )
 
@@ -48,28 +49,41 @@ func (a *App) settingsPage(c *ui.Context) {
 		kit.Panel(c, func() {
 			for _, acc := range a.accounts.List {
 				detail := "IMAP " + discover.Label(acc.IMAP)
-				if acc.SMTP.Host != "" {
+				switch {
+				case acc.Kind != config.KindIMAP:
+					detail = kindName(acc.Kind)
+				case acc.SMTP.Host != "":
 					detail += " · SMTP " + discover.Label(acc.SMTP)
-				} else {
+				default:
 					detail += " · 还没有发信服务器"
 				}
+				failed := false
 				if r := a.engines[acc.ID]; r != nil && r.status.Err != nil &&
 					(r.status.State == backend.Failed || r.status.State == backend.Offline) {
 					detail = errorText(r.status.Err)
+					failed = r.status.State == backend.Failed
 				}
 				id := acc.ID
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
-					if ui.Button(c.Key("smtp"), "发信服务器…").Clicked() {
-						a.editSMTP(acc)
+					switch {
+					case acc.Kind == config.KindIMAP:
+						if ui.Button(c.Key("smtp"), "发信服务器…").Clicked() {
+							a.editSMTP(acc)
+						}
+					case failed || a.signing == id:
+						if ui.Button(c.Key("signin"), "重新登录").Disabled(a.signing != "").Clicked() {
+							a.signIn(acc.Kind, id)
+						}
 					}
 					ui.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
 				})
 			}
-			kit.SettingRow(c.Key("add"), "添加账户", "Fumi 现在读 IMAP 邮箱：自建的服务器，或支持 IMAP 的服务商。", func() {
+			kit.SettingRow(c.Key("add"), "添加账户", "Gmail、Outlook 和 Microsoft 365 在浏览器里登录；其他邮箱用 IMAP。", func() {
 				if ui.Button(c, "添加…").Clicked() {
 					a.form.start()
 				}
 			})
 		})
+		a.clientSettings(c)
 	})
 }
