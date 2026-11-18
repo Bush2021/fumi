@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 4
+const version = 5
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -33,6 +33,8 @@ CREATE TABLE mailboxes (
 	uidvalidity INTEGER NOT NULL DEFAULT 0,
 	uidnext INTEGER NOT NULL DEFAULT 0,
 	modseq INTEGER NOT NULL DEFAULT 0,
+	remote TEXT NOT NULL DEFAULT '',
+	cursor TEXT NOT NULL DEFAULT '',
 	UNIQUE (account, name)
 );
 CREATE TABLE messages (
@@ -58,8 +60,10 @@ CREATE TABLE messages (
 	list_unsubscribe TEXT NOT NULL,
 	kind INTEGER NOT NULL,
 	hidden INTEGER NOT NULL DEFAULT 0,
-	UNIQUE (mailbox, uid)
+	remote TEXT NOT NULL DEFAULT '',
+	UNIQUE (mailbox, uid, remote)
 );
+CREATE INDEX messages_by_remote ON messages (account, remote) WHERE remote != '';
 CREATE INDEX messages_by_date ON messages (mailbox, date);
 CREATE INDEX messages_by_thread ON messages (thread);
 CREATE TABLE thread_ids (

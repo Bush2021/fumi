@@ -64,29 +64,34 @@ func FromIMAP(bs imap.BodyStructure) Structure {
 		if d := single.Disposition(); d != nil && strings.EqualFold(d.Value, "attachment") {
 			attached = true
 		}
-		calendar := p.Type == "text/calendar" || p.Type == "application/ics"
-		if calendar && s.Calendar == nil {
-			s.Calendar = &p
-			// Mail apps send the event as an alternative to the text, and
-			// often as invite.ics too, which stays an attachment.
-			if !attached && p.Name == "" {
-				return true
-			}
-		}
-		switch {
-		case !attached && p.Name == "" && p.Type == "text/plain" && s.Text == nil:
-			s.Text = &p
-		case !attached && p.Name == "" && p.Type == "text/html" && s.HTML == nil:
-			s.HTML = &p
-		case !attached && p.ContentID != "" && strings.HasPrefix(p.Type, "image/"):
-			s.Related = append(s.Related, p)
-		default:
-			s.Attachments = append(s.Attachments, p)
-		}
+		s.add(p, attached)
 		// An attached message's own parts are the attachment's.
 		return single.MessageRFC822 == nil
 	})
 	return s
+}
+
+// add files a leaf part where it belongs.
+func (s *Structure) add(p Part, attached bool) {
+	calendar := p.Type == "text/calendar" || p.Type == "application/ics"
+	if calendar && s.Calendar == nil {
+		s.Calendar = &p
+		// Mail apps send the event as an alternative to the text, and
+		// often as invite.ics too, which stays an attachment.
+		if !attached && p.Name == "" {
+			return
+		}
+	}
+	switch {
+	case !attached && p.Name == "" && p.Type == "text/plain" && s.Text == nil:
+		s.Text = &p
+	case !attached && p.Name == "" && p.Type == "text/html" && s.HTML == nil:
+		s.HTML = &p
+	case !attached && p.ContentID != "" && strings.HasPrefix(p.Type, "image/"):
+		s.Related = append(s.Related, p)
+	default:
+		s.Attachments = append(s.Attachments, p)
+	}
 }
 
 // BodyParts are the parts the reader needs to show the message: its text,

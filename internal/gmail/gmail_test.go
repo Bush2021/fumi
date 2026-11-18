@@ -1,0 +1,413 @@
+package gmail
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+type gmsg struct {
+	id, thread string
+	labels     []string
+	headers    map[string]string
+	raw        string
+	date       time.Time
+}
+
+type record struct {
+	id   int
+	kind string // messagesAdded, messagesDeleted, labelsAdded, labelsRemoved
+	msg  string
+}
+
+// fake is the part of the Gmail API the engine uses, over made-up mail.
+type fake struct {
+	t       *testing.T
+	mu      sync.Mutex
+	srv     *httptest.Server
+	msgs    map[string]*gmsg
+	order   []string // newest first
+	history []record
+	hid     int
+	next    int
+	drafts  map[string]string // draft ID -> message ID
+	sent    []string
+	units   int
+}
+
+func newFake(t *testing.T) *fake {
+	f := &fake{t: t, msgs: map[string]*gmsg{}, drafts: map[string]string{}, hid: 100}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fake) add(thread, from, subject string, ago time.Duration, labels ...string) string {
+	f.next++
+	id := fmt.Sprintf("18c%05x", f.next)
+	mid := fmt.Sprintf("<g%d@mail.gmail.com>", f.next)
+	h := map[string]string{"From": from, "To": "me@gmail.com", "Subject": subject, "Message-ID": mid, "Content-Type": "text/plain; charset=UTF-8"}
+	raw := "From: " + from + "\r\nTo: me@gmail.com\r\nSubject: " + subject + "\r\nMessage-ID: " + mid + "\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n正文 " + subject + "\r\n"
+	f.msgs[id] = &gmsg{id: id, thread: thread, labels: labels, headers: h, raw: raw, date: time.Now().Add(-ago)}
+	f.order = append([]string{id}, f.order...)
+	f.record("messagesAdded", id)
+	return id
+}
+
+func (f *fake) record(kind, id string) {
+	f.hid++
+	f.history = append(f.history, record{f.hid, kind, id})
+}
+
+func (f *fake) setLabels(id string, add, remove []string) {
+	m := f.msgs[id]
+	for _, l := range add {
+		if !slices.Contains(m.labels, l) {
+			m.labels = append(m.labels, l)
+			f.record("labelsAdded", id)
+		}
+	}
+	for _, l := range remove {
+		if i := slices.Index(m.labels, l); i >= 0 {
+			m.labels = slices.Delete(m.labels, i, i+1)
+			f.record("labelsRemoved", id)
+		}
+	}
+}
+
+func (f *fake) json(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (f *fake) ref(id string) map[string]any {
+	m := f.msgs[id]
+	if m == nil {
+		return map[string]any{"message": map[string]any{"id": id}}
+	}
+	return map[string]any{"message": map[string]any{"id": id, "threadId": m.thread, "labelIds": m.labels}}
+}
+
+func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer tok" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	q := r.URL.Query()
+	var body struct {
+		Add     []string `json:"addLabelIds"`
+		Remove  []string `json:"removeLabelIds"`
+		Raw     string   `json:"raw"`
+		Message struct {
+			Raw string `json:"raw"`
+		} `json:"message"`
+	}
+	if r.Body != nil {
+		json.NewDecoder(r.Body).Decode(&body)
+	}
+	switch {
+	case path == "/labels":
+		var out []any
+		for _, id := range []string{"INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "STARRED", "UNREAD", "IMPORTANT", "CATEGORY_PROMOTIONS"} {
+			out = append(out, map[string]string{"id": id, "name": id, "type": "system"})
+		}
+		out = append(out, map[string]string{"id": "Label_7", "name": "Projects/Fumi", "type": "user"})
+		f.json(w, map[string]any{"labels": out})
+	case path == "/profile":
+		f.json(w, map[string]string{"emailAddress": "Me@Gmail.com", "historyId": strconv.Itoa(f.hid)})
+	case r.Method == "GET" && path == "/messages":
+		if q.Get("includeSpamTrash") != "true" {
+			f.t.Error("list without the trash")
+		}
+		start, _ := strconv.Atoi(q.Get("pageToken"))
+		end := min(start+2, len(f.order))
+		var out []any
+		for _, id := range f.order[start:end] {
+			out = append(out, map[string]string{"id": id, "threadId": f.msgs[id].thread})
+		}
+		resp := map[string]any{"messages": out}
+		if end < len(f.order) {
+			resp["nextPageToken"] = strconv.Itoa(end)
+		}
+		f.json(w, resp)
+	case r.Method == "GET" && len(parts) == 2 && parts[0] == "messages":
+		m := f.msgs[parts[1]]
+		if m == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch q.Get("format") {
+		case "raw":
+			f.units += 60
+			f.json(w, map[string]string{"id": m.id, "raw": base64.RawURLEncoding.EncodeToString([]byte(m.raw))})
+		case "metadata":
+			f.units += 20
+			var hs []any
+			for _, name := range q["metadataHeaders"] {
+				if v, ok := m.headers[name]; ok {
+					hs = append(hs, map[string]string{"name": name, "value": v})
+				}
+			}
+			f.json(w, map[string]any{"id": m.id, "threadId": m.thread, "labelIds": m.labels, "snippet": "正文 " + m.headers["Subject"],
+				"internalDate": strconv.FormatInt(m.date.UnixMilli(), 10), "sizeEstimate": len(m.raw), "payload": map[string]any{"headers": hs}})
+		default:
+			f.t.Errorf("format %q", q.Get("format"))
+		}
+	case r.Method == "POST" && len(parts) == 3 && parts[2] == "modify":
+		f.setLabels(parts[1], body.Add, body.Remove)
+		f.json(w, map[string]string{"id": parts[1]})
+	case r.Method == "POST" && len(parts) == 3 && parts[2] == "trash":
+		f.setLabels(parts[1], []string{"TRASH"}, []string{"INBOX"})
+		f.json(w, map[string]string{"id": parts[1]})
+	case r.Method == "POST" && len(parts) == 3 && parts[2] == "untrash":
+		f.setLabels(parts[1], nil, []string{"TRASH"})
+		f.json(w, map[string]string{"id": parts[1]})
+	case path == "/history":
+		since, _ := strconv.Atoi(q.Get("startHistoryId"))
+		var out []any
+		for _, rec := range f.history {
+			if rec.id > since {
+				out = append(out, map[string]any{"id": strconv.Itoa(rec.id), rec.kind: []any{f.ref(rec.msg)}})
+			}
+		}
+		f.json(w, map[string]any{"history": out, "historyId": strconv.Itoa(f.hid)})
+	case path == "/messages/send":
+		raw, _ := base64.URLEncoding.DecodeString(body.Raw)
+		f.sent = append(f.sent, string(raw))
+		id := f.add("t-sent", "me@gmail.com", "sent", 0, "SENT")
+		f.json(w, map[string]string{"id": id})
+	case r.Method == "GET" && path == "/drafts":
+		want := strings.TrimPrefix(q.Get("q"), "rfc822msgid:")
+		var out []any
+		for d, mid := range f.drafts {
+			if mid == want {
+				out = append(out, map[string]string{"id": d})
+			}
+		}
+		f.json(w, map[string]any{"drafts": out})
+	case r.Method == "POST" && path == "/drafts", r.Method == "PUT" && len(parts) == 2 && parts[0] == "drafts":
+		raw, _ := base64.URLEncoding.DecodeString(body.Message.Raw)
+		mid := ""
+		for line := range strings.SplitSeq(string(raw), "\r\n") {
+			if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Message-ID") {
+				mid = strings.Trim(strings.TrimSpace(v), "<>")
+			}
+		}
+		id := "r" + strconv.Itoa(len(f.drafts)+1)
+		if r.Method == "PUT" {
+			id = parts[1]
+		}
+		f.drafts[id] = mid
+		f.json(w, map[string]string{"id": id})
+	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "drafts":
+		delete(f.drafts, parts[1])
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		f.t.Errorf("unexpected %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusNotImplemented)
+	}
+}
+
+func newEngine(t *testing.T, f *fake) (*Engine, *store.Store) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e := New(Config{Account: config.Account{ID: "g", Email: "me@gmail.com", Kind: config.KindGmail}, Tokens: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}),
+		HTTP: f.srv.Client(), Base: f.srv.URL + "/gmail/v1/users/me", Store: st, Metered: func() bool { return true }, PerMinute: 600000})
+	return e, st
+}
+
+func box(t *testing.T, st *store.Store, role, name string) store.Mailbox {
+	t.Helper()
+	boxes, _ := st.Mailboxes("g")
+	for _, b := range boxes {
+		if (role != "" && b.Role == role) || (name != "" && b.Name == name) {
+			return b
+		}
+	}
+	t.Fatalf("no mailbox %q %q in %+v", role, name, boxes)
+	return store.Mailbox{}
+}
+
+func subjects(st *store.Store, b store.Mailbox) []string {
+	threads, _ := st.Threads(b.ID)
+	targets, _ := st.Targets("g", b.ID, threads)
+	var out []string
+	for _, tg := range targets {
+		m, _, _ := st.Message(tg.ID)
+		out = append(out, m.Subject)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func sync1(t *testing.T, e *Engine) {
+	t.Helper()
+	for range 10 {
+		more, err := e.syncOnce(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			return
+		}
+	}
+	t.Fatal("the first sync never ends")
+}
+
+func TestSync(t *testing.T) {
+	f := newFake(t)
+	a := f.add("t1", "Lin <lin@example.com>", "周报", 3*time.Hour, "INBOX", "UNREAD")
+	f.add("t1", "Bo <bo@example.com>", "Re: 周报", 2*time.Hour, "INBOX", "Label_7", "STARRED")
+	sale := f.add("t2", "Shop <news@shop.example>", "Sale", time.Hour, "INBOX", "CATEGORY_PROMOTIONS")
+	f.add("t3", "Old <old@example.com>", "Gone", 5*time.Hour, "TRASH")
+	f.add("t4", "Me <me@gmail.com>", "Archived", 6*time.Hour)
+	e, st := newEngine(t, f)
+	sync1(t, e)
+
+	inbox, all := box(t, st, store.RoleInbox, ""), box(t, st, store.RoleAll, "")
+	if got := subjects(st, inbox); !slices.Equal(got, []string{"Re: 周报", "Sale", "周报"}) {
+		t.Errorf("inbox %v", got)
+	}
+	if got := subjects(st, all); !slices.Equal(got, []string{"Archived", "Re: 周报", "Sale", "周报"}) {
+		t.Errorf("all %v", got)
+	}
+	if got := subjects(st, box(t, st, store.RoleTrash, "")); !slices.Equal(got, []string{"Gone"}) {
+		t.Errorf("trash %v", got)
+	}
+	if got := subjects(st, box(t, st, "", "Projects/Fumi")); !slices.Equal(got, []string{"Re: 周报"}) {
+		t.Errorf("label %v", got)
+	}
+	if threads, _ := st.Threads(inbox.ID); len(threads) != 2 {
+		t.Errorf("threads %v", threads)
+	}
+	ms, _ := st.ByRemote("g", a)
+	if len(ms) != 2 || ms[0].Flags&store.Seen != 0 || ms[0].From.Name != "Lin" {
+		t.Errorf("周报 %+v", ms)
+	}
+	if ms, _ := st.ByRemote("g", sale); len(ms) == 0 || ms[0].Kind != store.KindBulk {
+		t.Errorf("promotion %+v", ms)
+	}
+
+	// News: a new message, and one archived in Gmail.
+	f.mu.Lock()
+	f.add("t5", "Ada <ada@example.com>", "Lunch", 0, "INBOX", "UNREAD")
+	f.setLabels(sale, nil, []string{"INBOX"})
+	f.mu.Unlock()
+	sync1(t, e)
+	if got := subjects(st, inbox); !slices.Equal(got, []string{"Lunch", "Re: 周报", "周报"}) {
+		t.Errorf("inbox after news %v", got)
+	}
+
+	// Ops: read, archive, delete, delete for good.
+	ms, _ = st.ByRemote("g", a)
+	var inInbox store.Message
+	for _, m := range ms {
+		if m.Mailbox == inbox.ID {
+			inInbox = m
+		}
+	}
+	var refused error
+	e.cfg.Refused = func(err error) { refused = err }
+	if _, err := st.Enqueue("g", []store.Op{{Message: inInbox.ID, Kind: store.OpFlag, Flag: store.Seen, Set: true, Due: time.Now()},
+		{Message: inInbox.ID, Kind: store.OpMove, Dest: all.ID, Due: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	sync1(t, e)
+	f.mu.Lock()
+	if l := f.msgs[a].labels; slices.Contains(l, "INBOX") || slices.Contains(l, "UNREAD") {
+		t.Errorf("labels after read and archive %v", l)
+	}
+	f.mu.Unlock()
+	if got := subjects(st, inbox); !slices.Equal(got, []string{"Lunch", "Re: 周报"}) {
+		t.Errorf("inbox after archive %v", got)
+	}
+	trash := box(t, st, store.RoleTrash, "")
+	gone, _ := st.ByRemote("g", f.order[len(f.order)-4])
+	if len(gone) == 0 || gone[0].Mailbox != trash.ID {
+		t.Fatalf("the trash's message %+v", gone)
+	}
+	st.Enqueue("g", []store.Op{{Message: gone[0].ID, Kind: store.OpExpunge, Due: time.Now()}})
+	sync1(t, e)
+	if !errors.Is(refused, ErrNoExpunge) {
+		t.Errorf("expunge: %v", refused)
+	}
+	if got := subjects(st, trash); !slices.Equal(got, []string{"Gone"}) {
+		t.Errorf("trash after a refused expunge %v", got)
+	}
+
+	// A body.
+	ms, _ = st.ByRemote("g", a)
+	if err := e.FetchBody(context.Background(), ms[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if b, ok, _ := st.Body(m.ID); !ok || !strings.Contains(b.Text, "正文 周报") {
+			t.Errorf("body of the copy in %d: %+v", m.Mailbox, b)
+		}
+	}
+}
+
+func TestSendAndDrafts(t *testing.T) {
+	f := newFake(t)
+	e, _ := newEngine(t, f)
+	ctx := context.Background()
+	copy := []byte("From: me@gmail.com\r\nTo: a@x\r\nBcc: secret@x\r\nSubject: hi\r\n\r\nhello\r\n")
+	if err := e.Send(ctx, "me@gmail.com", nil, nil, copy); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "Bcc: secret@x") {
+		t.Errorf("sent %q", f.sent)
+	}
+	draft := []byte("From: me@gmail.com\r\nSubject: d\r\nMessage-ID: <d1@x>\r\n\r\none\r\n")
+	for range 2 {
+		if err := e.SaveDraft(ctx, "d1@x", draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.drafts) != 1 {
+		t.Errorf("drafts %v", f.drafts)
+	}
+	if err := e.DiscardDraft(ctx, "d1@x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.drafts) != 0 {
+		t.Errorf("drafts after discarding %v", f.drafts)
+	}
+	if got, err := Email(ctx, f.srv.Client(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}), f.srv.URL+"/gmail/v1/users/me"); err != nil || got != "me@gmail.com" {
+		t.Errorf("email %q %v", got, err)
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter(600) // 10 a second, 100 at once
+	start := time.Now()
+	for range 6 {
+		l.wait(context.Background(), 20)
+	}
+	if d := time.Since(start); d < 1500*time.Millisecond || d > 3*time.Second {
+		t.Errorf("120 units at 10 a second after a burst of 100 took %v", d)
+	}
+}

@@ -30,9 +30,17 @@ type Server struct {
 	Security Security
 }
 
+// Kinds of accounts, by how Fumi reaches their mail.
+const (
+	KindIMAP  = ""      // IMAP and SMTP, with a password
+	KindGmail = "gmail" // the Gmail API, signed in with Google
+	KindGraph = "graph" // Microsoft Graph, signed in with Microsoft
+)
+
 // Account is a mailbox the user reads.
 type Account struct {
 	ID       string // stable, for the cache and the credential store
+	Kind     string `json:",omitempty"`
 	Name     string // the user's name, as their mail shows it
 	Email    string
 	Username string // to sign in with, often the address
@@ -48,7 +56,8 @@ func (a Account) Label() string {
 	return a.Username
 }
 
-// SecretKey is the key of the account's password in the credential store.
+// SecretKey is the key in the credential store of the account's password,
+// or of its OAuth token.
 func (a Account) SecretKey() string { return "account/" + a.ID }
 
 // Accounts are the accounts of accounts.json.

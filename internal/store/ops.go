@@ -32,6 +32,7 @@ type Op struct {
 	// Where the message is, filled by DueOps.
 	Mailbox int64
 	UID     uint32
+	Remote  string
 }
 
 // visible are the messages a view shows: neither on their way out of
@@ -111,13 +112,13 @@ func (s *Store) Undo(account string, ids []int64) (int, error) {
 // are, by mailbox and in the order they were made.
 func (s *Store) DueOps(account string, now time.Time) ([]Op, error) {
 	var ops []Op
-	err := s.r.query(`SELECT o.id, o.message, o.kind, o.flag, o.set_, o.dest, o.due, m.mailbox, m.uid
+	err := s.r.query(`SELECT o.id, o.message, o.kind, o.flag, o.set_, o.dest, o.due, m.mailbox, m.uid, m.remote
 		FROM ops o JOIN messages m ON m.id = o.message WHERE o.account = ? AND o.due <= ? ORDER BY m.mailbox, o.id`,
 		[]any{account, now.UnixMilli()}, func(st *sqlite3.Stmt) {
 			ops = append(ops, Op{
 				ID: st.ColumnInt64(0), Message: st.ColumnInt64(1), Kind: OpKind(st.ColumnInt(2)), Flag: Flags(st.ColumnInt64(3)),
 				Set: st.ColumnBool(4), Dest: st.ColumnInt64(5), Due: time.UnixMilli(st.ColumnInt64(6)),
-				Mailbox: st.ColumnInt64(7), UID: uint32(st.ColumnInt64(8)),
+				Mailbox: st.ColumnInt64(7), UID: uint32(st.ColumnInt64(8)), Remote: st.ColumnText(9),
 			})
 		})
 	return ops, err

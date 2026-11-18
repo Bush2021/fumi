@@ -1,0 +1,611 @@
+// Package graph keeps the cache of an Outlook.com or Microsoft 365 account
+// in step with its mailbox through Microsoft Graph: its folders, the
+// headers of every message by delta queries, bodies as MIME, and the ops
+// the user queued.
+package graph
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+const (
+	// DefaultBase is Graph's URL.
+	DefaultBase = "https://graph.microsoft.com/v1.0"
+	pageSize    = 100
+	// pollInbox and pollAll are how often the inbox and every folder are
+	// synced: Graph tells of news only to a web server, which Fumi is not.
+	pollInbox = time.Minute
+	pollAll   = 5 * time.Minute
+	// recent is how far back bodies of the inbox and the sent mail are
+	// fetched before they are opened.
+	recent = 30 * 24 * time.Hour
+)
+
+// selected are the properties of a message the sync reads.
+const selected = "subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isRead,isDraft,flag,hasAttachments," +
+	"internetMessageId,conversationId,bodyPreview,inferenceClassification"
+
+// Config is what an engine needs of its account.
+type Config struct {
+	Account config.Account
+	Tokens  oauth2.TokenSource
+	HTTP    *http.Client
+	Base    string // DefaultBase unless a test's
+	Store   *store.Store
+	Metered func() bool
+	Status  func(backend.Status)
+	Refused func(error)
+}
+
+// Engine syncs one account.
+type Engine struct {
+	cfg  Config
+	api  *backend.REST
+	wake chan struct{}
+	kick chan struct{}
+	mu   sync.Mutex // one sync at a time, as ops and a wake may ask
+	// ready tells a sync that came through since the last error: the
+	// polls after it say nothing, rather than flashing "syncing".
+	ready bool
+}
+
+var _ backend.Engine = (*Engine)(nil)
+
+func New(cfg Config) *Engine {
+	if cfg.Base == "" {
+		cfg.Base = DefaultBase
+	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = http.DefaultClient
+	}
+	api := &backend.REST{HTTP: cfg.HTTP, Tokens: cfg.Tokens, Base: cfg.Base,
+		// IDs that stay the same as a message moves between folders.
+		Header: http.Header{"Prefer": {`IdType="ImmutableId"`}}}
+	return &Engine{cfg: cfg, api: api, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+}
+
+func (e *Engine) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Engine) Kick() {
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Engine) status(s backend.State, err error) {
+	if e.cfg.Status != nil {
+		e.cfg.Status(backend.Status{State: s, Err: err})
+	}
+}
+
+func (e *Engine) account() string { return e.cfg.Account.ID }
+
+// Run syncs until ctx is done.
+func (e *Engine) Run(ctx context.Context) {
+	wait := 5 * time.Second
+	lastAll := time.Time{}
+	for ctx.Err() == nil {
+		if !e.ready {
+			e.status(backend.Connecting, nil)
+		}
+		all := time.Since(lastAll) >= pollAll
+		err := e.syncOnce(ctx, all)
+		if ctx.Err() != nil {
+			return
+		}
+		next := pollInbox
+		e.ready = err == nil
+		switch {
+		case errors.Is(err, backend.ErrAuth):
+			e.status(backend.Failed, err)
+			next = 24 * time.Hour
+		case err != nil && backend.StatusOf(err) == 0:
+			log.Printf("graph %s: %v", e.cfg.Account.Label(), err)
+			e.status(backend.Offline, err)
+			next = wait
+			wait = min(wait*2, 5*time.Minute)
+		case err != nil:
+			log.Printf("graph %s: %v", e.cfg.Account.Label(), err)
+			e.status(backend.Ready, nil)
+		default:
+			wait = 5 * time.Second
+			if all {
+				lastAll = time.Now()
+			}
+			e.status(backend.Ready, nil)
+		}
+		if due, ok := e.cfg.Store.NextOp(e.account()); ok && err == nil {
+			next = min(next, max(time.Until(due), 0))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.wake:
+			lastAll = time.Time{}
+		case <-e.kick:
+		case <-time.After(next):
+		}
+	}
+}
+
+// syncOnce makes the due ops, then syncs the folders: every one when all,
+// else the inbox and those the ops touched.
+func (e *Engine) syncOnce(ctx context.Context, all bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	boxes, err := e.cfg.Store.Mailboxes(e.account())
+	if err != nil {
+		return err
+	}
+	if all || len(boxes) == 0 {
+		if boxes, err = e.syncFolders(ctx); err != nil {
+			return err
+		}
+	}
+	touched, err := e.runOps(ctx, boxes)
+	if err != nil {
+		return err
+	}
+	if !e.ready {
+		e.status(backend.Syncing, nil)
+	}
+	// The inbox first, as the user reads it first.
+	for _, b := range ordered(boxes) {
+		if b.NoSelect || !(all || b.Role == store.RoleInbox || touched[b.ID]) {
+			continue
+		}
+		if err := e.syncFolder(ctx, b); err != nil {
+			return err
+		}
+	}
+	if e.cfg.Metered == nil || !e.cfg.Metered() {
+		e.prefetch(ctx, boxes)
+	}
+	return nil
+}
+
+func ordered(boxes []store.Mailbox) []store.Mailbox {
+	out := make([]store.Mailbox, 0, len(boxes))
+	for _, b := range boxes {
+		if b.Role == store.RoleInbox {
+			out = append(out, b)
+		}
+	}
+	for _, b := range boxes {
+		if b.Role != store.RoleInbox {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+type folder struct {
+	ID               string `json:"id"`
+	DisplayName      string `json:"displayName"`
+	ChildFolderCount int    `json:"childFolderCount"`
+}
+
+// wellKnown are the folders of a role, by Graph's names for them.
+var wellKnown = map[string]string{"inbox": store.RoleInbox, "sentitems": store.RoleSent, "drafts": store.RoleDrafts,
+	"deleteditems": store.RoleTrash, "junkemail": store.RoleJunk, "archive": store.RoleArchive}
+
+// hiddenFolders are folders of Outlook's own that are not mail to read.
+var hiddenFolders = []string{"outbox", "conversationhistory", "syncissues", "searchfolders", "scheduled", "clutter"}
+
+// syncFolders reads the account's folders into the cache.
+func (e *Engine) syncFolders(ctx context.Context) ([]store.Mailbox, error) {
+	roles := map[string]string{}
+	skip := map[string]bool{}
+	for name, role := range wellKnown {
+		var f folder
+		err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/mailFolders/" + name + "?$select=id"}, &f)
+		if backend.StatusOf(err) == http.StatusNotFound {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		roles[f.ID] = role
+	}
+	for _, name := range hiddenFolders {
+		var f folder
+		if err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/mailFolders/" + name + "?$select=id"}, &f); err == nil {
+			skip[f.ID] = true
+		} else if backend.StatusOf(err) == 0 {
+			return nil, err
+		}
+	}
+	var list []store.Mailbox
+	var walk func(path, parent string) error
+	walk = func(path, prefix string) error {
+		next := path
+		for next != "" {
+			var page struct {
+				Value    []folder `json:"value"`
+				NextLink string   `json:"@odata.nextLink"`
+			}
+			if err := e.api.Do(ctx, backend.Request{Method: "GET", Path: next}, &page); err != nil {
+				return err
+			}
+			next = page.NextLink
+			for _, f := range page.Value {
+				if skip[f.ID] {
+					continue
+				}
+				name := prefix + f.DisplayName
+				list = append(list, store.Mailbox{Name: name, Delim: "/", Role: roles[f.ID], Remote: f.ID})
+				if f.ChildFolderCount > 0 {
+					if err := walk("/me/mailFolders/"+f.ID+"/childFolders?$top=100&$select=id,displayName,childFolderCount", name+"/"); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk("/me/mailFolders?$top=100&$select=id,displayName,childFolderCount", ""); err != nil {
+		return nil, err
+	}
+	return e.cfg.Store.SetMailboxes(e.account(), list)
+}
+
+type recipient struct {
+	EmailAddress struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+	} `json:"emailAddress"`
+}
+
+func (r recipient) address() store.Address {
+	return store.Address{Name: strings.TrimSpace(r.EmailAddress.Name), Addr: strings.ToLower(r.EmailAddress.Address)}
+}
+
+func addresses(list []recipient) []store.Address {
+	var out []store.Address
+	for _, r := range list {
+		out = append(out, r.address())
+	}
+	return out
+}
+
+type message struct {
+	ID       string      `json:"id"`
+	Subject  string      `json:"subject"`
+	From     *recipient  `json:"from"`
+	To       []recipient `json:"toRecipients"`
+	Cc       []recipient `json:"ccRecipients"`
+	ReplyTo  []recipient `json:"replyTo"`
+	Received time.Time   `json:"receivedDateTime"`
+	IsRead   bool        `json:"isRead"`
+	IsDraft  bool        `json:"isDraft"`
+	Flag     struct {
+		Status string `json:"flagStatus"`
+	} `json:"flag"`
+	HasAttachments          bool      `json:"hasAttachments"`
+	InternetMessageID       string    `json:"internetMessageId"`
+	ConversationID          string    `json:"conversationId"`
+	BodyPreview             string    `json:"bodyPreview"`
+	InferenceClassification string    `json:"inferenceClassification"`
+	Removed                 *struct{} `json:"@removed"`
+}
+
+func (m message) flags() store.Flags {
+	var f store.Flags
+	if m.IsRead {
+		f |= store.Seen
+	}
+	if m.Flag.Status == "flagged" {
+		f |= store.Flagged
+	}
+	if m.IsDraft {
+		f |= store.Draft
+	}
+	return f
+}
+
+// convert makes the cache's message of Graph's.
+func (e *Engine) convert(b store.Mailbox, m message) store.Message {
+	out := store.Message{Account: e.account(), Mailbox: b.ID, Remote: m.ID, Date: m.Received, Subject: m.Subject,
+		MessageID: strings.Trim(m.InternetMessageID, "<> "), Flags: m.flags(), Snippet: strings.Join(strings.Fields(m.BodyPreview), " "),
+		Attached: m.HasAttachments}
+	if m.From != nil {
+		out.From = m.From.address()
+	}
+	out.Recipients = store.Recipients{To: addresses(m.To), Cc: addresses(m.Cc), ReplyTo: addresses(m.ReplyTo)}
+	// Graph does not give In-Reply-To and References in a delta, but the
+	// conversation, which threads the messages as well.
+	if m.ConversationID != "" {
+		out.References = []string{"graph-conversation:" + m.ConversationID}
+	}
+	out.Kind = store.KindOf(out.From.Addr, "", "", "", "")
+	// Focused Inbox puts what is not from people in "other".
+	if out.Kind == store.KindPerson && m.InferenceClassification == "other" {
+		out.Kind = store.KindBulk
+	}
+	return out
+}
+
+// syncFolder brings a folder's changes into the cache with its delta
+// query, from where the last one ended.
+func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
+	next := b.Cursor
+	if next == "" {
+		next = "/me/mailFolders/" + b.Remote + "/messages/delta?$select=" + url.QueryEscape(selected)
+	}
+	known, err := e.cfg.Store.Remotes(b.ID)
+	if err != nil {
+		return err
+	}
+	for {
+		var page struct {
+			Value     []message `json:"value"`
+			NextLink  string    `json:"@odata.nextLink"`
+			DeltaLink string    `json:"@odata.deltaLink"`
+		}
+		err := e.api.Do(ctx, backend.Request{Method: "GET", Path: next,
+			Header: http.Header{"Prefer": {fmt.Sprintf(`IdType="ImmutableId", odata.maxpagesize=%d`, pageSize)}}}, &page)
+		if s := backend.StatusOf(err); s == http.StatusGone || (s == http.StatusBadRequest && b.Cursor != "") {
+			// The server forgot where the last delta ended: read it all again.
+			if err := e.cfg.Store.ResetMailbox(e.account(), b.ID); err != nil {
+				return err
+			}
+			b.Cursor = ""
+			return e.syncFolder(ctx, b)
+		}
+		if err != nil {
+			return err
+		}
+		var add []store.Message
+		flags := map[string]store.Flags{}
+		var gone []string
+		for _, m := range page.Value {
+			switch _, ok := known[m.ID]; {
+			case m.Removed != nil:
+				gone = append(gone, m.ID)
+			case ok:
+				flags[m.ID] = m.flags()
+			default:
+				add = append(add, e.convert(b, m))
+				known[m.ID] = m.flags()
+			}
+		}
+		if err := e.cfg.Store.AddMessages(add); err != nil {
+			return err
+		}
+		if err := e.cfg.Store.SetRemoteFlags(e.account(), flags); err != nil {
+			return err
+		}
+		if err := e.cfg.Store.RemoveRemotes(e.account(), b.ID, gone); err != nil {
+			return err
+		}
+		link := page.NextLink
+		if link == "" {
+			link = page.DeltaLink
+		}
+		// A next link resumes the first sync of a large folder after a
+		// restart.
+		if err := e.cfg.Store.SetCursor(b.ID, link); err != nil {
+			return err
+		}
+		if page.NextLink == "" {
+			return nil
+		}
+		next = page.NextLink
+	}
+}
+
+// prefetch fetches the bodies of the recent mail of the inbox and the sent
+// mail, a few each round.
+func (e *Engine) prefetch(ctx context.Context, boxes []store.Mailbox) {
+	for _, b := range boxes {
+		if b.Role != store.RoleInbox && b.Role != store.RoleSent {
+			continue
+		}
+		msgs, err := e.cfg.Store.WithoutBodies(b.ID, time.Now().Add(-recent), 25)
+		if err != nil {
+			return
+		}
+		for _, m := range msgs {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := e.fetchBody(ctx, m); err != nil {
+				log.Printf("graph %s: prefetch: %v", e.cfg.Account.Label(), err)
+				return
+			}
+		}
+	}
+}
+
+func (e *Engine) raw(ctx context.Context, m store.Message) ([]byte, error) {
+	var raw []byte
+	err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/messages/" + m.Remote + "/$value"}, &raw)
+	return raw, err
+}
+
+func (e *Engine) fetchBody(ctx context.Context, m store.Message) error {
+	raw, err := e.raw(ctx, m)
+	if err != nil {
+		return err
+	}
+	return backend.SaveRaw(e.cfg.Store, m, raw)
+}
+
+func (e *Engine) FetchBody(ctx context.Context, m store.Message) error { return e.fetchBody(ctx, m) }
+
+func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error) {
+	raw, err := e.raw(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return backend.PartOf(raw, p)
+}
+
+// runOps makes the due ops, and returns the folders they changed.
+func (e *Engine) runOps(ctx context.Context, boxes []store.Mailbox) (map[int64]bool, error) {
+	ops, err := e.cfg.Store.DueOps(e.account(), time.Now())
+	if err != nil || len(ops) == 0 {
+		return nil, err
+	}
+	remote := map[int64]string{}
+	for _, b := range boxes {
+		remote[b.ID] = b.Remote
+	}
+	touched := map[int64]bool{}
+	for _, op := range ops {
+		var req backend.Request
+		path := "/me/messages/" + op.Remote
+		switch op.Kind {
+		case store.OpFlag:
+			switch op.Flag {
+			case store.Seen:
+				req = backend.Request{Method: "PATCH", Path: path, Body: map[string]any{"isRead": op.Set}}
+			case store.Flagged:
+				status := "notFlagged"
+				if op.Set {
+					status = "flagged"
+				}
+				req = backend.Request{Method: "PATCH", Path: path, Body: map[string]any{"flag": map[string]string{"flagStatus": status}}}
+			}
+		case store.OpMove:
+			req = backend.Request{Method: "POST", Path: path + "/move", Body: map[string]string{"destinationId": remote[op.Dest]}}
+			touched[op.Dest] = true
+		case store.OpExpunge:
+			req = backend.Request{Method: "DELETE", Path: path}
+		}
+		touched[op.Mailbox] = true
+		if req.Method == "" {
+			// A flag Graph does not keep, as answered.
+			if err := e.cfg.Store.FinishOps(e.account(), []store.Op{op}, true); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		err := e.api.Do(ctx, req, nil)
+		status := backend.StatusOf(err)
+		switch {
+		case err == nil || (status == http.StatusNotFound && op.Kind != store.OpFlag):
+			err = e.cfg.Store.FinishOps(e.account(), []store.Op{op}, true)
+		case status >= 400 && status < 500 && status != http.StatusTooManyRequests:
+			if e.cfg.Refused != nil {
+				e.cfg.Refused(err)
+			}
+			err = e.cfg.Store.FinishOps(e.account(), []store.Op{op}, false)
+		}
+		if err != nil {
+			return touched, err
+		}
+	}
+	return touched, nil
+}
+
+// Send submits a message as MIME; Exchange keeps it in Sent Items.
+func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte) error {
+	// The copy has the Bcc header, which Exchange reads the Bcc recipients
+	// from and takes out.
+	err := e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/sendMail", Type: "text/plain",
+		Body: []byte(base64.StdEncoding.EncodeToString(copy))}, nil)
+	if s := backend.StatusOf(err); s >= 400 && s < 500 {
+		return fmt.Errorf("%w: %v", backend.ErrPermanent, err)
+	}
+	if err == nil {
+		e.Wake()
+	}
+	return err
+}
+
+func (e *Engine) KeepSent(context.Context, []byte) error { return nil }
+
+// drafts returns the IDs of the copies of a draft in the Drafts folder.
+func (e *Engine) drafts(ctx context.Context, messageID string) ([]string, error) {
+	filter := "internetMessageId eq '" + strings.ReplaceAll("<"+messageID+">", "'", "''") + "'"
+	var page struct {
+		Value []message `json:"value"`
+	}
+	err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/mailFolders/drafts/messages?$select=id&$filter=" + url.QueryEscape(filter)}, &page)
+	var ids []string
+	for _, m := range page.Value {
+		ids = append(ids, m.ID)
+	}
+	return ids, err
+}
+
+func (e *Engine) SaveDraft(ctx context.Context, messageID string, raw []byte) error {
+	old, err := e.drafts(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	if err := e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/messages", Type: "text/plain",
+		Body: []byte(base64.StdEncoding.EncodeToString(raw))}, nil); err != nil {
+		return err
+	}
+	for _, id := range old {
+		if err := e.api.Do(ctx, backend.Request{Method: "DELETE", Path: "/me/messages/" + id}, nil); err != nil && backend.StatusOf(err) != http.StatusNotFound {
+			return err
+		}
+	}
+	e.Wake()
+	return nil
+}
+
+func (e *Engine) DiscardDraft(ctx context.Context, messageID string) error {
+	ids, err := e.drafts(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := e.api.Do(ctx, backend.Request{Method: "DELETE", Path: "/me/messages/" + id}, nil); err != nil && backend.StatusOf(err) != http.StatusNotFound {
+			return err
+		}
+	}
+	e.Wake()
+	return nil
+}
+
+// Profile is who signed in.
+type Profile struct {
+	Name, Email string
+}
+
+// Me returns who an account's tokens are of.
+func Me(ctx context.Context, client *http.Client, tokens oauth2.TokenSource, base string) (Profile, error) {
+	if base == "" {
+		base = DefaultBase
+	}
+	api := &backend.REST{HTTP: client, Tokens: tokens, Base: base}
+	var me struct {
+		DisplayName string `json:"displayName"`
+		Mail        string `json:"mail"`
+		UPN         string `json:"userPrincipalName"`
+	}
+	if err := api.Do(ctx, backend.Request{Method: "GET", Path: "/me?$select=displayName,mail,userPrincipalName"}, &me); err != nil {
+		return Profile{}, err
+	}
+	email := me.Mail
+	if email == "" {
+		email = me.UPN
+	}
+	return Profile{Name: me.DisplayName, Email: strings.ToLower(email)}, nil
+}

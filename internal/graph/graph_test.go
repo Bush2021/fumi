@@ -1,0 +1,443 @@
+package graph
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+type fmsg struct {
+	id, folder, subject, from, conv, mid, mime string
+	read, flagged, draft                       bool
+	received                                   time.Time
+	version                                    int
+}
+
+type removal struct {
+	id, folder string
+	version    int
+}
+
+// fake is the part of Graph the engine uses, over made-up mail.
+type fake struct {
+	t       *testing.T
+	mu      sync.Mutex
+	srv     *httptest.Server
+	version int
+	next    int
+	folders []folderRec
+	msgs    map[string]*fmsg
+	removed []removal
+	sent    []string
+}
+
+type folderRec struct{ id, name, parent, wellKnown string }
+
+func newFake(t *testing.T) *fake {
+	f := &fake{t: t, msgs: map[string]*fmsg{}}
+	f.folders = []folderRec{{"F-in", "Inbox", "", "inbox"}, {"F-sent", "Sent Items", "", "sentitems"}, {"F-dr", "Drafts", "", "drafts"},
+		{"F-del", "Deleted Items", "", "deleteditems"}, {"F-junk", "Junk Email", "", "junkemail"}, {"F-arc", "Archive", "", "archive"},
+		{"F-out", "Outbox", "", "outbox"}, {"F-proj", "Projects", "", ""}, {"F-fumi", "Fumi", "F-proj", ""}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fake) add(folder, subject, from, conv string, ago time.Duration) string {
+	f.next++
+	f.version++
+	id := fmt.Sprintf("AAMk%03d", f.next)
+	mid := fmt.Sprintf("<m%d@x>", f.next)
+	mime := "From: " + from + "\r\nSubject: " + subject + "\r\nMessage-ID: " + mid + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n正文 " + subject + "\r\n"
+	f.msgs[id] = &fmsg{id: id, folder: folder, subject: subject, from: from, conv: conv, mid: mid, mime: mime, received: time.Now().Add(-ago), version: f.version}
+	return id
+}
+
+func (f *fake) touch(m *fmsg) {
+	f.version++
+	m.version = f.version
+}
+
+func (f *fake) remove(m *fmsg) {
+	f.version++
+	f.removed = append(f.removed, removal{m.id, m.folder, f.version})
+}
+
+func (f *fake) json(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (f *fake) folderJSON(r folderRec) map[string]any {
+	n := 0
+	for _, c := range f.folders {
+		if c.parent == r.id {
+			n++
+		}
+	}
+	return map[string]any{"id": r.id, "displayName": r.name, "childFolderCount": n}
+}
+
+func (f *fake) msgJSON(m *fmsg) map[string]any {
+	status := "notFlagged"
+	if m.flagged {
+		status = "flagged"
+	}
+	return map[string]any{"id": m.id, "subject": m.subject, "from": map[string]any{"emailAddress": map[string]string{"name": "", "address": m.from}},
+		"toRecipients":     []any{map[string]any{"emailAddress": map[string]string{"name": "Me", "address": "me@outlook.com"}}},
+		"receivedDateTime": m.received.UTC().Format(time.RFC3339), "isRead": m.read, "isDraft": m.draft, "flag": map[string]string{"flagStatus": status},
+		"hasAttachments": false, "internetMessageId": m.mid, "conversationId": m.conv, "bodyPreview": "正文 " + m.subject, "inferenceClassification": "focused"}
+}
+
+func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer tok" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if !strings.Contains(r.Header.Get("Prefer"), "ImmutableId") && r.URL.Path != "/v1.0/me" {
+		f.t.Errorf("%s %s without immutable IDs", r.Method, r.URL)
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/v1.0")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	q := r.URL.Query()
+	switch {
+	case r.Method == "GET" && path == "/me/mailFolders":
+		var out []any
+		for _, c := range f.folders {
+			if c.parent == "" {
+				out = append(out, f.folderJSON(c))
+			}
+		}
+		f.json(w, map[string]any{"value": out})
+	case r.Method == "GET" && len(parts) == 4 && parts[3] == "childFolders":
+		var out []any
+		for _, c := range f.folders {
+			if c.parent == parts[2] {
+				out = append(out, f.folderJSON(c))
+			}
+		}
+		f.json(w, map[string]any{"value": out})
+	case r.Method == "GET" && len(parts) == 3 && parts[1] == "mailFolders":
+		for _, c := range f.folders {
+			if c.wellKnown == parts[2] || c.id == parts[2] {
+				f.json(w, f.folderJSON(c))
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	case r.Method == "GET" && len(parts) == 5 && parts[4] == "delta":
+		f.delta(w, r, parts[2])
+	case r.Method == "GET" && path == "/me/mailFolders/drafts/messages":
+		want := strings.TrimSuffix(strings.TrimPrefix(q.Get("$filter"), "internetMessageId eq '"), "'")
+		var out []any
+		for _, m := range f.msgs {
+			if m.folder == "F-dr" && m.mid == want {
+				out = append(out, map[string]string{"id": m.id})
+			}
+		}
+		f.json(w, map[string]any{"value": out})
+	case r.Method == "GET" && len(parts) == 4 && parts[3] == "$value":
+		m := f.msgs[parts[2]]
+		if m == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		io.WriteString(w, m.mime)
+	case r.Method == "PATCH" && len(parts) == 3:
+		m := f.msgs[parts[2]]
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if v, ok := body["isRead"].(bool); ok {
+			m.read = v
+		}
+		if fl, ok := body["flag"].(map[string]any); ok {
+			m.flagged = fl["flagStatus"] == "flagged"
+		}
+		f.touch(m)
+		f.json(w, f.msgJSON(m))
+	case r.Method == "POST" && len(parts) == 4 && parts[3] == "move":
+		m := f.msgs[parts[2]]
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		f.remove(m)
+		m.folder = body["destinationId"]
+		f.touch(m)
+		f.json(w, f.msgJSON(m))
+	case r.Method == "DELETE" && len(parts) == 3:
+		m := f.msgs[parts[2]]
+		if m == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		f.remove(m)
+		delete(f.msgs, m.id)
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == "POST" && (path == "/me/sendMail" || path == "/me/messages"):
+		b, _ := io.ReadAll(r.Body)
+		raw, err := base64.StdEncoding.DecodeString(string(b))
+		if err != nil || r.Header.Get("Content-Type") != "text/plain" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		folder := "F-sent"
+		if path == "/me/messages" {
+			folder = "F-dr"
+		}
+		subject, mid := header(string(raw), "Subject"), header(string(raw), "Message-Id")
+		id := f.add(folder, subject, "me@outlook.com", "c-new", 0)
+		f.msgs[id].mid, f.msgs[id].mime, f.msgs[id].read, f.msgs[id].draft = mid, string(raw), true, folder == "F-dr"
+		if folder == "F-sent" {
+			f.sent = append(f.sent, string(raw))
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		f.json(w, f.msgJSON(f.msgs[id]))
+	case r.Method == "GET" && path == "/me":
+		f.json(w, map[string]string{"displayName": "Kaede", "mail": "Me@Outlook.com"})
+	default:
+		f.t.Errorf("unexpected %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusNotImplemented)
+	}
+}
+
+func header(raw, name string) string {
+	for line := range strings.SplitSeq(raw, "\r\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, name) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// delta pages a folder's changes since the token, as Graph does.
+func (f *fake) delta(w http.ResponseWriter, r *http.Request, folder string) {
+	q := r.URL.Query()
+	since, _ := strconv.Atoi(q.Get("token"))
+	skip, _ := strconv.Atoi(q.Get("skip"))
+	if !strings.Contains(r.Header.Get("Prefer"), "odata.maxpagesize=") {
+		f.t.Error("delta without a page size")
+	}
+	if q.Get("token") == "" && !strings.Contains(q.Get("$select"), "conversationId") {
+		f.t.Errorf("delta select %q", q.Get("$select"))
+	}
+	var items []any
+	ids := slices.Sorted(maps.Keys(f.msgs))
+	for _, id := range ids {
+		if m := f.msgs[id]; m.folder == folder && m.version > since {
+			items = append(items, f.msgJSON(m))
+		}
+	}
+	for _, rm := range f.removed {
+		if rm.folder == folder && rm.version > since {
+			items = append(items, map[string]any{"id": rm.id, "@removed": map[string]string{"reason": "deleted"}})
+		}
+	}
+	const page = 2
+	base := f.srv.URL + "/v1.0/me/mailFolders/" + folder + "/messages/delta?token=" + strconv.Itoa(since)
+	out := map[string]any{}
+	if skip+page < len(items) {
+		out["value"] = items[skip : skip+page]
+		out["@odata.nextLink"] = base + "&skip=" + strconv.Itoa(skip+page)
+	} else {
+		out["value"] = items[min(skip, len(items)):]
+		out["@odata.deltaLink"] = f.srv.URL + "/v1.0/me/mailFolders/" + folder + "/messages/delta?token=" + strconv.Itoa(f.version)
+	}
+	f.json(w, out)
+}
+
+func newEngine(t *testing.T, f *fake) (*Engine, *store.Store) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e := New(Config{Account: config.Account{ID: "o", Email: "me@outlook.com", Kind: config.KindGraph}, Tokens: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}),
+		HTTP: f.srv.Client(), Base: f.srv.URL + "/v1.0", Store: st, Metered: func() bool { return true }})
+	return e, st
+}
+
+func box(t *testing.T, st *store.Store, name string) store.Mailbox {
+	t.Helper()
+	boxes, _ := st.Mailboxes("o")
+	for _, b := range boxes {
+		if b.Name == name {
+			return b
+		}
+	}
+	t.Fatalf("no mailbox %q in %+v", name, boxes)
+	return store.Mailbox{}
+}
+
+func subjects(t *testing.T, st *store.Store, b store.Mailbox) []string {
+	t.Helper()
+	threads, _ := st.Threads(b.ID)
+	targets, _ := st.Targets("o", b.ID, threads)
+	var out []string
+	for _, tg := range targets {
+		m, _, _ := st.Message(tg.ID)
+		out = append(out, m.Subject)
+	}
+	return out
+}
+
+func TestSync(t *testing.T) {
+	f := newFake(t)
+	a := f.add("F-in", "周报", "lin@example.com", "c1", 3*time.Hour)
+	f.add("F-in", "Re: 周报", "bo@example.com", "c1", time.Hour)
+	f.add("F-in", "Lunch", "ada@example.com", "c2", 2*time.Hour)
+	f.add("F-fumi", "Design", "mio@example.com", "c3", time.Hour)
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	inbox := box(t, st, "Inbox")
+	if inbox.Role != store.RoleInbox || box(t, st, "Archive").Role != store.RoleArchive || box(t, st, "Projects/Fumi").Remote != "F-fumi" {
+		t.Errorf("folders %+v", inbox)
+	}
+	boxes, _ := st.Mailboxes("o")
+	for _, b := range boxes {
+		if b.Name == "Outbox" {
+			t.Error("the outbox is listed")
+		}
+	}
+	threads, _ := st.Threads(inbox.ID)
+	if len(threads) != 2 {
+		for _, s := range subjects(t, st, inbox) {
+			t.Log(s)
+		}
+		all, _ := st.WithoutBodies(inbox.ID, time.Time{}, 100)
+		for _, m := range all {
+			t.Logf("%+v", m)
+		}
+		t.Fatalf("threads %v: the conversation does not join", threads)
+	}
+	if got := subjects(t, st, box(t, st, "Projects/Fumi")); len(got) != 1 || got[0] != "Design" {
+		t.Errorf("subfolder %v", got)
+	}
+
+	// A poll after a sync that came through says nothing of syncing.
+	var states []backend.State
+	e.cfg.Status = func(s backend.Status) { states = append(states, s.State) }
+	e.ready = true
+	if err := e.syncOnce(ctx, true); err != nil || len(states) != 0 {
+		t.Errorf("a quiet poll told %v (%v)", states, err)
+	}
+
+	// Changes on the server come with the next delta.
+	f.mu.Lock()
+	f.msgs[a].read = true
+	f.touch(f.msgs[a])
+	f.add("F-in", "New", "zed@example.com", "c4", 0)
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, st, inbox); len(got) != 4 {
+		t.Errorf("after delta %v", got)
+	}
+	ms, _ := st.ByRemote("o", a)
+	if len(ms) != 1 || ms[0].Flags&store.Seen == 0 {
+		t.Errorf("read on the server: %+v", ms)
+	}
+
+	// Ops: read, star, move to the archive.
+	ms, _ = st.ByRemote("o", a)
+	arc := box(t, st, "Archive")
+	if _, err := st.Enqueue("o", []store.Op{{Message: ms[0].ID, Kind: store.OpFlag, Flag: store.Flagged, Set: true, Due: time.Now()},
+		{Message: ms[0].ID, Kind: store.OpMove, Dest: arc.ID, Due: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.syncOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	if m := f.msgs[a]; m.folder != "F-arc" || !m.flagged {
+		t.Errorf("on the server %+v", m)
+	}
+	f.mu.Unlock()
+	if got := subjects(t, st, arc); len(got) != 1 || got[0] != "周报" {
+		t.Errorf("archive %v", got)
+	}
+	if got := subjects(t, st, inbox); len(got) != 3 {
+		t.Errorf("inbox after the move %v", got)
+	}
+
+	// A body, as MIME.
+	ms, _ = st.ByRemote("o", a)
+	if err := e.FetchBody(ctx, ms[0]); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, _ := st.Body(ms[0].ID); !ok || !strings.Contains(b.Text, "正文 周报") {
+		t.Errorf("body %+v", b)
+	}
+}
+
+func TestSendAndDrafts(t *testing.T) {
+	f := newFake(t)
+	e, _ := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	copy := []byte("From: me@outlook.com\r\nTo: a@x\r\nBcc: secret@x\r\nSubject: hi\r\nMessage-ID: <s1@x>\r\n\r\nhello\r\n")
+	if err := e.Send(ctx, "me@outlook.com", []string{"a@x", "secret@x"}, nil, copy); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "Bcc: secret@x") {
+		t.Errorf("sent %q", f.sent)
+	}
+	draft := func(text string) []byte {
+		return []byte("From: me@outlook.com\r\nSubject: d\r\nMessage-ID: <d1@x>\r\n\r\n" + text + "\r\n")
+	}
+	count := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		n := 0
+		for _, m := range f.msgs {
+			if m.folder == "F-dr" {
+				n++
+			}
+		}
+		return n
+	}
+	if err := e.SaveDraft(ctx, "d1@x", draft("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SaveDraft(ctx, "d1@x", draft("two")); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Errorf("%d drafts after two saves", n)
+	}
+	if err := e.DiscardDraft(ctx, "d1@x"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 0 {
+		t.Errorf("%d drafts after discarding", n)
+	}
+	p, err := Me(ctx, f.srv.Client(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}), f.srv.URL+"/v1.0")
+	if err != nil || p.Email != "me@outlook.com" || p.Name != "Kaede" {
+		t.Errorf("me %+v %v", p, err)
+	}
+}

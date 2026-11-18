@@ -30,7 +30,13 @@ type Mailbox struct {
 	UIDValidity uint32
 	UIDNext     uint32
 	ModSeq      uint64
-	Unread      int // computed by Mailboxes
+	// Remote is the server's ID of the mailbox, for the backends that name
+	// mailboxes by IDs: a Gmail label, a Graph folder.
+	Remote string
+	// Cursor is where the mailbox's sync got to, for those backends: a
+	// Graph delta link, Gmail's history ID.
+	Cursor string
+	Unread int // computed by Mailboxes
 }
 
 // Leaf is the mailbox's own name, after its parents'.
@@ -61,9 +67,9 @@ func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) 
 			if m.NoSelect {
 				attrs = "noselect"
 			}
-			if err := c.exec("INSERT INTO mailboxes (account, name, delim, role, attrs) VALUES (?, ?, ?, ?, ?) "+
-				"ON CONFLICT (account, name) DO UPDATE SET delim = excluded.delim, role = excluded.role, attrs = excluded.attrs",
-				account, m.Name, m.Delim, m.Role, attrs); err != nil {
+			if err := c.exec("INSERT INTO mailboxes (account, name, delim, role, attrs, remote) VALUES (?, ?, ?, ?, ?, ?) "+
+				"ON CONFLICT (account, name) DO UPDATE SET delim = excluded.delim, role = excluded.role, attrs = excluded.attrs, remote = excluded.remote",
+				account, m.Name, m.Delim, m.Role, attrs, m.Remote); err != nil {
 				return err
 			}
 		}
@@ -94,13 +100,14 @@ func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) 
 // messages.
 func (s *Store) Mailboxes(account string) ([]Mailbox, error) {
 	var list []Mailbox
-	err := s.r.query(`SELECT m.id, m.account, m.name, m.delim, m.role, m.attrs, m.uidvalidity, m.uidnext, m.modseq,
+	err := s.r.query(`SELECT m.id, m.account, m.name, m.delim, m.role, m.attrs, m.uidvalidity, m.uidnext, m.modseq, m.remote, m.cursor,
 		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0 AND hidden = 0 AND flags & 16 = 0)
 		FROM mailboxes m WHERE m.account = ? ORDER BY m.name`, []any{account}, func(st *sqlite3.Stmt) {
 		list = append(list, Mailbox{
 			ID: st.ColumnInt64(0), Account: st.ColumnText(1), Name: st.ColumnText(2), Delim: st.ColumnText(3),
 			Role: st.ColumnText(4), NoSelect: st.ColumnText(5) == "noselect", UIDValidity: uint32(st.ColumnInt64(6)),
-			UIDNext: uint32(st.ColumnInt64(7)), ModSeq: uint64(st.ColumnInt64(8)), Unread: st.ColumnInt(9),
+			UIDNext: uint32(st.ColumnInt64(7)), ModSeq: uint64(st.ColumnInt64(8)), Remote: st.ColumnText(9), Cursor: st.ColumnText(10),
+			Unread: st.ColumnInt(11),
 		})
 	})
 	return list, err
@@ -113,13 +120,18 @@ func (s *Store) SetMailboxState(id int64, uidValidity, uidNext uint32, modSeq ui
 	})
 }
 
+// SetCursor keeps where the sync of a mailbox of an API backend got to.
+func (s *Store) SetCursor(id int64, cursor string) error {
+	return s.tx(func(c *conn) error { return c.exec("UPDATE mailboxes SET cursor = ? WHERE id = ?", cursor, id) })
+}
+
 // ResetMailbox forgets a mailbox's messages, whose UIDs the server renumbered.
 func (s *Store) ResetMailbox(account string, id int64) error {
 	err := s.tx(func(c *conn) error {
 		if err := c.exec("DELETE FROM messages WHERE mailbox = ?", id); err != nil {
 			return err
 		}
-		return c.exec("UPDATE mailboxes SET uidvalidity = 0, uidnext = 0, modseq = 0 WHERE id = ?", id)
+		return c.exec("UPDATE mailboxes SET uidvalidity = 0, uidnext = 0, modseq = 0, cursor = '' WHERE id = ?", id)
 	})
 	if err == nil {
 		s.changed(Change{Account: account, Mailboxes: []int64{id}})
