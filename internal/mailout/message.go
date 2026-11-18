@@ -247,6 +247,16 @@ func bodyOf(src string) string {
 	return b.String()
 }
 
+// NewMessageID makes a Message-ID for mail from addr, without angle
+// brackets.
+func NewMessageID(addr string) string {
+	_, host, _ := strings.Cut(addr, "@")
+	var h mail.Header
+	h.GenerateMessageIDWithHostname(host)
+	id, _ := h.MessageID()
+	return id
+}
+
 // ReplySubject is the subject of a reply to a message of subject s.
 func ReplySubject(s string) string {
 	if hasPrefix(s, "re:", "回复:", "回复：", "答复:", "答复：") {

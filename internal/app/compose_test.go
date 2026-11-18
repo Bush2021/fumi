@@ -3,12 +3,16 @@ package app
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
+
+	"github.com/Bush2021/fumi/internal/store"
 )
 
 func TestReply(t *testing.T) {
@@ -63,6 +67,42 @@ func TestReply(t *testing.T) {
 	}
 	if !h.tt.HasText("发件箱") {
 		t.Errorf("no outbox in the sidebar: %q", h.tt.Texts())
+	}
+}
+
+func TestDraftKeptAndDropped(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	h.tt.Key(0, ui.KeyR)
+	h.settle()
+	h.tt.Type("还没写完")
+	h.settle()
+	h.tt.Advance(2 * time.Second)
+	h.settle()
+	cm := h.inline
+	if cm.messageID == "" {
+		t.Fatal("no Message-ID")
+	}
+	dir := h.draftDir(cm.messageID)
+	b, err := os.ReadFile(filepath.Join(dir, "draft.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte("还没写完")) || !bytes.Contains(b, []byte("\"Pending\":true")) {
+		t.Errorf("draft %s", b)
+	}
+	back, err := h.loadDraft(store.Message{Account: "a", MessageID: cm.messageID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.doc.Text().PlainText() != cm.doc.Text().PlainText() || back.subject != "Re: 本周周报" || back.inReplyTo != "w3" || back.quote.Intro == "" {
+		t.Errorf("loaded %+v", back)
+	}
+	h.discard(cm)
+	h.settle()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("the draft stays: %v", err)
 	}
 }
 

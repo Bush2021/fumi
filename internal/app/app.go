@@ -62,6 +62,7 @@ type App struct {
 	sendKick  chan struct{}
 	composers []*composer // those in windows of their own
 	inline    *composer   // the reply below the thread it answers
+	draftsDir string
 	smtpForm  smtpForm
 
 	pending atomic.Bool
@@ -108,7 +109,9 @@ func New() (*App, error) {
 		return nil, err
 	}
 	desk.ShowTheme(settings.Theme)
-	return newApp(st, outbox, accounts, settings, cache), nil
+	a := newApp(st, outbox, accounts, settings, cache)
+	a.draftsDir = filepath.Join(data, "drafts")
+	return a, nil
 }
 
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
@@ -125,6 +128,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 
 // Close stops the engines and closes the cache, as the app quits.
 func (a *App) Close() {
+	a.keepDrafts()
 	for _, r := range a.engines {
 		r.cancel()
 	}
@@ -163,6 +167,7 @@ func (a *App) Start() {
 	a.reload()
 	a.loadOutbox()
 	go a.runSender(context.Background())
+	a.pushDrafts()
 }
 
 // findSMTP looks for the server an account added before Fumi sent mail

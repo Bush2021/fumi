@@ -59,6 +59,15 @@ type composer struct {
 	err         string
 	win         *mygo.Window
 	first, body ui.Handle // the field the composer starts in, and the editor
+
+	messageID   string // the draft's and then the message's, without angle brackets
+	seen        string // the state of the composer last looked at
+	changedAt   time.Time
+	localDirty  bool // changed since the draft was last written to disk
+	serverDirty bool // changed since it was last put on the server
+	saving      bool
+	sent        bool
+	dropped     bool
 }
 
 func newComposer(account string) *composer {
@@ -272,9 +281,16 @@ func (a *App) openComposer(cm *composer) {
 	cm.win.OnClosed(func() {
 		cm.win = nil
 		a.composers = slices.DeleteFunc(a.composers, func(x *composer) bool { return x == cm })
+		a.keepDraft(cm)
 	})
 	a.composers = append(a.composers, cm)
 	cm.win.Show()
+}
+
+// discard gives a composer up, and its draft with it.
+func (a *App) discard(cm *composer) {
+	a.dropDraft(cm)
+	a.closeComposer(cm)
 }
 
 // closeComposer ends a composer, sent or given up.
@@ -297,6 +313,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		root.Padding(12).Radius(kit.PanelRadius).Border(1, t.Border)
 	}
 	root.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm) })
+	a.autosave(c, cm)
 	if files := root.DroppedFiles(); len(files) > 0 {
 		a.attachFiles(cm, files)
 	}
@@ -377,7 +394,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 				a.openComposer(cm)
 			}
 			if kit.IconButton(c, "discard", iconTrash, "放弃", "放弃这封信").Clicked() {
-				a.closeComposer(cm)
+				a.discard(cm)
 			}
 		})
 	})
@@ -536,32 +553,17 @@ func (a *App) send(cm *composer) {
 		cm.err = "这个账户已经移除了。"
 		return
 	}
-	to, err := parseTokens(cm.to)
-	var cc, bcc []*mail.Address
-	if err == nil {
-		cc, err = parseTokens(cm.cc)
-	}
-	if err == nil {
-		bcc, err = parseTokens(cm.bcc)
-	}
-	if err == nil && len(to)+len(cc)+len(bcc) == 0 {
+	m, err := a.messageOf(cm, acc.Name, acc.Email)
+	if err == nil && len(m.Recipients()) == 0 {
 		err = errors.New("还没有收件人。")
 	}
 	if err != nil {
 		cm.err = err.Error()
 		return
 	}
-	text := cm.doc.Text()
-	m := mailout.Message{
-		From: &mail.Address{Name: acc.Name, Address: acc.Email}, To: to, Cc: cc, Bcc: bcc,
-		Subject: strings.TrimSpace(cm.subject), Text: text.PlainText(),
-		HTML:  strings.TrimPrefix(text.HTML(), "<meta charset=\"utf-8\">"),
-		Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Date: time.Now(),
-	}
-	for _, f := range cm.files {
-		m.Attachments = append(m.Attachments, mailout.Attachment{Name: f.name, Type: f.typ, Data: f.data})
-	}
 	item := mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers}
+	cm.sent = true
+	a.dropDraft(cm)
 	a.closeComposer(cm)
 	go func() {
 		raw, id, err := mailout.Build(m, false)

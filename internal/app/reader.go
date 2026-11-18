@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +88,10 @@ func (a *App) loadThread(thread, mailbox int64) ([]store.Message, map[int64]stor
 
 // openThread shows a thread in the reader, and marks it read.
 func (a *App) openThread(account string, thread, mailbox int64) {
+	if cm := a.inline; cm != nil && cm.thread != thread {
+		// A reply left behind goes on as a draft.
+		a.keepDraft(cm)
+	}
 	a.reader.close()
 	a.reader.thread, a.reader.mailbox = thread, mailbox
 	go func() {
@@ -133,6 +138,10 @@ func (a *App) readerPane(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Children(func() {
 				if cm := a.inline; cm != nil && cm.thread == r.thread {
 					a.composerView(c, cm)
+					return
+				}
+				last := r.msgs[len(r.msgs)-1]
+				if b, ok := a.mailbox("m" + strconv.FormatInt(last.Mailbox, 10)); ok && b.Role == store.RoleDrafts {
 					return
 				}
 				ui.Row(c).Gap(8).Children(func() {
@@ -202,6 +211,11 @@ func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
 			ui.Column(c).FillWidth().PaddingStart(44).Gap(12).Children(func() {
 				a.body(c, m)
 				a.attachments(c, m)
+				if b, ok := a.mailbox("m" + strconv.FormatInt(m.Mailbox, 10)); ok && b.Role == store.RoleDrafts {
+					if ui.PrimaryButton(c.Key("edit-draft"), "继续编辑").AlignSelf(ui.Start).Clicked() {
+						a.editDraft(m)
+					}
+				}
 			})
 		}
 		_ = t
