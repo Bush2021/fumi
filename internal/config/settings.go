@@ -17,6 +17,9 @@ type Settings struct {
 	ListWidth float32
 	// RemoteFrom are the senders whose remote images load without asking.
 	RemoteFrom []string
+	// Categories are the inbox tabs the user chose for senders, by address:
+	// "important", "notifications", "newsletters" or "other".
+	Categories map[string]string
 }
 
 // LoadSettings reads the settings in dir, the defaults when there are none.

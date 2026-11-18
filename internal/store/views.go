@@ -102,7 +102,7 @@ func (s *Store) ThreadMessages(thread, mailbox int64) ([]Message, error) {
 	byID := map[string]int{}
 	err := s.r.query("SELECT "+prefixed("m.", messageColumns)+", x.role FROM messages m JOIN mailboxes x ON x.id = m.mailbox "+
 		"WHERE m.thread = ? AND "+visible+" ORDER BY m.date, m.id", []any{thread}, func(st *sqlite3.Stmt) {
-		r := st.ColumnText(19)
+		r := st.ColumnText(20)
 		if hidden && (r == RoleTrash || r == RoleJunk) {
 			return
 		}

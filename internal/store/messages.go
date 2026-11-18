@@ -62,6 +62,7 @@ type Message struct {
 	// ListUnsubscribe is the List-Unsubscribe header of a mailing list's
 	// message.
 	ListUnsubscribe string
+	Kind            Kind
 }
 
 // AddMessages adds messages to their mailboxes, joining each to the
@@ -143,15 +144,26 @@ func addMessage(c *conn, m *Message) error {
 	rcpt, _ := json.Marshal(m.Recipients)
 	structure, _ := json.Marshal(m.Structure)
 	err = c.exec(`INSERT INTO messages (account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr,
-		recipients, in_reply_to, refs, flags, size, structure, attachments, snippet, has_body, list_unsubscribe)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		recipients, in_reply_to, refs, flags, size, structure, attachments, snippet, has_body, list_unsubscribe, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.Account, m.Mailbox, m.UID, m.MessageID, m.Thread, m.Date.Unix(), m.Subject, m.From.Name, m.From.Addr,
 		string(rcpt), m.InReplyTo, strings.Join(m.References, " "), int64(m.Flags), m.Size, string(structure),
-		len(m.Structure.Attachments) > 0, m.Snippet, m.HasBody, m.ListUnsubscribe)
+		len(m.Structure.Attachments) > 0, m.Snippet, m.HasBody, m.ListUnsubscribe, int(m.Kind))
 	if err != nil {
 		return err
 	}
 	m.ID = c.db.LastInsertRowID()
+	var role string
+	if err := c.queryLocked("SELECT role FROM mailboxes WHERE id = ?", []any{m.Mailbox}, func(st *sqlite3.Stmt) { role = st.ColumnText(0) }); err != nil {
+		return err
+	}
+	if role == RoleSent {
+		for _, r := range append(m.Recipients.To, m.Recipients.Cc...) {
+			if err := c.exec("INSERT OR IGNORE INTO correspondents VALUES (?, ?)", m.Account, strings.ToLower(r.Addr)); err != nil {
+				return err
+			}
+		}
+	}
 	return c.exec("INSERT INTO search (rowid, subject, people, body) VALUES (?, ?, ?, ?)",
 		m.ID, indexText(m.Subject), indexText(people(m)), indexText(m.Snippet))
 }
@@ -311,7 +323,7 @@ func (s *Store) InlinePart(id int64, cid string) (string, []byte, bool) {
 }
 
 const messageColumns = "id, account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr, recipients, " +
-	"in_reply_to, refs, flags, size, structure, snippet, has_body, list_unsubscribe"
+	"in_reply_to, refs, flags, size, structure, snippet, has_body, list_unsubscribe, kind"
 
 func scanMessage(st *sqlite3.Stmt) Message {
 	m := Message{
@@ -319,7 +331,7 @@ func scanMessage(st *sqlite3.Stmt) Message {
 		MessageID: st.ColumnText(4), Thread: st.ColumnInt64(5), Date: time.Unix(st.ColumnInt64(6), 0),
 		Subject: st.ColumnText(7), From: Address{st.ColumnText(8), st.ColumnText(9)},
 		InReplyTo: st.ColumnText(11), References: strings.Fields(st.ColumnText(12)), Flags: Flags(st.ColumnInt64(13)),
-		Size: uint32(st.ColumnInt64(14)), Snippet: st.ColumnText(16), HasBody: st.ColumnBool(17), ListUnsubscribe: st.ColumnText(18),
+		Size: uint32(st.ColumnInt64(14)), Snippet: st.ColumnText(16), HasBody: st.ColumnBool(17), ListUnsubscribe: st.ColumnText(18), Kind: Kind(st.ColumnInt(19)),
 	}
 	json.Unmarshal(st.ColumnRawText(10), &m.Recipients)
 	json.Unmarshal(st.ColumnRawText(15), &m.Structure)

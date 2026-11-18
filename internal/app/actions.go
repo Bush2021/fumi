@@ -471,4 +471,5 @@ func (a *App) rowMenu(m *ui.Menu, run *func()) {
 			}
 		}
 	})
+	a.categoryMenu(m, threads, run)
 }

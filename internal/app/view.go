@@ -214,9 +214,13 @@ func (a *App) listPane(c *ui.Context) {
 				c.After(searchDelay)
 			}
 		})
+		if l.inbox && l.query == "" {
+			a.tabBar(c)
+		}
 		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {
+			inbox, tab := l.inbox, l.tab
 			l.reset(l.account, l.mailbox)
-			l.query = a.typed
+			l.query, l.inbox, l.tab = a.typed, inbox, tab
 			a.reload()
 		}
 		a.threadRows(c, hasBox, b)

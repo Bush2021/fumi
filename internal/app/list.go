@@ -15,16 +15,47 @@ type listSource struct {
 	account string
 	mailbox int64
 	query   string
+	inbox   bool           // the mailbox is an inbox, shown a tab at a time
+	tab     store.Category // the tab shown
 }
 
-func (s listSource) load(st *store.Store) ([]int64, error) {
-	if s.query != "" {
-		return st.Search(s.account, store.ParseQuery(s.query), 1000)
+// listed is what a list's source holds.
+type listed struct {
+	threads []int64
+	from    map[int64]string // the latest sender of each thread of an inbox
+	unread  [4]int           // the unread threads of each tab of an inbox
+}
+
+// load reads the threads of the source; categories are the tabs the user
+// chose for senders.
+func (s listSource) load(st *store.Store, categories map[string]store.Category) (listed, error) {
+	var out listed
+	var err error
+	switch {
+	case s.query != "":
+		out.threads, err = st.Search(s.account, store.ParseQuery(s.query), 1000)
+	case s.mailbox == 0:
+	case s.inbox:
+		var all []store.InboxThread
+		all, err = st.InboxThreads(s.account, s.mailbox, false)
+		out.from = map[int64]string{}
+		for _, t := range all {
+			cat, ok := categories[t.From]
+			if !ok {
+				cat = t.Category()
+			}
+			if t.Unread {
+				out.unread[cat]++
+			}
+			if cat == s.tab {
+				out.threads = append(out.threads, t.Thread)
+				out.from[t.Thread] = t.From
+			}
+		}
+	default:
+		out.threads, err = st.Threads(s.mailbox)
 	}
-	if s.mailbox == 0 {
-		return nil, nil
-	}
-	return st.Threads(s.mailbox)
+	return out, err
 }
 
 // threadList is the list of threads beside the reader.
@@ -32,6 +63,10 @@ type threadList struct {
 	account string
 	mailbox int64
 	query   string // the search typed, which the list shows the results of
+	inbox   bool
+	tab     store.Category
+	from    map[int64]string // see listed
+	unread  [4]int
 
 	threads []int64
 	loaded  bool                      // threads came for this source
@@ -45,7 +80,7 @@ type threadList struct {
 }
 
 func (l *threadList) source() listSource {
-	return listSource{l.account, l.mailbox, l.query}
+	return listSource{l.account, l.mailbox, l.query, l.inbox, l.tab}
 }
 
 // reset shows a mailbox afresh.
@@ -63,8 +98,8 @@ func (l *threadList) choose(i int) {
 	l.state.Choose(i)
 }
 
-func (l *threadList) setThreads(threads []int64) {
-	l.threads = threads
+func (l *threadList) setThreads(got listed) {
+	l.threads, l.from, l.unread = got.threads, got.from, got.unread
 	l.loaded = true
 	clear(l.fresh)
 }

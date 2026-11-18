@@ -34,6 +34,9 @@ func newHarness(t *testing.T, dark bool) *harness {
 	accounts, _ := config.Load(dir)
 	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
 	settings, _ := config.LoadSettings(dir)
+	// The tests of actions want every thread in one tab; TestCategories
+	// clears this.
+	settings.Categories = map[string]string{"notifications@github.com": "important", "billing@fastmail.com": "important", "peter@golangweekly.com": "important"}
 	h := &harness{queue: make(chan func(), 256)}
 	outbox, err := mailout.OpenOutbox(filepath.Join(dir, "outbox"))
 	if err != nil {
@@ -93,6 +96,8 @@ func seed(t *testing.T, st *store.Store) {
 		msg("INBOX", 4, "n1", "Your November invoice", "Fastmail", "billing@fastmail.com", "Thanks for using Fastmail. Your invoice for November is attached.", 26*time.Hour, store.Seen|store.Flagged),
 		msg("INBOX", 5, "n2", "Weekly digest: Go 1.27.4 released", "Golang Weekly", "peter@golangweekly.com", "Go 1.27.4 fixes security issues in net/http and crypto/tls.", 8*24*time.Hour, store.Seen),
 	}
+	msgs[3].Kind = store.KindAutomated
+	msgs[5].Kind = store.KindBulk
 	msgs[4].Structure.Attachments = []mailmime.Part{{Path: []int{2}, Type: "application/pdf", Name: "invoice-2026-11.pdf", Size: 48213}}
 	if err := st.AddMessages(msgs); err != nil {
 		t.Fatal(err)

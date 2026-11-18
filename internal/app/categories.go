@@ -1,0 +1,153 @@
+package app
+
+import (
+	"log"
+	"slices"
+	"strconv"
+
+	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+// tabs are the inbox's, in the order shown.
+var tabs = []struct {
+	cat        store.Category
+	key, label string
+	words      string
+}{
+	{store.Important, "important", "重要", "important zhongyao"},
+	{store.Notifications, "notifications", "通知", "notifications tongzhi"},
+	{store.Newsletters, "newsletters", "订阅", "newsletters lists dingyue"},
+	{store.Other, "other", "其他", "other qita"},
+}
+
+// categories are the tabs the user chose for senders.
+func (a *App) categories() map[string]store.Category {
+	out := make(map[string]store.Category, len(a.settings.Categories))
+	for addr, key := range a.settings.Categories {
+		for _, t := range tabs {
+			if t.key == key {
+				out[addr] = t.cat
+			}
+		}
+	}
+	return out
+}
+
+// importantUnread counts the unread threads of an inbox's 重要 tab, which
+// its badge shows.
+func importantUnread(st *store.Store, account string, inbox int64, categories map[string]store.Category) int {
+	threads, err := st.InboxThreads(account, inbox, true)
+	if err != nil {
+		log.Printf("unread: %v", err)
+	}
+	n := 0
+	for _, t := range threads {
+		cat, ok := categories[t.From]
+		if !ok {
+			cat = t.Category()
+		}
+		if cat == store.Important {
+			n++
+		}
+	}
+	return n
+}
+
+// tabBar shows the inbox's tabs above its threads.
+func (a *App) tabBar(c *ui.Context) {
+	l := &a.list
+	labels := make([]string, len(tabs))
+	chosen := 0
+	for i, t := range tabs {
+		labels[i] = t.label
+		if n := l.unread[t.cat]; n > 0 {
+			labels[i] += " " + strconv.Itoa(n)
+		}
+		if t.cat == l.tab {
+			chosen = i
+		}
+	}
+	ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
+		if kit.Segmented(c, "tabs", &chosen, labels...).Changed() {
+			a.showTab(tabs[chosen].cat)
+		}
+	})
+}
+
+func (a *App) showTab(cat store.Category) {
+	l := &a.list
+	if cat == l.tab {
+		return
+	}
+	account, mailbox, unread := l.account, l.mailbox, l.unread
+	l.reset(account, mailbox)
+	l.inbox, l.tab, l.unread = true, cat, unread
+	a.reader.close()
+	a.reload()
+}
+
+// senders are the latest senders of threads of the inbox shown.
+func (a *App) senders(threads []int64) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range threads {
+		if f := a.list.from[t]; f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// recategorize puts the senders of threads, and their mail to come, in a
+// tab.
+func (a *App) recategorize(threads []int64, cat store.Category) {
+	from := a.senders(threads)
+	if len(from) == 0 {
+		return
+	}
+	if a.settings.Categories == nil {
+		a.settings.Categories = map[string]string{}
+	}
+	label := ""
+	for _, t := range tabs {
+		if t.cat == cat {
+			for _, f := range from {
+				a.settings.Categories[f] = t.key
+			}
+			label = t.label
+		}
+	}
+	a.saveSettings()
+	var leaving []int64
+	for _, t := range a.list.threads {
+		if slices.Contains(from, a.list.from[t]) && cat != a.list.tab {
+			leaving = append(leaving, t)
+		}
+	}
+	a.advance(leaving)
+	who := from[0]
+	if len(from) > 1 {
+		who = strconv.Itoa(len(from)) + " 个发件人"
+	}
+	a.toasts = append(a.toasts, ui.Toast{ID: "category", Title: who + " 的邮件以后都放在「" + label + "」"})
+	a.reload()
+}
+
+// categoryMenu offers the tabs to move the senders of threads to.
+func (a *App) categoryMenu(m *ui.Menu, threads []int64, run *func()) {
+	if !a.list.inbox || a.list.query != "" || len(a.senders(threads)) == 0 {
+		return
+	}
+	m.Submenu("归类到", func(m *ui.Menu) {
+		for _, t := range tabs {
+			if m.Item(t.label).Disabled(t.cat == a.list.tab).Chosen() {
+				cat := t.cat
+				*run = func() { a.recategorize(threads, cat) }
+			}
+		}
+	})
+}

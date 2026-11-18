@@ -133,7 +133,10 @@ func (s *Store) RemoveAccount(account string) error {
 		if err := c.exec("DELETE FROM mailboxes WHERE account = ?", account); err != nil {
 			return err
 		}
-		return c.exec("DELETE FROM thread_ids WHERE account = ?", account)
+		if err := c.exec("DELETE FROM thread_ids WHERE account = ?", account); err != nil {
+			return err
+		}
+		return c.exec("DELETE FROM correspondents WHERE account = ?", account)
 	})
 	if err == nil {
 		s.changed(Change{Account: account})

@@ -86,6 +86,15 @@ func (a *App) commands() []command {
 		add(verbStar, "加星标或取消", "star flag xingbiao", "S", iconStar)
 		out = append(out, command{label: "移动到…", words: "move yidong", key: "V", icon: iconFolderInput,
 			run: func() { a.openPalette(true) }})
+		if a.list.inbox && a.list.query == "" && len(a.senders(threads)) > 0 {
+			for _, t := range tabs {
+				if t.cat != a.list.tab {
+					cat := t.cat
+					out = append(out, command{label: "归类到" + t.label, words: "category guilei " + t.words, icon: iconInbox,
+						run: func() { a.recategorize(threads, cat) }})
+				}
+			}
+		}
 	}
 	if len(a.undo.ops) > 0 {
 		u := a.undo

@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 2
+const version = 3
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -56,6 +56,7 @@ CREATE TABLE messages (
 	snippet TEXT NOT NULL DEFAULT '',
 	has_body INTEGER NOT NULL DEFAULT 0,
 	list_unsubscribe TEXT NOT NULL,
+	kind INTEGER NOT NULL,
 	hidden INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (mailbox, uid)
 );
@@ -68,6 +69,12 @@ CREATE TABLE thread_ids (
 	PRIMARY KEY (account, message_id)
 ) WITHOUT ROWID;
 CREATE INDEX thread_ids_by_thread ON thread_ids (thread);
+-- The addresses the account sent mail to.
+CREATE TABLE correspondents (
+	account TEXT NOT NULL,
+	addr TEXT NOT NULL,
+	PRIMARY KEY (account, addr)
+) WITHOUT ROWID;
 CREATE TABLE bodies (
 	message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,

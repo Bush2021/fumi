@@ -247,6 +247,7 @@ func (a *App) reload() {
 		ids = append(ids, acc.ID)
 	}
 	list := a.list.source()
+	categories := a.categories()
 	thread, mailbox := a.reader.thread, a.reader.mailbox
 	go func() {
 		boxes := map[string][]store.Mailbox{}
@@ -255,9 +256,14 @@ func (a *App) reload() {
 			if err != nil {
 				log.Printf("mailboxes: %v", err)
 			}
+			for i := range b {
+				if b[i].Role == store.RoleInbox {
+					b[i].Unread = importantUnread(a.store, id, b[i].ID, categories)
+				}
+			}
 			boxes[id] = b
 		}
-		threads, err := list.load(a.store)
+		threads, err := list.load(a.store, categories)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
@@ -318,6 +324,7 @@ func (a *App) choose(nav string) {
 	if b, ok := a.mailbox(nav); ok {
 		if a.list.mailbox != b.ID || a.list.query != "" {
 			a.list.reset(b.Account, b.ID)
+			a.list.inbox = b.Role == store.RoleInbox
 			a.reader.close()
 			a.reload()
 		}
