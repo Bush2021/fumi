@@ -1,6 +1,7 @@
 package mailout
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -224,5 +225,53 @@ func TestBuildInline(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte("multipart/related")) {
 		t.Errorf("no multipart/related:\n%s", raw)
+	}
+}
+
+// A server that took the message and closed before answering QUIT has
+// sent it: the outbox must not send it again.
+func TestSendQuitUnanswered(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		io.WriteString(c, "220 x\r\n")
+		data := false
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if data {
+				if line == ".\r\n" {
+					data = false
+					io.WriteString(c, "250 queued\r\n")
+				}
+				continue
+			}
+			switch cmd := strings.ToUpper(strings.TrimSpace(line)); {
+			case strings.HasPrefix(cmd, "DATA"):
+				data = true
+				io.WriteString(c, "354 go on\r\n")
+			case cmd == "QUIT":
+				return
+			default:
+				io.WriteString(c, "250 ok\r\n")
+			}
+		}
+	}()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	p, _ := strconv.Atoi(port)
+	s := config.Server{Host: host, Port: p, Security: config.Plain}
+	if err := Send(context.Background(), s, "me", "pw", "me@x", []string{"a@x"}, []byte("Subject: hi\r\n\r\nhi\r\n")); err != nil {
+		t.Errorf("a message the server took failed: %v", err)
 	}
 }

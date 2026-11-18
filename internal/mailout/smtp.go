@@ -75,7 +75,10 @@ func dial(ctx context.Context, s config.Server, username, password string, fn fu
 	if err := fn(c); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server took the message at the end of DATA. A QUIT that fails
+	// after that must not make the outbox send it again.
+	c.Quit()
+	return nil
 }
 
 // Test signs in to a server and out again, to check an account's settings.
