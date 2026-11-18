@@ -16,9 +16,10 @@ type fakeEngine struct {
 	parts map[string][]byte // by part name
 	sent  [][]byte
 	kicks int
-	boxes []string // what it was asked to do to mailboxes
-	found []int64  // what its search finds
-	asked []string // the searches it was asked
+	boxes []string      // what it was asked to do to mailboxes
+	hold  chan struct{} // closed, lets DiscardDraft go on
+	found []int64       // what its search finds
+	asked []string      // the searches it was asked
 }
 
 var _ backend.Engine = (*fakeEngine)(nil)
@@ -42,8 +43,15 @@ func (f *fakeEngine) FetchPart(_ context.Context, _ store.Message, p mailmime.Pa
 	defer f.mu.Unlock()
 	return f.parts[p.Name], nil
 }
-func (f *fakeEngine) SaveDraft(context.Context, string, []byte) error { return nil }
-func (f *fakeEngine) DiscardDraft(context.Context, string) error      { return nil }
+func (f *fakeEngine) SaveDraft(_ context.Context, id string, _ []byte) error {
+	return f.did("save draft " + id)
+}
+func (f *fakeEngine) DiscardDraft(_ context.Context, id string) error {
+	if f.hold != nil {
+		<-f.hold
+	}
+	return f.did("discard draft " + id)
+}
 func (f *fakeEngine) Send(_ context.Context, _ string, _ []string, raw, _ []byte) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, raw)

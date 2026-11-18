@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +184,8 @@ func TestSendKeepsComposerUntilQueued(t *testing.T) {
 
 func TestUndoSend(t *testing.T) {
 	h := newHarness(t, false)
+	f := h.fake()
+	f.hold = make(chan struct{})
 	h.tt.Click("林晓, 我")
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
@@ -203,11 +206,18 @@ func TestUndoSend(t *testing.T) {
 		t.Fatalf("%v: %q", err, h.tt.Texts())
 	}
 	h.settle()
+	// The servers delete the draft's copy only now, after the undo.
+	close(f.hold)
+	h.settle()
 	if items, _ := h.outbox.List(); len(items) != 0 {
 		t.Errorf("still in the outbox: %+v", items)
 	}
 	if cm := h.inline; cm == nil || !strings.HasPrefix(cm.doc.Text().PlainText(), "收到") || cm.inReplyTo != "w3" || cm.sent {
 		t.Fatalf("not opened again below the thread: %+v", cm)
+	}
+	// The draft goes back to the server after its copy there was deleted.
+	if want := []string{"discard draft " + id, "save draft " + id}; !slices.Equal(f.boxes, want) {
+		t.Errorf("drafts on the server %q, want %q", f.boxes, want)
 	}
 }
 

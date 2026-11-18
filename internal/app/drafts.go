@@ -253,7 +253,10 @@ func (a *App) dropServerDraft(cm *composer) {
 	}
 	id := cm.messageID
 	cm.localDirty, cm.serverDirty, cm.dropped = false, false, true
+	done := make(chan struct{})
+	cm.discarding = done
 	go func() {
+		defer close(done)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		for _, e := range engines {

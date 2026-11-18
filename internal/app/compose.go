@@ -67,6 +67,10 @@ type composer struct {
 	first, body ui.Handle // the field the composer starts in, and the editor
 	bar         formatBar
 	sig         string // the signature at the end of the text, as put there
+	// discarding closes once the copies of the draft on the servers are
+	// deleted, which a message taken back from the outbox waits for
+	// before it saves the draft there again.
+	discarding chan struct{}
 
 	messageID   string // the draft's and then the message's, without angle brackets
 	seen        string // the state of the composer last looked at

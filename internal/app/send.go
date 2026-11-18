@@ -168,6 +168,9 @@ func (a *App) unsend(id string) {
 	go func() {
 		it, ok, err := a.outbox.Cancel(id)
 		cm := onMain(a, func() *composer { return a.unsent[id] })
+		if cm != nil && cm.discarding != nil {
+			<-cm.discarding
+		}
 		if ok && err == nil && cm == nil && it.MessageID != "" {
 			cm, err = a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
 		}
