@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,7 @@ type attachment struct {
 // thread it replies in.
 type composer struct {
 	account     string
+	from        string // the address it is sent from, the account's own when empty
 	to, cc, bcc []string
 	queries     [3]string // what each address field is typing
 	active      int       // the field typed in last
@@ -128,11 +130,24 @@ const (
 )
 
 // startFrom makes a composer replying to or forwarding m, a message of
-// acc's.
+// acc's, from the address of acc's the message went to.
 func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	cm := newComposer(acc.ID)
-	own := strings.ToLower(acc.Email)
-	mine := strings.EqualFold(m.From.Addr, own)
+	own := map[string]bool{}
+	for _, id := range acc.Identities() {
+		own[strings.ToLower(id.Email)] = true
+	}
+	mine := own[strings.ToLower(m.From.Addr)]
+	if mine {
+		cm.from = strings.ToLower(m.From.Addr)
+	} else {
+		for _, r := range slices.Concat(m.Recipients.To, m.Recipients.Cc) {
+			if own[strings.ToLower(r.Addr)] {
+				cm.from = strings.ToLower(r.Addr)
+				break
+			}
+		}
+	}
 	if kind == forward {
 		cm.subject = mailout.ForwardSubject(m.Subject)
 		cm.quote = mailout.Quote{Forward: true, Intro: "---------- 转发的邮件 ----------\n发件人：" + addressToken(m.From) +
@@ -146,7 +161,7 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 		cm.refs = slices.Clone(m.References)
 	}
 	cm.answers = m.ID
-	seen := map[string]bool{own: true}
+	seen := maps.Clone(own)
 	add := func(list *[]string, as []store.Address) {
 		for _, a := range as {
 			if k := strings.ToLower(a.Addr); k != "" && !seen[k] {
@@ -158,7 +173,7 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	switch {
 	case mine:
 		// A reply to one's own message goes on to whom it went.
-		seen[own] = false
+		seen[cm.from] = false
 		add(&cm.to, m.Recipients.To)
 	case len(m.Recipients.ReplyTo) > 0:
 		add(&cm.to, m.Recipients.ReplyTo)
@@ -166,7 +181,7 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 		add(&cm.to, []store.Address{m.From})
 	}
 	if kind == replyAll {
-		seen[own] = true
+		seen[cm.from] = true
 		add(&cm.cc, m.Recipients.To)
 		add(&cm.cc, m.Recipients.Cc)
 		cm.showCc = len(cm.cc) > 0
@@ -366,20 +381,31 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 	}
 	a.scheduleDialog(c, cm)
 	root.Children(func() {
-		if len(a.accounts.List) > 1 {
-			labels := make([]string, len(a.accounts.List))
-			chosen := 0
-			for i, acc := range a.accounts.List {
-				labels[i] = acc.Label()
-				if acc.ID == cm.account {
-					chosen = i
+		type sender struct {
+			account string
+			config.Identity
+		}
+		var senders []sender
+		var labels []string
+		from := ""
+		for _, acc := range a.accounts.List {
+			for _, id := range acc.Identities() {
+				label := addressToken(store.Address{Name: id.Name, Addr: id.Email})
+				senders, labels = append(senders, sender{acc.ID, id}), append(labels, label)
+				if acc.ID == cm.account && (from == "" || strings.EqualFold(id.Email, cm.from)) {
+					from = label
 				}
 			}
-			from := labels[chosen]
+		}
+		if len(senders) > 1 {
 			ui.Field(c, "发件人", func() {
 				if ui.Select(c.Key("from"), &from, labels).Changed() {
-					cm.account = a.accounts.List[slices.Index(labels, from)].ID
-					a.resign(cm)
+					s := senders[slices.Index(labels, from)]
+					changed := s.account != cm.account
+					cm.account, cm.from = s.account, strings.ToLower(s.Email)
+					if changed {
+						a.resign(cm)
+					}
 				}
 			})
 		}
@@ -662,7 +688,8 @@ func (a *App) send(cm *composer, at time.Time) {
 		cm.err = "这个账户已经移除了。"
 		return
 	}
-	m, err := a.messageOf(cm, acc.Name, acc.Email)
+	id := acc.Identity(cm.from)
+	m, err := a.messageOf(cm, id.Name, id.Email)
 	if err == nil && len(m.Recipients()) == 0 {
 		err = errors.New("还没有收件人。")
 	}
@@ -674,7 +701,7 @@ func (a *App) send(cm *composer, at time.Time) {
 	if !scheduled {
 		at = time.Now().Add(undoSend)
 	}
-	item := mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
+	item := mailout.Item{Account: acc.ID, From: id.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
 		Due: at, MessageID: cm.messageID}
 	cm.queuing, cm.err = true, ""
 	queued := a.sent(cm, at, scheduled)

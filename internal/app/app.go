@@ -70,6 +70,7 @@ type App struct {
 	draftsDir string
 	smtpForm  smtpForm
 	sigForm   signatureForm
+	idForm    identityForm
 	signing   string // the account signing in again
 
 	notifyKick chan struct{}

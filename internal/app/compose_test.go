@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
 
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -261,5 +262,63 @@ func TestScheduleText(t *testing.T) {
 	}
 	if got := laterTimes(time.Date(2026, 11, 23, 9, 0, 0, 0, time.Local))[2]; got.Day() != 30 {
 		t.Errorf("monday %v", got)
+	}
+}
+
+func TestReplyFromAlias(t *testing.T) {
+	h := newHarness(t, false)
+	h.accounts.List[0].Name = "Kaede"
+	h.accounts.List[0].Aliases = []config.Identity{{Name: "Kaede (work)", Email: "work@kaede.dev"}}
+	inbox := h.box("INBOX").ID
+	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: inbox, UID: 9, MessageID: "x1", Subject: "合同",
+		From: store.Address{Name: "Mio", Addr: "mio@work.example"}, Date: time.Now(),
+		Recipients: store.Recipients{To: []store.Address{{Addr: "work@kaede.dev"}}, Cc: []store.Address{{Addr: "me@kaede.dev"}, {Addr: "ren@work.example"}}}}})
+	h.settings.Categories["mio@work.example"] = "important"
+	h.settle()
+	h.tt.Click("Mio")
+	h.settle()
+	h.tt.Key(0, ui.KeyA)
+	h.settle()
+	cm := h.inline
+	if cm.from != "work@kaede.dev" || len(cm.cc) != 1 || cm.cc[0] != "ren@work.example" {
+		t.Fatalf("from %q, cc %q", cm.from, cm.cc)
+	}
+	if !h.tt.HasText("Kaede (work) <work@kaede.dev>") {
+		t.Errorf("no sender chosen: %q", h.tt.Texts())
+	}
+	h.shot(t, "alias")
+	h.tt.Type("好的")
+	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.settle()
+	items, _ := h.outbox.List()
+	if len(items) != 1 || items[0].From != "work@kaede.dev" {
+		t.Fatalf("outbox %+v", items)
+	}
+	raw, _ := h.outbox.Raw(items[0].ID)
+	if !bytes.Contains(raw, []byte("From: \"Kaede (work)\" <work@kaede.dev>")) {
+		t.Errorf("raw:\n%s", raw)
+	}
+}
+
+func TestIdentitiesDialog(t *testing.T) {
+	h := newHarness(t, false)
+	h.editIdentities(h.accounts.List[0])
+	h.settle()
+	h.idForm.name = "楓"
+	h.tt.Click("添加别名")
+	h.settle()
+	h.idForm.aliases[0].Email = "not an address"
+	h.tt.Click("保存")
+	h.settle()
+	if !h.idForm.open || h.idForm.err == "" {
+		t.Fatalf("a wrong address was kept: %+v", h.idForm)
+	}
+	h.shot(t, "identities")
+	h.idForm.aliases[0].Email = " Work@Kaede.dev "
+	h.tt.Click("保存")
+	h.settle()
+	acc := h.accounts.List[0]
+	if h.idForm.open || acc.Name != "楓" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "楓", Email: "work@kaede.dev"}) {
+		t.Errorf("account %+v, form %+v", acc, h.idForm)
 	}
 }

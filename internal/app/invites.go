@@ -144,7 +144,18 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 // called off, from someone else.
 func (a *App) canAnswer(inv *invite.Invite, acc config.Account) bool {
 	return inv.Method == invite.Request && !inv.Cancelled && inv.Organizer.Addr != "" &&
-		!strings.EqualFold(inv.Organizer.Addr, acc.Email)
+		!slices.ContainsFunc(acc.Identities(), func(id config.Identity) bool { return strings.EqualFold(inv.Organizer.Addr, id.Email) })
+}
+
+// invitee is the account's address an invitation lists as an attendee,
+// its own when it lists none of them.
+func invitee(inv *invite.Invite, acc config.Account) (config.Identity, invite.Person, bool) {
+	for _, id := range acc.Identities() {
+		if att, ok := inv.Attendee(id.Email); ok {
+			return id, att, true
+		}
+	}
+	return acc.Identity(""), invite.Person{}, false
 }
 
 // answered is the account's answer to the invitation as it is now, ""
@@ -153,7 +164,7 @@ func (a *App) answered(inv *invite.Invite, acc config.Account) string {
 	if ans, ok := a.settings.Answers[answerKey(acc, inv)]; ok && ans.Sequence >= inv.Sequence {
 		return ans.Status
 	}
-	if me, ok := inv.Attendee(acc.Email); ok && me.Status != invite.NeedsAction {
+	if _, me, ok := invitee(inv, acc); ok && me.Status != invite.NeedsAction {
 		return me.Status
 	}
 	return ""
@@ -162,14 +173,12 @@ func (a *App) answered(inv *invite.Invite, acc config.Account) string {
 // answer sends the organizer the account's answer to an invitation.
 func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, status string) {
 	_, subject, done := answerOf(status)
-	me := invite.Person{Name: acc.Name, Addr: acc.Email}
-	if att, ok := inv.Attendee(acc.Email); ok && me.Name == "" {
-		me.Name = att.Name
-	}
-	name := cmp.Or(me.Name, acc.Email)
+	id, att, _ := invitee(inv, acc)
+	me := invite.Person{Name: cmp.Or(id.Name, att.Name), Addr: id.Email}
+	name := cmp.Or(me.Name, id.Email)
 	refs := append(append([]string(nil), m.References...), m.MessageID)
 	msg := mailout.Message{
-		From:     &mail.Address{Name: acc.Name, Address: acc.Email},
+		From:     &mail.Address{Name: id.Name, Address: id.Email},
 		To:       []*mail.Address{{Name: inv.Organizer.Name, Address: inv.Organizer.Addr}},
 		Subject:  subject + inv.Summary,
 		Text:     name + " " + done + "：" + inv.Summary,
@@ -185,7 +194,7 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	}
 	a.settings.Answers[answerKey(acc, inv)] = config.Answer{Status: status, Sequence: inv.Sequence}
 	a.saveSettings()
-	a.queue(mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(_ mailout.Item, err error) {
+	a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(_ mailout.Item, err error) {
 		if err != nil {
 			a.notice = "邮件没能放进发件箱：" + err.Error()
 		}

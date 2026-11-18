@@ -48,6 +48,31 @@ type Account struct {
 	SMTP     Server // where mail is sent, with the same user name and password
 	// Signature is the HTML the composer puts below what the user writes.
 	Signature string `json:",omitempty"`
+	// Aliases are the other addresses the account sends from, as the
+	// server knows them: Gmail's "Send mail as", a domain's other
+	// addresses.
+	Aliases []Identity `json:",omitempty"`
+}
+
+// Identity is an address mail is sent from, with the name it shows.
+type Identity struct {
+	Name, Email string
+}
+
+// Identities returns the account's own address, then its aliases.
+func (a Account) Identities() []Identity {
+	return append([]Identity{{a.Name, a.Email}}, a.Aliases...)
+}
+
+// Identity returns the account's identity of an address, its own when it
+// has none of it.
+func (a Account) Identity(email string) Identity {
+	for _, id := range a.Aliases {
+		if strings.EqualFold(id.Email, email) {
+			return id
+		}
+	}
+	return Identity{a.Name, a.Email}
 }
 
 // Label is how the sidebar names the account.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	kit "github.com/Bush2021/mygo-kit"
@@ -68,6 +69,9 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 				id := acc.ID
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
+					if ui.Button(c.Key("identities"), "发件身份…").Clicked() {
+						a.editIdentities(acc)
+					}
 					if ui.Button(c.Key("signature"), "签名…").Clicked() {
 						a.editSignature(acc)
 					}
@@ -92,6 +96,95 @@ func (a *App) settingsPage(c *ui.Context) {
 		})
 		a.clientSettings(c)
 	})
+}
+
+// identityForm is the dialog that names an account's sender and lists its
+// other addresses.
+type identityForm struct {
+	open    bool
+	account string
+	email   string
+	name    string
+	aliases []config.Identity
+	err     string
+}
+
+func (a *App) editIdentities(acc config.Account) {
+	a.idForm = identityForm{open: true, account: acc.ID, email: acc.Email, name: acc.Name, aliases: slices.Clone(acc.Aliases)}
+}
+
+func (a *App) identityDialog(c *ui.Context) {
+	f := &a.idForm
+	if !f.open {
+		return
+	}
+	t := c.Theme()
+	ui.Modal(c, &f.open, func() {
+		ui.Column(c).Width(520).Gap(14).Children(func() {
+			ui.Text(c, "发件身份").FontSize(20).FontWeight(600)
+			ui.Field(c, "显示名称", func() {
+				ui.TextInput(c.Key("name"), &f.name).AutoFocus().Placeholder("收件人看到的名字").Label("显示名称")
+			})
+			kit.Muted(c, f.email+" 以这个名字发信。")
+			ui.Text(c, "别名").FontWeight(600)
+			kit.Muted(c, "用这个账户发信的其他地址，要先在邮件服务商那里设置好，比如 Gmail 的“用这个地址发送邮件”。")
+			for i := range f.aliases {
+				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.TextInput(c.Key("alias-name"), &f.aliases[i].Name).Placeholder("名字").Label("别名的名字").Width(150)
+					ui.TextInput(c.Key("alias-email"), &f.aliases[i].Email).Placeholder("地址").Label("别名的地址").Grow(1)
+					if kit.IconButton(c, "remove", iconClose, "移除这个别名", "").Clicked() {
+						f.aliases = slices.Delete(slices.Clone(f.aliases), i, i+1)
+					}
+				})
+			}
+			if ui.Button(c.Key("add-alias"), "添加别名").AlignSelf(ui.Start).Clicked() {
+				f.aliases = append(f.aliases, config.Identity{Name: f.name})
+			}
+			if f.err != "" {
+				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					f.open = false
+				}
+				if ui.PrimaryButton(c, "保存").Clicked() {
+					a.saveIdentities()
+				}
+			})
+		})
+	})
+}
+
+func (a *App) saveIdentities() {
+	f := &a.idForm
+	var aliases []config.Identity
+	seen := map[string]bool{strings.ToLower(f.email): true}
+	for _, id := range f.aliases {
+		id.Name, id.Email = strings.TrimSpace(id.Name), strings.ToLower(strings.TrimSpace(id.Email))
+		if id.Email == "" {
+			continue
+		}
+		if ad, err := parseToken(id.Email); err != nil || ad.Name != "" {
+			f.err = "“" + id.Email + "”不是邮件地址。"
+			return
+		}
+		if seen[id.Email] {
+			continue
+		}
+		seen[id.Email] = true
+		aliases = append(aliases, id)
+	}
+	for i := range a.accounts.List {
+		if a.accounts.List[i].ID == f.account {
+			a.accounts.List[i].Name = strings.TrimSpace(f.name)
+			a.accounts.List[i].Aliases = aliases
+		}
+	}
+	if err := a.accounts.Save(); err != nil {
+		f.err = "没能保存：" + err.Error()
+		return
+	}
+	f.open = false
 }
 
 // signatureForm is the dialog that writes an account's signature.

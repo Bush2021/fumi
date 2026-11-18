@@ -36,6 +36,7 @@ const (
 // the cache, so that a crash or a restart loses nothing.
 type draft struct {
 	Account     string
+	From        string `json:",omitempty"`
 	MessageID   string
 	To, Cc, Bcc []string
 	Subject     string
@@ -65,7 +66,7 @@ type draftImage struct {
 
 // state is what of a composer a save keeps, to tell when it changed.
 func (cm *composer) state() string {
-	return fmt.Sprint(cm.account, cm.to, cm.cc, cm.bcc, cm.subject, len(cm.files), cm.doc.Version())
+	return fmt.Sprint(cm.account, cm.from, cm.to, cm.cc, cm.bcc, cm.subject, len(cm.files), cm.doc.Version())
 }
 
 func (a *App) draftDir(messageID string) string {
@@ -107,7 +108,7 @@ func (a *App) autosave(c *ui.Context, cm *composer) {
 }
 
 func (a *App) draftOf(cm *composer) draft {
-	return draft{Account: cm.account, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
+	return draft{Account: cm.account, From: cm.from, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
 		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig,
 		Servers: cm.onServers}
 }
@@ -185,7 +186,8 @@ func (a *App) saveServer(cm *composer) {
 	if !ok || e == nil {
 		return
 	}
-	m, err := a.messageOf(cm, acc.Name, acc.Email)
+	id := acc.Identity(cm.from)
+	m, err := a.messageOf(cm, id.Name, id.Email)
 	if err != nil {
 		// Addresses still being typed: the draft waits for them.
 		return
@@ -385,6 +387,7 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	}
 	cm := newComposer(m.Account)
 	cm.messageID, cm.to, cm.cc, cm.bcc, cm.subject = d.MessageID, d.To, d.Cc, d.Bcc, d.Subject
+	cm.from = d.From
 	imgs := map[string]*inlineImage{}
 	for _, di := range d.Images {
 		data, err := os.ReadFile(filepath.Join(dir, di.File))
@@ -435,6 +438,7 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 	}
 	cm := newComposer(m.Account)
 	cm.messageID, cm.subject = m.MessageID, m.Subject
+	cm.from = strings.ToLower(m.From.Addr)
 	for _, ad := range m.Recipients.To {
 		cm.to = append(cm.to, addressToken(ad))
 	}
