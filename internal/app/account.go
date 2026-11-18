@@ -192,7 +192,10 @@ func (a *App) removeAccount(id string) {
 	}
 	delete(a.boxes, id)
 	if a.list.account == id {
-		a.list.reset("", 0)
+		a.list.show(listSource{})
+		a.reader.close()
+	}
+	if a.list.unified && len(a.reader.msgs) > 0 && a.reader.msgs[0].Account == id {
 		a.reader.close()
 	}
 	go a.store.RemoveAccount(id)

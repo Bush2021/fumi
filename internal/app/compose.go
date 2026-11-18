@@ -178,9 +178,12 @@ func (cm *composer) withBody(b store.Body) {
 }
 
 // compose opens a window to write a new message from the account the list
-// shows.
+// shows, or that of the thread open.
 func (a *App) compose() {
 	account := a.list.account
+	if account == "" && len(a.reader.msgs) > 0 {
+		account = a.reader.msgs[0].Account
+	}
 	if account == "" && len(a.accounts.List) > 0 {
 		account = a.accounts.List[0].ID
 	}

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"log"
+	"maps"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -9,35 +11,70 @@ import (
 	"github.com/Bush2021/fumi/internal/store"
 )
 
-// listSource is what a list shows: the threads of a mailbox, or of a
-// search of an account.
+// listSource is what a list shows: the threads of a mailbox, of the
+// inboxes of every account, or of a search of either.
 type listSource struct {
 	account string
 	mailbox int64
 	query   string
-	inbox   bool           // the mailbox is an inbox, shown a tab at a time
+	inbox   bool           // a mailbox or mailboxes shown a tab at a time
+	unified bool           // the inboxes of every account
 	tab     store.Category // the tab shown
+}
+
+// owner is the account of a thread of a list of every account's, and the
+// inbox the list shows it from, 0 for the results of a search.
+type owner struct {
+	account string
+	mailbox int64
 }
 
 // listed is what a list's source holds.
 type listed struct {
 	threads []int64
 	from    map[int64]string // the latest sender of each thread of an inbox
+	owners  map[int64]owner  // the owner of each thread of a unified list
 	unread  [4]int           // the unread threads of each tab of an inbox
 }
 
 // load reads the threads of the source; categories are the tabs the user
-// chose for senders.
-func (s listSource) load(st *store.Store, categories map[string]store.Category) (listed, error) {
-	var out listed
-	var err error
+// chose for senders, inboxes the inboxes of every account.
+func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox) (listed, error) {
+	out := listed{owners: map[int64]owner{}}
 	switch {
 	case s.query != "":
-		out.threads, err = st.Search(s.account, store.ParseQuery(s.query), 1000)
-	case s.mailbox == 0:
+		account := s.account
+		if s.unified {
+			account = ""
+		}
+		hits, err := st.Search(account, store.ParseQuery(s.query), 1000)
+		for _, h := range hits {
+			out.threads = append(out.threads, h.Thread)
+			if s.unified {
+				out.owners[h.Thread] = owner{h.Account, 0}
+			}
+		}
+		return out, err
 	case s.inbox:
+		boxes := []store.Mailbox{{ID: s.mailbox, Account: s.account}}
+		if s.unified {
+			boxes = inboxes
+		}
 		var all []store.InboxThread
-		all, err = st.InboxThreads(s.account, s.mailbox, false)
+		var errs []error
+		for _, b := range boxes {
+			got, err := st.InboxThreads(b.Account, b.ID, false)
+			errs = append(errs, err)
+			all = append(all, got...)
+			if s.unified {
+				for _, t := range got {
+					out.owners[t.Thread] = owner{b.Account, b.ID}
+				}
+			}
+		}
+		if len(boxes) > 1 {
+			slices.SortStableFunc(all, func(x, y store.InboxThread) int { return y.Date.Compare(x.Date) })
+		}
 		out.from = map[int64]string{}
 		for _, t := range all {
 			cat, ok := categories[t.From]
@@ -52,10 +89,13 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category) 
 				out.from[t.Thread] = t.From
 			}
 		}
-	default:
+		return out, errors.Join(errs...)
+	case s.mailbox != 0:
+		var err error
 		out.threads, err = st.Threads(s.mailbox)
+		return out, err
 	}
-	return out, err
+	return out, nil
 }
 
 // threadList is the list of threads beside the reader.
@@ -64,8 +104,10 @@ type threadList struct {
 	mailbox int64
 	query   string // the search typed, which the list shows the results of
 	inbox   bool
+	unified bool
 	tab     store.Category
 	from    map[int64]string // see listed
+	owners  map[int64]owner
 	unread  [4]int
 
 	threads []int64
@@ -80,12 +122,13 @@ type threadList struct {
 }
 
 func (l *threadList) source() listSource {
-	return listSource{l.account, l.mailbox, l.query, l.inbox, l.tab}
+	return listSource{l.account, l.mailbox, l.query, l.inbox, l.unified, l.tab}
 }
 
-// reset shows a mailbox afresh.
-func (l *threadList) reset(account string, mailbox int64) {
-	*l = threadList{account: account, mailbox: mailbox, rows: map[int64]store.ThreadRow{}, fresh: map[int64]bool{}, chosen: -1}
+// show shows a source afresh.
+func (l *threadList) show(s listSource) {
+	*l = threadList{account: s.account, mailbox: s.mailbox, query: s.query, inbox: s.inbox, unified: s.unified, tab: s.tab,
+		rows: map[int64]store.ThreadRow{}, fresh: map[int64]bool{}, chosen: -1}
 }
 
 // choose chooses row i alone, as a click on it does: the list's choice
@@ -99,7 +142,7 @@ func (l *threadList) choose(i int) {
 }
 
 func (l *threadList) setThreads(got listed) {
-	l.threads, l.from, l.unread = got.threads, got.from, got.unread
+	l.threads, l.from, l.owners, l.unread = got.threads, got.from, got.owners, got.unread
 	l.loaded = true
 	clear(l.fresh)
 }
@@ -124,14 +167,25 @@ func (a *App) rowsNeeded(need []int) {
 	}
 	l.loading = true
 	src := l.source()
-	go func() {
-		mailbox := src.mailbox
-		if src.query != "" {
-			mailbox = 0
+	owners := map[owner][]int64{}
+	for _, id := range ids {
+		o, ok := l.owners[id]
+		if !ok {
+			o = owner{src.account, src.mailbox}
+			if src.query != "" {
+				o.mailbox = 0
+			}
 		}
-		rows, err := a.store.ThreadRows(src.account, mailbox, ids)
-		if err != nil {
-			log.Printf("rows: %v", err)
+		owners[o] = append(owners[o], id)
+	}
+	go func() {
+		rows := map[int64]store.ThreadRow{}
+		for o, ids := range owners {
+			got, err := a.store.ThreadRows(o.account, o.mailbox, ids)
+			if err != nil {
+				log.Printf("rows: %v", err)
+			}
+			maps.Copy(rows, got)
 		}
 		a.update(func() {
 			l.loading = false

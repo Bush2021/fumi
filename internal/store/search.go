@@ -173,11 +173,15 @@ func fields(s string) []string {
 	return out
 }
 
-// Search returns the threads of an account with messages that match q,
-// the latest first, at most limit of them.
-func (s *Store) Search(account string, q Query, limit int) ([]int64, error) {
-	where := "m.account = ? AND " + visible
-	args := []any{account}
+// Search returns the threads of an account, or of every account when it is
+// "", with messages that match q, the latest first, at most limit of them.
+func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
+	where := visible
+	var args []any
+	if account != "" {
+		where += " AND m.account = ?"
+		args = append(args, account)
+	}
 	from := "messages m"
 	if q.Match != "" {
 		from = "search JOIN messages m ON m.id = search.rowid"
@@ -197,8 +201,14 @@ func (s *Store) Search(account string, q Query, limit int) ([]int64, error) {
 		return nil, nil
 	}
 	args = append(args, limit)
-	var ids []int64
-	err := s.r.query("SELECT m.thread, max(m.date) AS d FROM "+from+" WHERE "+where+" GROUP BY m.thread ORDER BY d DESC LIMIT ?",
-		args, func(st *sqlite3.Stmt) { ids = append(ids, st.ColumnInt64(0)) })
-	return ids, err
+	var hits []Hit
+	err := s.r.query("SELECT m.thread, max(m.date) AS d, m.account FROM "+from+" WHERE "+where+" GROUP BY m.thread ORDER BY d DESC LIMIT ?",
+		args, func(st *sqlite3.Stmt) { hits = append(hits, Hit{st.ColumnInt64(0), st.ColumnText(2)}) })
+	return hits, err
+}
+
+// Hit is a thread a search finds, of an account.
+type Hit struct {
+	Thread  int64
+	Account string
 }

@@ -82,9 +82,10 @@ func (a *App) showTab(cat store.Category) {
 	if cat == l.tab {
 		return
 	}
-	account, mailbox, unread := l.account, l.mailbox, l.unread
-	l.reset(account, mailbox)
-	l.inbox, l.tab, l.unread = true, cat, unread
+	src, unread := l.source(), l.unread
+	src.tab = cat
+	l.show(src)
+	l.unread = unread
 	a.reader.close()
 	a.reload()
 }

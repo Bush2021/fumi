@@ -2,6 +2,7 @@ package store
 
 import (
 	"strings"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
 )
@@ -53,7 +54,8 @@ const (
 // mailbox.
 type InboxThread struct {
 	Thread int64
-	From   string // the latest message's sender
+	Date   time.Time // the latest message's
+	From   string    // the latest message's sender
 	Kind   Kind
 	Known  bool // the account wrote to the sender, or in the thread
 	Unread bool
@@ -87,13 +89,13 @@ func (s *Store) InboxThreads(account string, mailbox int64, unread bool) ([]Inbo
 	err := s.r.query(`WITH latest AS (
 			SELECT m.thread, max(m.date) AS d, m.from_addr AS f, m.kind AS k FROM messages m
 			WHERE m.mailbox = ? AND `+visible+only+` GROUP BY m.thread)
-		SELECT l.thread, l.f, l.k,
+		SELECT l.thread, l.f, l.k, l.d,
 			EXISTS (SELECT 1 FROM correspondents c WHERE c.account = ? AND c.addr = l.f)
 			OR EXISTS (SELECT 1 FROM messages s JOIN mailboxes x ON x.id = s.mailbox WHERE s.thread = l.thread AND x.role = 'sent'),
 			EXISTS (SELECT 1 FROM messages m WHERE m.thread = l.thread AND m.mailbox = ? AND m.flags & 1 = 0 AND `+visible+`)
 		FROM latest l ORDER BY l.d DESC`, args, func(st *sqlite3.Stmt) {
 		out = append(out, InboxThread{Thread: st.ColumnInt64(0), From: st.ColumnText(1), Kind: Kind(st.ColumnInt(2)),
-			Known: st.ColumnBool(3), Unread: st.ColumnBool(4)})
+			Date: time.Unix(st.ColumnInt64(3), 0), Known: st.ColumnBool(4), Unread: st.ColumnBool(5)})
 	})
 	return out, err
 }

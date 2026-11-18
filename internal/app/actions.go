@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/imapsync"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -28,20 +30,68 @@ const (
 // as the toast offering to take it back shows.
 const undoWindow = 6 * time.Second
 
-// undoable is the last move, which Z or the toast takes back.
+// undoable is the last move, which Z or the toast takes back: the ops of
+// each account it made.
 type undoable struct {
+	id    int
+	parts []undoPart
+}
+
+type undoPart struct {
 	account string
 	ops     []int64
 }
 
+var undoID int
+
 // scope returns the account and the mailbox the list acts in, 0 for the
-// results of a search.
+// results of a search; no account for a list of every account's.
 func (a *App) scope() (string, int64) {
 	l := &a.list
 	if l.query != "" {
 		return l.account, 0
 	}
 	return l.account, l.mailbox
+}
+
+// scopeOf returns the account and the mailbox the list acts in on a thread.
+func (a *App) scopeOf(thread int64) (string, int64) {
+	if o, ok := a.list.owners[thread]; ok {
+		return o.account, o.mailbox
+	}
+	return a.scope()
+}
+
+// group is threads the list acts on in one account and mailbox.
+type group struct {
+	owner
+	threads []int64
+}
+
+// groups splits threads by the account and the mailbox the list acts in.
+func (a *App) groups(threads []int64) []group {
+	var out []group
+	for _, t := range threads {
+		account, mailbox := a.scopeOf(t)
+		o := owner{account, mailbox}
+		i := slices.IndexFunc(out, func(g group) bool { return g.owner == o })
+		if i < 0 {
+			i = len(out)
+			out = append(out, group{owner: o})
+		}
+		out[i].threads = append(out[i].threads, t)
+	}
+	return out
+}
+
+// pickedScope returns the account and the mailbox of the threads picked,
+// false when they are of several accounts.
+func (a *App) pickedScope() (string, int64, bool) {
+	g := a.groups(a.picked())
+	if len(g) != 1 {
+		return "", 0, false
+	}
+	return g[0].account, g[0].mailbox, true
 }
 
 // roleBox returns an account's mailbox of a role.
@@ -74,9 +124,22 @@ func (a *App) picked() []int64 {
 }
 
 // can tells whether v applies to the threads picked.
-func (a *App) can(v verb) bool {
-	account, mailbox := a.scope()
-	if account == "" || len(a.picked()) == 0 {
+func (a *App) can(v verb) bool { return a.canAll(v, a.groups(a.picked())) }
+
+func (a *App) canAll(v verb, groups []group) bool {
+	if len(groups) == 0 || (v == verbMove && len(groups) > 1) {
+		return false
+	}
+	for _, g := range groups {
+		if !a.canIn(v, g.account, g.mailbox) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) canIn(v verb, account string, mailbox int64) bool {
+	if account == "" {
 		return false
 	}
 	cur, _ := a.mailbox("m" + fmt.Sprint(mailbox))
@@ -96,67 +159,92 @@ func (a *App) can(v verb) bool {
 func (a *App) act(v verb, threads []int64, dest int64) { a.do(v, threads, dest, false) }
 
 func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
-	account, mailbox := a.scope()
-	if len(threads) == 0 || account == "" || !a.can(v) {
+	groups := a.groups(threads)
+	if len(groups) == 0 {
 		return
 	}
-	cur, _ := a.mailbox("m" + fmt.Sprint(mailbox))
-	expunge := false
-	switch v {
-	case verbArchive:
-		b, _ := a.roleBox(account, store.RoleArchive)
-		dest = b.ID
-	case verbDelete:
-		if cur.Role == store.RoleTrash {
-			if !confirmed {
-				a.confirm = confirmation{open: true, threads: threads}
+	if !a.canAll(v, groups) {
+		return
+	}
+	type job struct {
+		group
+		dest    int64
+		expunge bool
+	}
+	var jobs []job
+	for _, g := range groups {
+		j := job{group: g, dest: dest}
+		cur, _ := a.mailbox("m" + fmt.Sprint(g.mailbox))
+		switch v {
+		case verbArchive:
+			b, _ := a.roleBox(g.account, store.RoleArchive)
+			j.dest = b.ID
+		case verbDelete:
+			if cur.Role == store.RoleTrash {
+				if !confirmed {
+					a.confirm = confirmation{open: true, threads: threads}
+					return
+				}
+				j.expunge = true
+			} else {
+				b, _ := a.roleBox(g.account, store.RoleTrash)
+				j.dest = b.ID
+			}
+		case verbMove:
+			if dest == g.mailbox {
 				return
 			}
-			expunge = true
-		} else {
-			b, _ := a.roleBox(account, store.RoleTrash)
-			dest = b.ID
 		}
-	case verbMove:
-		if dest == mailbox {
-			return
-		}
+		jobs = append(jobs, j)
 	}
-	moves := dest != 0 || expunge
+	moves := jobs[0].dest != 0 || jobs[0].expunge
+	expunge := jobs[0].expunge
 	if moves {
 		a.advance(threads)
 	}
-	e := a.engine(account)
 	now := time.Now()
+	engines := map[string]*imapsync.Engine{}
+	for _, j := range jobs {
+		engines[j.account] = a.engine(j.account)
+	}
 	go func() {
-		targets, err := a.store.Targets(account, mailbox, threads)
-		var ops []store.Op
-		if err == nil {
-			ops = opsFor(v, targets, mailbox, dest, expunge, now)
+		var parts []undoPart
+		var errs []error
+		for _, j := range jobs {
+			targets, err := a.store.Targets(j.account, j.mailbox, j.threads)
+			var ops []store.Op
+			if err == nil {
+				ops = opsFor(v, targets, j.mailbox, j.dest, j.expunge, now)
+			}
+			var ids []int64
+			if err == nil && len(ops) > 0 {
+				ids, err = a.store.Enqueue(j.account, ops)
+			}
+			errs = append(errs, err)
+			if len(ids) > 0 {
+				parts = append(parts, undoPart{j.account, ids})
+			}
+			if e := engines[j.account]; e != nil {
+				e.Kick()
+			}
 		}
-		var ids []int64
-		if len(ops) > 0 {
-			ids, err = a.store.Enqueue(account, ops)
-		}
-		if e != nil {
-			e.Kick()
-		}
+		err := errors.Join(errs...)
 		a.update(func() {
 			if err != nil {
 				log.Printf("act: %v", err)
 				a.notice = "没能完成：" + errorText(err)
+			}
+			if !moves || expunge || len(parts) == 0 {
 				return
 			}
-			if !moves || expunge || len(ids) == 0 {
-				return
-			}
-			a.undo = undoable{account, ids}
+			undoID++
+			a.undo = undoable{undoID, parts}
 			u := a.undo
 			a.toasts = append(a.toasts, ui.Toast{ID: "moved", Title: movedText(v, len(threads), a.boxName(dest)),
 				Timeout: undoWindow, Action: "撤销", OnAction: func() { a.takeBack(u) },
 				OnClose: func() {
 					// Its time is over, and so is the move's wait.
-					if slices.Equal(a.undo.ops, u.ops) {
+					if a.undo.id == u.id {
 						a.undo = undoable{}
 					}
 				}})
@@ -258,19 +346,26 @@ func (a *App) boxName(id int64) string {
 
 // takeBack undoes a move the engine has not made yet.
 func (a *App) takeBack(u undoable) {
-	if len(u.ops) == 0 {
+	if len(u.parts) == 0 {
 		return
 	}
-	if slices.Equal(a.undo.ops, u.ops) {
+	if a.undo.id == u.id {
 		a.undo = undoable{}
 	}
 	go func() {
-		n, err := a.store.Undo(u.account, u.ops)
+		var errs []error
+		short := false
+		for _, p := range u.parts {
+			n, err := a.store.Undo(p.account, p.ops)
+			errs = append(errs, err)
+			short = short || n < len(p.ops)
+		}
+		err := errors.Join(errs...)
 		a.update(func() {
 			switch {
 			case err != nil:
 				a.notice = "没能撤销：" + errorText(err)
-			case n < len(u.ops):
+			case short:
 				a.notice = "服务器上已经改好了，没法撤销。"
 			}
 		})
@@ -459,8 +554,11 @@ func (a *App) rowMenu(m *ui.Menu, run *func()) {
 	if m.Item("加星标或取消").Shortcut(0, ui.KeyS).Chosen() {
 		*run = do(verbStar)
 	}
-	account, mailbox := a.scope()
+	account, mailbox, one := a.pickedScope()
 	m.Submenu("移动到", func(m *ui.Menu) {
+		if !one {
+			return
+		}
 		for _, b := range sorted(a.boxes[account]) {
 			if b.NoSelect || b.ID == mailbox {
 				continue

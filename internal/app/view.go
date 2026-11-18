@@ -84,6 +84,21 @@ func (a *App) sidebar(c *ui.Context) {
 	}
 	nav := a.nav
 	side := ui.Sidebar(c, &nav, func() {
+		if len(a.accounts.List) > 1 {
+			n := 0
+			for _, acc := range a.accounts.List {
+				for _, b := range a.boxes[acc.ID] {
+					if b.Role == store.RoleInbox {
+						n += b.Unread
+					}
+				}
+			}
+			var badge func()
+			if n > 0 {
+				badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(n))) }
+			}
+			kit.NavItem(c.Key(navUnified), navUnified, iconInboxes, "所有收件箱", a.nav == navUnified, badge)
+		}
 		for _, acc := range a.accounts.List {
 			open, ok := a.open[acc.ID]
 			if !ok {
@@ -198,12 +213,17 @@ func (a *App) listPane(c *ui.Context) {
 	if hasBox {
 		title = mailboxName(b)
 	}
+	if l.unified {
+		title = "所有收件箱"
+	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.Title(c, title).Grow(1)
-			if kit.IconButton(c, "refresh", iconRefresh, "刷新", "").Clicked() && hasBox {
-				if e := a.engine(b.Account); e != nil {
-					e.Wake()
+			if kit.IconButton(c, "refresh", iconRefresh, "刷新", "").Clicked() {
+				for id, r := range a.engines {
+					if l.unified || (hasBox && id == b.Account) {
+						r.engine.Wake()
+					}
 				}
 			}
 		})
@@ -218,9 +238,9 @@ func (a *App) listPane(c *ui.Context) {
 			a.tabBar(c)
 		}
 		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {
-			inbox, tab := l.inbox, l.tab
-			l.reset(l.account, l.mailbox)
-			l.query, l.inbox, l.tab = a.typed, inbox, tab
+			src := l.source()
+			src.query = a.typed
+			l.show(src)
 			a.reload()
 		}
 		a.threadRows(c, hasBox, b)
@@ -303,9 +323,9 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	c.SetTheme(t)
 	// Choosing several threads opens none of them, which would mark it read.
 	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && l.picks.Len() <= 1 {
-		_, mailbox := a.scope()
 		l.opened = l.threads[l.chosen]
-		a.openThread(l.account, l.opened, mailbox)
+		account, mailbox := a.scopeOf(l.opened)
+		a.openThread(account, l.opened, mailbox)
 	}
 	a.rowsNeeded(need)
 	if menuRun != nil {

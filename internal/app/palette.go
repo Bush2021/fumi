@@ -50,7 +50,7 @@ func boxIcon(b store.Mailbox) *ui.SVG {
 
 func (a *App) commands() []command {
 	var out []command
-	account, mailbox := a.scope()
+	account, mailbox, _ := a.pickedScope()
 	threads := a.picked()
 	if a.palette.move {
 		for _, b := range sorted(a.boxes[account]) {
@@ -84,8 +84,10 @@ func (a *App) commands() []command {
 		add(verbRead, "标为已读", "read yidu", "Shift+I", iconMailOpen)
 		add(verbUnread, "标为未读", "unread weidu", "Shift+U", iconMail)
 		add(verbStar, "加星标或取消", "star flag xingbiao", "S", iconStar)
-		out = append(out, command{label: "移动到…", words: "move yidong", key: "V", icon: iconFolderInput,
-			run: func() { a.openPalette(true) }})
+		if a.can(verbMove) {
+			out = append(out, command{label: "移动到…", words: "move yidong", key: "V", icon: iconFolderInput,
+				run: func() { a.openPalette(true) }})
+		}
 		if a.list.inbox && a.list.query == "" && len(a.senders(threads)) > 0 {
 			for _, t := range tabs {
 				if t.cat != a.list.tab {
@@ -96,7 +98,7 @@ func (a *App) commands() []command {
 			}
 		}
 	}
-	if len(a.undo.ops) > 0 {
+	if len(a.undo.parts) > 0 {
 		u := a.undo
 		out = append(out, command{label: "撤销", words: "undo chexiao", key: "Z", icon: iconUndo, run: func() { a.takeBack(u) }})
 	}

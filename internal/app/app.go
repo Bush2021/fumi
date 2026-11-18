@@ -70,7 +70,11 @@ type App struct {
 	post func(func())
 }
 
-const navSettings = "settings"
+// Sidebar items that are not a mailbox.
+const (
+	navSettings = "settings"
+	navUnified  = "unified" // the inboxes of every account
+)
 
 // running is an account's engine, as it goes.
 type running struct {
@@ -122,7 +126,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		post: mygo.RunOnMain,
 	}
 	a.reader.init()
-	a.list.reset("", 0)
+	a.list.show(listSource{})
 	return a
 }
 
@@ -263,7 +267,15 @@ func (a *App) reload() {
 			}
 			boxes[id] = b
 		}
-		threads, err := list.load(a.store, categories)
+		var inboxes []store.Mailbox
+		for _, id := range ids {
+			for _, b := range boxes[id] {
+				if b.Role == store.RoleInbox {
+					inboxes = append(inboxes, b)
+				}
+			}
+		}
+		threads, err := list.load(a.store, categories, inboxes)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
@@ -288,7 +300,7 @@ func (a *App) reload() {
 // ensureNav chooses the first account's inbox when the sidebar's choice is
 // gone or was never made.
 func (a *App) ensureNav() {
-	if a.nav == navSettings || (a.nav == navOutbox && len(a.outgoing) > 0) {
+	if a.nav == navSettings || (a.nav == navOutbox && len(a.outgoing) > 0) || (a.nav == navUnified && len(a.accounts.List) > 1) {
 		return
 	}
 	if _, ok := a.mailbox(a.nav); ok {
@@ -321,13 +333,18 @@ func (a *App) mailbox(nav string) (store.Mailbox, bool) {
 // choose shows what the sidebar's item nav names.
 func (a *App) choose(nav string) {
 	a.nav = nav
-	if b, ok := a.mailbox(nav); ok {
-		if a.list.mailbox != b.ID || a.list.query != "" {
-			a.list.reset(b.Account, b.ID)
-			a.list.inbox = b.Role == store.RoleInbox
-			a.reader.close()
-			a.reload()
-		}
+	var src listSource
+	if nav == navUnified {
+		src = listSource{inbox: true, unified: true}
+	} else if b, ok := a.mailbox(nav); ok {
+		src = listSource{account: b.Account, mailbox: b.ID, inbox: b.Role == store.RoleInbox}
+	} else {
+		return
+	}
+	if cur := a.list.source(); cur.unified != src.unified || cur.mailbox != src.mailbox || cur.query != "" {
+		a.list.show(src)
+		a.reader.close()
+		a.reload()
 	}
 }
 
