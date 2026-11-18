@@ -37,6 +37,7 @@ func newHarness(t *testing.T, dark bool) *harness {
 	h.App = newApp(st, accounts, settings, dir)
 	h.post = func(fn func()) { h.queue <- fn }
 	seed(t, st)
+	st.OnChange(func(store.Change) { h.changed() })
 	h.reload()
 	h.tt = ui.NewTesterWith(h.view, 1280, 800, ui.TesterOptions{Dark: dark})
 	h.tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})

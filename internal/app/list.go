@@ -40,7 +40,8 @@ type threadList struct {
 	loading bool                      // rows are being read
 	state   ui.ListState
 	chosen  int
-	opened  int64 // the thread the reader shows
+	picks   ui.Selection[int64] // the threads chosen, when several are
+	opened  int64               // the thread the reader shows
 }
 
 func (l *threadList) source() listSource {
@@ -50,6 +51,16 @@ func (l *threadList) source() listSource {
 // reset shows a mailbox afresh.
 func (l *threadList) reset(account string, mailbox int64) {
 	*l = threadList{account: account, mailbox: mailbox, rows: map[int64]store.ThreadRow{}, fresh: map[int64]bool{}, chosen: -1}
+}
+
+// choose chooses row i alone, as a click on it does: the list's choice
+// follows its thread as rows come and go only while the selection holds it.
+func (l *threadList) choose(i int) {
+	l.picks.Clear()
+	if i >= 0 && i < len(l.threads) {
+		l.picks.Add(l.threads[i])
+	}
+	l.state.Choose(i)
 }
 
 func (l *threadList) setThreads(threads []int64) {

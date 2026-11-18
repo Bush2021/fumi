@@ -48,6 +48,12 @@ type App struct {
 	typed   string    // what the search field holds
 	typedAt time.Time // when it last changed
 	notice  string    // an error no page shows, for a toast
+	toasts  []ui.Toast
+
+	searchField ui.Handle
+	palette     palette
+	confirm     confirmation
+	undo        undoable
 
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.
@@ -154,6 +160,9 @@ func (a *App) startEngine(acc config.Account) {
 		Metered: func() bool { return mygo.Network.Status().Metered },
 		Status: func(s imapsync.Status) {
 			a.update(func() { r.status = s })
+		},
+		Refused: func(err error) {
+			a.update(func() { a.notice = "服务器没有接受这个改动：" + errorText(err) })
 		},
 	})
 	a.engines[acc.ID] = r

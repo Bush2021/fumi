@@ -85,8 +85,8 @@ func (a *App) loadThread(thread, mailbox int64) ([]store.Message, map[int64]stor
 	return msgs, bodies
 }
 
-// openThread shows a thread in the reader.
-func (a *App) openThread(thread, mailbox int64) {
+// openThread shows a thread in the reader, and marks it read.
+func (a *App) openThread(account string, thread, mailbox int64) {
 	a.reader.close()
 	a.reader.thread, a.reader.mailbox = thread, mailbox
 	go func() {
@@ -96,12 +96,17 @@ func (a *App) openThread(thread, mailbox int64) {
 				a.reader.set(msgs, bodies)
 			}
 		})
+		a.markRead(account, thread, mailbox)
 	}()
 }
 
 func (a *App) readerPane(c *ui.Context) {
 	r := &a.reader
 	t := c.Theme()
+	if n := a.list.picks.Len(); n > 1 {
+		a.pickedPane(c, n)
+		return
+	}
 	if r.thread == 0 {
 		kit.Empty(c, iconMailOpen, "选一封邮件来读", "", nil)
 		return
@@ -116,13 +121,23 @@ func (a *App) readerPane(c *ui.Context) {
 	}
 	ui.Scroll(c.Key(r.thread)).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, subject(r.msgs[0].Subject)).FontSize(20).FontWeight(600).Selectable().Margin(4, 0, 12, 0).Transition(kit.PageEnter)
+			ui.Row(c).Gap(12).AlignItems(ui.Start).Margin(4, 0, 12, 0).Children(func() {
+				ui.Text(c, subject(r.msgs[0].Subject)).FontSize(20).FontWeight(600).Selectable().Grow(1).MinWidth(0).Transition(kit.PageEnter)
+				a.actionButtons(c)
+			})
 			ui.Column(c).FillWidth().Gap(1).Dividers(1, t.Border).Children(func() {
 				for i, m := range r.msgs {
 					a.messageView(c, m, len(r.msgs) == 1 || i == len(r.msgs)-1)
 				}
 			})
 		})
+	})
+}
+
+// pickedPane shows, for several threads chosen, what can be done to them.
+func (a *App) pickedPane(c *ui.Context, n int) {
+	kit.Empty(c, iconMail, fmt.Sprintf("已选择 %d 个会话", n), "按住 Ctrl 或 Shift 点击来增减，Esc 取消选择。", func() {
+		a.actionButtons(c)
 	})
 }
 
@@ -207,7 +222,7 @@ func (a *App) body(c *ui.Context, m store.Message) {
 				continue
 			}
 			ui.Column(c).BorderWidth(0, 0, 0, 2).BorderColor(t.Border).PaddingStart(12).
-				MarginStart(float32(12*(blk.Depth-1))).TextColor(t.TextMuted).Children(func() { linkified(c, blk.Text) })
+				MarginStart(float32(12 * (blk.Depth - 1))).TextColor(t.TextMuted).Children(func() { linkified(c, blk.Text) })
 		}
 	})
 }
@@ -327,7 +342,7 @@ func (a *App) attachments(c *ui.Context, m store.Message) {
 				name = "附件 " + fmt.Sprint(i+1)
 			}
 			key := fmt.Sprintf("%d/%v", m.ID, p.Path)
-			btn := ui.Button(c.Key(key), "").Label("打开 "+name).Tooltip(name).Disabled(r.getting[key])
+			btn := ui.Button(c.Key(key), "").Label("打开 " + name).Tooltip(name).Disabled(r.getting[key])
 			btn.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if r.getting[key] {

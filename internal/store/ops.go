@@ -176,6 +176,7 @@ func (s *Store) FinishOps(account string, ops []Op, made bool) error {
 // Target is a message an action on its thread may act on.
 type Target struct {
 	ID      int64
+	Thread  int64
 	Mailbox int64
 	Role    string // its mailbox's
 	Flags   Flags
@@ -194,10 +195,10 @@ func (s *Store) Targets(account string, mailbox int64, threads []int64) ([]Targe
 	}
 	args = append(args, anys(threads)...)
 	var out []Target
-	err := s.r.query("SELECT m.id, m.mailbox, x.role, m.flags, m.date FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+
+	err := s.r.query("SELECT m.id, m.thread, m.mailbox, x.role, m.flags, m.date FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+
 		scope+" AND "+visible+" AND m.thread IN ("+placeholders(len(threads))+") ORDER BY m.date, m.id", args, func(st *sqlite3.Stmt) {
-		out = append(out, Target{ID: st.ColumnInt64(0), Mailbox: st.ColumnInt64(1), Role: st.ColumnText(2),
-			Flags: Flags(st.ColumnInt64(3)), Date: time.Unix(st.ColumnInt64(4), 0)})
+		out = append(out, Target{ID: st.ColumnInt64(0), Thread: st.ColumnInt64(1), Mailbox: st.ColumnInt64(2), Role: st.ColumnText(3),
+			Flags: Flags(st.ColumnInt64(4)), Date: time.Unix(st.ColumnInt64(5), 0)})
 	})
 	return out, err
 }

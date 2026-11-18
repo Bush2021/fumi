@@ -1,0 +1,466 @@
+package app
+
+import (
+	"fmt"
+	"log"
+	"slices"
+	"time"
+
+	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/store"
+)
+
+// verb is what the user does to threads.
+type verb int
+
+const (
+	verbRead verb = iota
+	verbUnread
+	verbStar
+	verbArchive
+	verbDelete
+	verbMove
+)
+
+// undoWindow is how long a move waits before the engine makes it: as long
+// as the toast offering to take it back shows.
+const undoWindow = 6 * time.Second
+
+// undoable is the last move, which Z or the toast takes back.
+type undoable struct {
+	account string
+	ops     []int64
+}
+
+// scope returns the account and the mailbox the list acts in, 0 for the
+// results of a search.
+func (a *App) scope() (string, int64) {
+	l := &a.list
+	if l.query != "" {
+		return l.account, 0
+	}
+	return l.account, l.mailbox
+}
+
+// roleBox returns an account's mailbox of a role.
+func (a *App) roleBox(account, role string) (store.Mailbox, bool) {
+	for _, b := range a.boxes[account] {
+		if b.Role == role && !b.NoSelect {
+			return b, true
+		}
+	}
+	return store.Mailbox{}, false
+}
+
+// picked returns the threads an action acts on: those chosen, or the one
+// open.
+func (a *App) picked() []int64 {
+	l := &a.list
+	if l.picks.Len() > 1 {
+		var out []int64
+		for _, t := range l.threads {
+			if l.picks.Has(t) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	if l.chosen >= 0 && l.chosen < len(l.threads) {
+		return []int64{l.threads[l.chosen]}
+	}
+	return nil
+}
+
+// can tells whether v applies to the threads picked.
+func (a *App) can(v verb) bool {
+	account, mailbox := a.scope()
+	if account == "" || len(a.picked()) == 0 {
+		return false
+	}
+	cur, _ := a.mailbox("m" + fmt.Sprint(mailbox))
+	switch v {
+	case verbArchive:
+		_, ok := a.roleBox(account, store.RoleArchive)
+		return ok && (mailbox == 0 || cur.Role != store.RoleArchive)
+	case verbDelete:
+		_, ok := a.roleBox(account, store.RoleTrash)
+		return ok || cur.Role == store.RoleTrash
+	}
+	return true
+}
+
+// act does v to threads of the list; dest is the mailbox verbMove moves
+// them to. A delete in the trash asks first, and deletes for good.
+func (a *App) act(v verb, threads []int64, dest int64) { a.do(v, threads, dest, false) }
+
+func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
+	account, mailbox := a.scope()
+	if len(threads) == 0 || account == "" || !a.can(v) {
+		return
+	}
+	cur, _ := a.mailbox("m" + fmt.Sprint(mailbox))
+	expunge := false
+	switch v {
+	case verbArchive:
+		b, _ := a.roleBox(account, store.RoleArchive)
+		dest = b.ID
+	case verbDelete:
+		if cur.Role == store.RoleTrash {
+			if !confirmed {
+				a.confirm = confirmation{open: true, threads: threads}
+				return
+			}
+			expunge = true
+		} else {
+			b, _ := a.roleBox(account, store.RoleTrash)
+			dest = b.ID
+		}
+	case verbMove:
+		if dest == mailbox {
+			return
+		}
+	}
+	moves := dest != 0 || expunge
+	if moves {
+		a.advance(threads)
+	}
+	e := a.engine(account)
+	now := time.Now()
+	go func() {
+		targets, err := a.store.Targets(account, mailbox, threads)
+		var ops []store.Op
+		if err == nil {
+			ops = opsFor(v, targets, mailbox, dest, expunge, now)
+		}
+		var ids []int64
+		if len(ops) > 0 {
+			ids, err = a.store.Enqueue(account, ops)
+		}
+		if e != nil {
+			e.Kick()
+		}
+		a.update(func() {
+			if err != nil {
+				log.Printf("act: %v", err)
+				a.notice = "没能完成：" + errorText(err)
+				return
+			}
+			if !moves || expunge || len(ids) == 0 {
+				return
+			}
+			a.undo = undoable{account, ids}
+			u := a.undo
+			a.toasts = append(a.toasts, ui.Toast{ID: "moved", Title: movedText(v, len(threads), a.boxName(dest)),
+				Timeout: undoWindow, Action: "撤销", OnAction: func() { a.takeBack(u) },
+				OnClose: func() {
+					// Its time is over, and so is the move's wait.
+					if slices.Equal(a.undo.ops, u.ops) {
+						a.undo = undoable{}
+					}
+				}})
+		})
+	}()
+}
+
+// opsFor makes the ops of v on the messages of threads a view shows.
+func opsFor(v verb, targets []store.Target, mailbox, dest int64, expunge bool, now time.Time) []store.Op {
+	var ops []store.Op
+	flag := func(t store.Target, f store.Flags, set bool) {
+		ops = append(ops, store.Op{Message: t.ID, Kind: store.OpFlag, Flag: f, Set: set, Due: now})
+	}
+	switch v {
+	case verbRead:
+		for _, t := range targets {
+			if t.Flags&store.Seen == 0 {
+				flag(t, store.Seen, true)
+			}
+		}
+	case verbUnread:
+		// The latest of each thread, which is enough to show it unread and
+		// opens it when the thread does.
+		for _, t := range latest(targets) {
+			flag(t, store.Seen, false)
+		}
+	case verbStar:
+		starred := slices.ContainsFunc(targets, func(t store.Target) bool { return t.Flags&store.Flagged != 0 })
+		if starred {
+			for _, t := range targets {
+				if t.Flags&store.Flagged != 0 {
+					flag(t, store.Flagged, false)
+				}
+			}
+			break
+		}
+		for _, t := range latest(targets) {
+			flag(t, store.Flagged, true)
+		}
+	default:
+		due := now.Add(undoWindow)
+		for _, t := range targets {
+			switch {
+			case expunge:
+				ops = append(ops, store.Op{Message: t.ID, Kind: store.OpExpunge, Due: now})
+			case t.Mailbox == dest:
+			// A search archives what is in the inbox, and deletes what is
+			// anywhere but the trash.
+			case mailbox == 0 && v == verbArchive && t.Role != store.RoleInbox:
+			default:
+				ops = append(ops, store.Op{Message: t.ID, Kind: store.OpMove, Dest: dest, Due: due})
+			}
+		}
+	}
+	return ops
+}
+
+// latest returns the latest message of each thread of targets.
+func latest(targets []store.Target) []store.Target {
+	byThread := map[int64]store.Target{}
+	var order []int64
+	for _, t := range targets {
+		if _, ok := byThread[t.Thread]; !ok {
+			order = append(order, t.Thread)
+		}
+		byThread[t.Thread] = t
+	}
+	out := make([]store.Target, 0, len(order))
+	for _, th := range order {
+		out = append(out, byThread[th])
+	}
+	return out
+}
+
+func movedText(v verb, n int, to string) string {
+	what := "会话"
+	if n > 1 {
+		what = fmt.Sprintf(" %d 个会话", n)
+	}
+	switch v {
+	case verbArchive:
+		return "已归档" + what
+	case verbDelete:
+		return "已删除" + what
+	}
+	if n > 1 {
+		what += " "
+	}
+	return "已将" + what + "移到“" + to + "”"
+}
+
+func (a *App) boxName(id int64) string {
+	b, ok := a.mailbox("m" + fmt.Sprint(id))
+	if !ok {
+		return ""
+	}
+	return mailboxName(b)
+}
+
+// takeBack undoes a move the engine has not made yet.
+func (a *App) takeBack(u undoable) {
+	if len(u.ops) == 0 {
+		return
+	}
+	if slices.Equal(a.undo.ops, u.ops) {
+		a.undo = undoable{}
+	}
+	go func() {
+		n, err := a.store.Undo(u.account, u.ops)
+		a.update(func() {
+			switch {
+			case err != nil:
+				a.notice = "没能撤销：" + errorText(err)
+			case n < len(u.ops):
+				a.notice = "服务器上已经改好了，没法撤销。"
+			}
+		})
+	}()
+}
+
+// advance chooses the thread after those that leave the list, or the one
+// before them, for the reader to show once they are gone.
+func (a *App) advance(threads []int64) {
+	l := &a.list
+	gone := map[int64]bool{}
+	last, first := -1, len(l.threads)
+	for i, t := range l.threads {
+		if slices.Contains(threads, t) {
+			gone[t] = true
+			last, first = max(last, i), min(first, i)
+		}
+	}
+	var next int64
+	for i := last + 1; i < len(l.threads) && next == 0; i++ {
+		if !gone[l.threads[i]] {
+			next = l.threads[i]
+		}
+	}
+	for i := first - 1; i >= 0 && next == 0; i-- {
+		if !gone[l.threads[i]] {
+			next = l.threads[i]
+		}
+	}
+	// The rows go now, rather than when the cache's change reloads them, so
+	// that the row chosen is the one the list shows there.
+	l.threads = slices.DeleteFunc(slices.Clone(l.threads), func(t int64) bool { return gone[t] })
+	l.choose(slices.Index(l.threads, next))
+	if next == 0 {
+		l.opened = 0
+		a.reader.close()
+	}
+}
+
+// markRead marks the messages of a thread the reader opens read.
+func (a *App) markRead(account string, thread, mailbox int64) {
+	targets, err := a.store.Targets(account, mailbox, []int64{thread})
+	if err != nil {
+		log.Printf("read: %v", err)
+		return
+	}
+	ops := opsFor(verbRead, targets, mailbox, 0, false, time.Now())
+	if len(ops) == 0 {
+		return
+	}
+	if _, err := a.store.Enqueue(account, ops); err != nil {
+		log.Printf("read: %v", err)
+		return
+	}
+	a.post(func() {
+		if e := a.engine(account); e != nil {
+			e.Kick()
+		}
+	})
+}
+
+// confirmation is the question a delete for good asks.
+type confirmation struct {
+	open    bool
+	threads []int64
+}
+
+func (a *App) confirmDialog(c *ui.Context) {
+	f := &a.confirm
+	if !f.open {
+		return
+	}
+	n := len(f.threads)
+	title := "永久删除这个会话？"
+	if n > 1 {
+		title = fmt.Sprintf("永久删除这 %d 个会话？", n)
+	}
+	switch ui.AlertDialog(c, &f.open, title, "它们会从服务器上删除，不能撤销。", "取消", "永久删除") {
+	case 1:
+		threads := f.threads
+		*f = confirmation{}
+		a.do(verbDelete, threads, 0, true)
+	case 0, ui.AlertDismissed:
+		*f = confirmation{}
+	}
+}
+
+// shortcuts are Gmail's single keys, which step aside while a field types.
+func (a *App) shortcuts(c *ui.Context) {
+	if a.nav == navSettings || len(a.accounts.List) == 0 {
+		return
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyK) {
+		a.openPalette(false)
+	}
+	if c.FocusTakesText() {
+		return
+	}
+	l := &a.list
+	step := func(d int) {
+		if len(l.threads) == 0 {
+			return
+		}
+		i := min(max(l.chosen+d, 0), len(l.threads)-1)
+		if l.chosen < 0 {
+			i = 0
+		}
+		l.choose(i)
+		l.state.ScrollIntoView(i)
+	}
+	switch {
+	case c.Shortcut(0, ui.KeyJ):
+		step(1)
+	case c.Shortcut(0, ui.KeyK):
+		step(-1)
+	case c.Shortcut(0, ui.KeyE):
+		a.act(verbArchive, a.picked(), 0)
+	case c.Shortcut(ui.Shift, ui.Key3), c.Shortcut(0, ui.KeyDelete):
+		a.act(verbDelete, a.picked(), 0)
+	case c.Shortcut(0, ui.KeyS):
+		a.act(verbStar, a.picked(), 0)
+	case c.Shortcut(ui.Shift, ui.KeyI):
+		a.act(verbRead, a.picked(), 0)
+	case c.Shortcut(ui.Shift, ui.KeyU):
+		a.act(verbUnread, a.picked(), 0)
+	case c.Shortcut(0, ui.KeyV):
+		if len(a.picked()) > 0 {
+			a.openPalette(true)
+		}
+	case c.Shortcut(0, ui.KeyZ):
+		a.takeBack(a.undo)
+	case c.Shortcut(0, ui.KeySlash):
+		a.searchField.Focus(c)
+	case c.Shortcut(0, ui.KeyEscape):
+		l.picks.Clear()
+	}
+}
+
+// actionButtons are the actions on the threads picked, as icons.
+func (a *App) actionButtons(c *ui.Context) {
+	threads := a.picked()
+	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+		if a.can(verbArchive) && kit.IconButton(c, "archive", iconArchive, "归档", "归档（E）").Clicked() {
+			a.act(verbArchive, threads, 0)
+		}
+		if a.can(verbDelete) && kit.IconButton(c, "delete", iconTrash, "删除", "删除（#）").Clicked() {
+			a.act(verbDelete, threads, 0)
+		}
+		if kit.IconButton(c, "unread", iconMail, "标为未读", "标为未读（Shift+U）").Clicked() {
+			a.act(verbUnread, threads, 0)
+		}
+		if kit.IconButton(c, "star", iconStar, "加星标", "加星标或取消（S）").Clicked() {
+			a.act(verbStar, threads, 0)
+		}
+		if kit.IconButton(c, "move", iconFolderInput, "移动到", "移动到（V）").Clicked() {
+			a.openPalette(true)
+		}
+	})
+}
+
+// rowMenu is the context menu of a row of the list.
+func (a *App) rowMenu(m *ui.Menu, run *func()) {
+	threads := a.picked()
+	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
+	if m.Item("归档").Shortcut(0, ui.KeyE).Disabled(!a.can(verbArchive)).Chosen() {
+		*run = do(verbArchive)
+	}
+	if m.Item("删除").Shortcut(0, ui.KeyDelete).Disabled(!a.can(verbDelete)).Chosen() {
+		*run = do(verbDelete)
+	}
+	m.Separator()
+	if m.Item("标为已读").Shortcut(ui.Shift, ui.KeyI).Chosen() {
+		*run = do(verbRead)
+	}
+	if m.Item("标为未读").Shortcut(ui.Shift, ui.KeyU).Chosen() {
+		*run = do(verbUnread)
+	}
+	if m.Item("加星标或取消").Shortcut(0, ui.KeyS).Chosen() {
+		*run = do(verbStar)
+	}
+	account, mailbox := a.scope()
+	m.Submenu("移动到", func(m *ui.Menu) {
+		for _, b := range sorted(a.boxes[account]) {
+			if b.NoSelect || b.ID == mailbox {
+				continue
+			}
+			if m.Item(boxPath(b)).Chosen() {
+				dest := b.ID
+				*run = func() { a.act(verbMove, threads, dest) }
+			}
+		}
+	})
+}

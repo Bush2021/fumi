@@ -21,10 +21,17 @@ func (a *App) view(c *ui.Context) {
 	a.web.frame++
 	kit.Shell(c, func() { a.sidebar(c) }, func() { a.page(c) })
 	a.accountDialog(c)
+	a.confirmDialog(c)
+	a.paletteView(c)
+	a.shortcuts(c)
 	if a.notice != "" {
 		c.AddToast(ui.Toast{Title: a.notice, Type: "error"})
 		a.notice = ""
 	}
+	for _, t := range a.toasts {
+		c.AddToast(t)
+	}
+	a.toasts = nil
 }
 
 // roleOrder is the order of an account's mailboxes in the sidebar.
@@ -186,7 +193,7 @@ func (a *App) listPane(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
-			search := ui.SearchField(c.Key("search"), &a.typed).Placeholder("搜索邮件").Label("搜索邮件").Grow(1)
+			search := ui.SearchField(c.Key("search"), &a.typed).Placeholder("搜索邮件").Label("搜索邮件").Grow(1).Bind(&a.searchField)
 			if search.Changed() {
 				a.typedAt = time.Now()
 				c.After(searchDelay)
@@ -221,8 +228,10 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	}
 	l.state.Key = func(i int) any { return l.threads[i] }
 	l.state.Selected = &l.chosen
+	l.state.Selection = &l.picks
 	l.state.Label = func(i int) string { return l.rows[l.threads[i]].Subject }
 	var need []int
+	var menuRun func()
 	now := time.Now()
 	// The chosen row is tinted with the accent, as the sidebar's item, rather
 	// than filled with it.
@@ -243,7 +252,9 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		if r.Unread {
 			weight = 600
 		}
-		ui.Row(rc).Padding(10, 12).Gap(8).AlignItems(ui.Start).Radius(t.Radius).Children(func() {
+		line := ui.Row(rc).Padding(10, 12).Gap(8).AlignItems(ui.Start).Radius(t.Radius)
+		line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, &menuRun) })
+		line.Children(func() {
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
@@ -271,15 +282,16 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		})
 	})
 	c.SetTheme(t)
-	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened {
-		mailbox := l.mailbox
-		if l.query != "" {
-			mailbox = 0
-		}
+	// Choosing several threads opens none of them, which would mark it read.
+	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && l.picks.Len() <= 1 {
+		_, mailbox := a.scope()
 		l.opened = l.threads[l.chosen]
-		a.openThread(l.opened, mailbox)
+		a.openThread(l.account, l.opened, mailbox)
 	}
 	a.rowsNeeded(need)
+	if menuRun != nil {
+		menuRun()
+	}
 }
 
 func subjectOf(r store.ThreadRow) string {
@@ -294,4 +306,3 @@ func (a *App) syncing(account string) bool {
 	r := a.engines[account]
 	return r != nil && (r.status.State == imapsync.Syncing || r.status.State == imapsync.Connecting)
 }
-
