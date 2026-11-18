@@ -63,6 +63,16 @@ func (a *App) commands() []command {
 		}
 		return out
 	}
+	out = append(out, command{label: "写邮件", words: "compose new write xie", key: "C", icon: iconPen, run: a.compose})
+	if len(a.reader.msgs) > 0 && a.list.picks.Len() <= 1 {
+		for _, r := range []struct {
+			label, words, key string
+			icon              *ui.SVG
+			kind              replyKind
+		}{{"回复", "reply huifu", "R", iconReply, replyOne}, {"回复全部", "reply all huifu", "A", iconReplyAll, replyAll}, {"转发", "forward zhuanfa", "F", iconForward, forward}} {
+			out = append(out, command{label: r.label, words: r.words, key: r.key, icon: r.icon, run: func() { a.reply(r.kind) }})
+		}
+	}
 	if len(threads) > 0 {
 		add := func(v verb, label, words, key string, icon *ui.SVG) {
 			if a.can(v) {

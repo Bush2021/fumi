@@ -23,7 +23,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/discover"
 	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -54,6 +56,13 @@ type App struct {
 	palette     palette
 	confirm     confirmation
 	undo        undoable
+
+	outbox    *mailout.Outbox
+	outgoing  []mailout.Item // what the outbox holds, as last read
+	sendKick  chan struct{}
+	composers []*composer // those in windows of their own
+	inline    *composer   // the reply below the thread it answers
+	smtpForm  smtpForm
 
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.
@@ -94,13 +103,17 @@ func New() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	outbox, err := mailout.OpenOutbox(filepath.Join(data, "outbox"))
+	if err != nil {
+		return nil, err
+	}
 	desk.ShowTheme(settings.Theme)
-	return newApp(st, accounts, settings, cache), nil
+	return newApp(st, outbox, accounts, settings, cache), nil
 }
 
-func newApp(st *store.Store, accounts *config.Accounts, settings *config.Settings, cache string) *App {
+func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
-		store: st, accounts: accounts, settings: settings, cacheDir: cache,
+		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), accounts: accounts, settings: settings, cacheDir: cache,
 		http:    &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post: mygo.RunOnMain,
@@ -143,8 +156,38 @@ func (a *App) Start() {
 	})
 	for _, acc := range a.accounts.List {
 		a.startEngine(acc)
+		if acc.SMTP.Host == "" {
+			a.findSMTP(acc)
+		}
 	}
 	a.reload()
+	a.loadOutbox()
+	go a.runSender(context.Background())
+}
+
+// findSMTP looks for the server an account added before Fumi sent mail
+// sends through, and keeps it.
+func (a *App) findSMTP(acc config.Account) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		s, err := discover.SMTP(ctx, acc.Email, acc.IMAP, a.http)
+		if err != nil {
+			log.Printf("smtp %s: %v", acc.Label(), err)
+			return
+		}
+		a.update(func() {
+			for i := range a.accounts.List {
+				if a.accounts.List[i].ID == acc.ID && a.accounts.List[i].SMTP.Host == "" {
+					a.accounts.List[i].SMTP = s
+					if err := a.accounts.Save(); err != nil {
+						log.Printf("accounts: %v", err)
+					}
+					a.kickSender()
+				}
+			}
+		})
+	}()
 }
 
 func (a *App) startEngine(acc config.Account) {
@@ -234,7 +277,7 @@ func (a *App) reload() {
 // ensureNav chooses the first account's inbox when the sidebar's choice is
 // gone or was never made.
 func (a *App) ensureNav() {
-	if a.nav == navSettings {
+	if a.nav == navSettings || (a.nav == navOutbox && len(a.outgoing) > 0) {
 		return
 	}
 	if _, ok := a.mailbox(a.nav); ok {

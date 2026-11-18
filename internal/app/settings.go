@@ -33,12 +33,20 @@ func (a *App) settingsPage(c *ui.Context) {
 		kit.Panel(c, func() {
 			for _, acc := range a.accounts.List {
 				detail := "IMAP " + discover.Label(acc.IMAP)
+				if acc.SMTP.Host != "" {
+					detail += " · SMTP " + discover.Label(acc.SMTP)
+				} else {
+					detail += " · 还没有发信服务器"
+				}
 				if r := a.engines[acc.ID]; r != nil && r.status.Err != nil &&
 					(r.status.State == imapsync.Failed || r.status.State == imapsync.Offline) {
 					detail = errorText(r.status.Err)
 				}
 				id := acc.ID
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
+					if ui.Button(c.Key("smtp"), "发信服务器…").Clicked() {
+						a.editSMTP(acc)
+					}
 					ui.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
 				})
 			}

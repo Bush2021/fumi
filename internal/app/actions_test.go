@@ -129,13 +129,13 @@ func TestPalette(t *testing.T) {
 	h.settle()
 	h.tt.Key(ui.Ctrl, ui.KeyK)
 	h.settle()
-	if !h.tt.HasText("转到已发送") || !h.tt.HasText("归档") {
+	if !h.tt.HasText("写邮件") || !h.tt.HasText("归档") {
 		t.Fatalf("palette %q", h.tt.Texts())
 	}
 	h.shot(t, "palette")
 	h.tt.Type("trash")
 	h.settle()
-	if h.tt.HasText("转到已发送") || !h.tt.HasText("转到已删除") {
+	if h.tt.HasText("转到收件箱") || !h.tt.HasText("转到已删除") {
 		t.Fatalf("filtered %q", h.tt.Texts())
 	}
 	// The second line goes to the trash; the first deletes.

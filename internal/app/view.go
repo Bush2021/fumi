@@ -22,6 +22,7 @@ func (a *App) view(c *ui.Context) {
 	kit.Shell(c, func() { a.sidebar(c) }, func() { a.page(c) })
 	a.accountDialog(c)
 	a.confirmDialog(c)
+	a.smtpDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
 	if a.notice != "" {
@@ -73,6 +74,14 @@ func sorted(boxes []store.Mailbox) []store.Mailbox {
 
 func (a *App) sidebar(c *ui.Context) {
 	kit.SidebarHeader(c, "Fumi", "")
+	if len(a.accounts.List) > 0 {
+		ui.Row(c).Padding(0, 12, 8).Children(func() {
+			compose := ui.PrimaryButton(c.Key("compose"), "写邮件").Grow(1).Tooltip("C")
+			if compose.Clicked() {
+				a.compose()
+			}
+		})
+	}
 	nav := a.nav
 	side := ui.Sidebar(c, &nav, func() {
 		for _, acc := range a.accounts.List {
@@ -102,6 +111,10 @@ func (a *App) sidebar(c *ui.Context) {
 					}
 				}
 			})
+		}
+		if len(a.outgoing) > 0 {
+			n := strconv.Itoa(len(a.outgoing))
+			kit.NavItem(c.Key(navOutbox), navOutbox, iconSend, "发件箱", a.nav == navOutbox, func() { kit.Figure(ui.Badge(c, n)) })
 		}
 	}).Grow(1).Background(ui.Transparent)
 	if side.Changed() {
@@ -160,6 +173,8 @@ func (a *App) page(c *ui.Context) {
 	switch {
 	case a.nav == navSettings:
 		a.settingsPage(c)
+	case a.nav == navOutbox:
+		a.outboxPage(c)
 	case len(a.accounts.List) == 0:
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).Children(func() { kit.Title(c, "Fumi") })

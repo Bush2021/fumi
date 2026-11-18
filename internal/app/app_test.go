@@ -11,6 +11,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -34,7 +35,11 @@ func newHarness(t *testing.T, dark bool) *harness {
 	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
 	settings, _ := config.LoadSettings(dir)
 	h := &harness{queue: make(chan func(), 256)}
-	h.App = newApp(st, accounts, settings, dir)
+	outbox, err := mailout.OpenOutbox(filepath.Join(dir, "outbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.App = newApp(st, outbox, accounts, settings, dir)
 	h.post = func(fn func()) { h.queue <- fn }
 	seed(t, st)
 	st.OnChange(func(store.Change) { h.changed() })

@@ -130,6 +130,30 @@ func (a *App) readerPane(c *ui.Context) {
 					a.messageView(c, m, len(r.msgs) == 1 || i == len(r.msgs)-1)
 				}
 			})
+			ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Children(func() {
+				if cm := a.inline; cm != nil && cm.thread == r.thread {
+					a.composerView(c, cm)
+					return
+				}
+				ui.Row(c).Gap(8).Children(func() {
+					for _, b := range []struct {
+						key, label, tip string
+						icon            *ui.SVG
+						kind            replyKind
+					}{{"reply", "回复", "R", iconReply, replyOne}, {"reply-all", "回复全部", "A", iconReplyAll, replyAll}, {"forward", "转发", "F", iconForward, forward}} {
+						btn := ui.Button(c.Key(b.key), "").Label(b.label).Tooltip(b.tip)
+						btn.Children(func() {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, b.icon).Size(16, 16)
+								ui.Text(c, b.label)
+							})
+						})
+						if btn.Clicked() {
+							a.reply(b.kind)
+						}
+					}
+				})
+			})
 		})
 	})
 }

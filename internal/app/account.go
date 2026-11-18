@@ -162,6 +162,7 @@ func (a *App) addAccount() {
 			}
 			f.open = false
 			a.startEngine(acc)
+			a.findSMTP(acc)
 			a.nav = ""
 			a.reload()
 		})

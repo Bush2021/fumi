@@ -402,6 +402,14 @@ func (a *App) shortcuts(c *ui.Context) {
 		}
 	case c.Shortcut(0, ui.KeyZ):
 		a.takeBack(a.undo)
+	case c.Shortcut(0, ui.KeyC):
+		a.compose()
+	case c.Shortcut(0, ui.KeyR):
+		a.reply(replyOne)
+	case c.Shortcut(0, ui.KeyA):
+		a.reply(replyAll)
+	case c.Shortcut(0, ui.KeyF):
+		a.reply(forward)
 	case c.Shortcut(0, ui.KeySlash):
 		a.searchField.Focus(c)
 	case c.Shortcut(0, ui.KeyEscape):
