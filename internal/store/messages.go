@@ -185,14 +185,28 @@ func (s *Store) UIDs(mailbox int64) ([]uint32, error) {
 	return uids, err
 }
 
-// SetFlags gives messages of a mailbox, by UID, the flags they have now.
+// SetFlags gives messages of a mailbox, by UID, the flags they have on the
+// server, but for those an op waiting to be made changes.
 func (s *Store) SetFlags(account string, mailbox int64, flags map[uint32]Flags) error {
 	if len(flags) == 0 {
 		return nil
 	}
 	changed := 0
 	err := s.tx(func(c *conn) error {
+		pending := map[uint32]Flags{}
+		err := c.queryLocked("SELECT m.uid, o.flag FROM ops o JOIN messages m ON m.id = o.message WHERE m.mailbox = ? AND o.kind = ?",
+			[]any{mailbox, int(OpFlag)}, func(st *sqlite3.Stmt) { pending[uint32(st.ColumnInt64(0))] |= Flags(st.ColumnInt64(1)) })
+		if err != nil {
+			return err
+		}
 		for uid, f := range flags {
+			if mask := pending[uid]; mask != 0 {
+				if err := c.exec("UPDATE messages SET flags = (? & ~?) | (flags & ?) WHERE mailbox = ? AND uid = ?", int64(f), int64(mask), int64(mask), mailbox, uid); err != nil {
+					return err
+				}
+				changed += int(c.db.Changes())
+				continue
+			}
 			if err := c.exec("UPDATE messages SET flags = ? WHERE mailbox = ? AND uid = ? AND flags != ?", int64(f), mailbox, uid, int64(f)); err != nil {
 				return err
 			}

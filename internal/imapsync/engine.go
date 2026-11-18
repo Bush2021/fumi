@@ -61,12 +61,16 @@ type Config struct {
 	Metered func() bool
 	// Status receives each change of state, on the engine's goroutine.
 	Status func(Status)
+	// Refused receives the server's refusal of an op, which the cache has
+	// taken back, on the engine's goroutine.
+	Refused func(error)
 }
 
 // Engine syncs one account. Run it on a goroutine of its own.
 type Engine struct {
 	cfg  Config
 	wake chan struct{}
+	kick chan struct{} // ops were enqueued
 
 	mu        sync.Mutex
 	mailboxes map[int64]store.Mailbox
@@ -76,13 +80,22 @@ type Engine struct {
 }
 
 func New(cfg Config) *Engine {
-	return &Engine{cfg: cfg, wake: make(chan struct{}, 1), mailboxes: map[int64]store.Mailbox{}}
+	return &Engine{cfg: cfg, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), mailboxes: map[int64]store.Mailbox{}}
 }
 
 // Wake syncs every mailbox now, and signs in again after a failure.
 func (e *Engine) Wake() {
 	select {
 	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Kick makes the ops of the account enqueued since it last looked, or
+// waits for them to be due.
+func (e *Engine) Kick() {
+	select {
+	case e.kick <- struct{}{}:
 	default:
 	}
 }
@@ -147,6 +160,9 @@ func (e *Engine) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := e.runOps(ctx, c); err != nil {
+		return err
+	}
 	if err := e.syncAll(ctx, c, boxes); err != nil {
 		return err
 	}
@@ -161,8 +177,18 @@ func (e *Engine) session(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	due := time.NewTimer(0)
+	defer due.Stop()
+	e.schedule(due)
 	for {
 		select {
+		case <-e.kick:
+			e.schedule(due)
+		case <-due.C:
+			if err := e.runOps(ctx, c); err != nil {
+				return err
+			}
+			e.schedule(due)
 		case <-ctx.Done():
 			c.Logout().Wait()
 			return ctx.Err()
@@ -252,6 +278,15 @@ func (e *Engine) syncAll(ctx context.Context, c *imapclient.Client, boxes []stor
 	for _, b := range boxes {
 		if b.NoSelect {
 			continue
+		}
+		// What the user does waits for no more than a mailbox's sync.
+		select {
+		case <-e.kick:
+			if err := e.runOps(ctx, c); err != nil {
+				return err
+			}
+			e.Kick()
+		default:
 		}
 		if err := e.syncMailbox(ctx, c, b); err != nil {
 			return err

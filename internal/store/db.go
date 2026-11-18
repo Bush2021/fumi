@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 1
+const version = 2
 
 const schema = `
 PRAGMA journal_mode = WAL;
@@ -56,6 +56,7 @@ CREATE TABLE messages (
 	snippet TEXT NOT NULL DEFAULT '',
 	has_body INTEGER NOT NULL DEFAULT 0,
 	list_unsubscribe TEXT NOT NULL,
+	hidden INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (mailbox, uid)
 );
 CREATE INDEX messages_by_date ON messages (mailbox, date);
@@ -79,6 +80,18 @@ CREATE TABLE inline_parts (
 	data BLOB NOT NULL,
 	PRIMARY KEY (message, cid)
 ) WITHOUT ROWID;
+CREATE TABLE ops (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	kind INTEGER NOT NULL,
+	flag INTEGER NOT NULL,
+	set_ INTEGER NOT NULL,
+	dest INTEGER NOT NULL,
+	due INTEGER NOT NULL
+);
+CREATE INDEX ops_by_due ON ops (account, due);
+CREATE INDEX ops_by_message ON ops (message);
 CREATE VIRTUAL TABLE search USING fts5(subject, people, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER messages_unindex AFTER DELETE ON messages BEGIN
 	DELETE FROM search WHERE rowid = old.id;

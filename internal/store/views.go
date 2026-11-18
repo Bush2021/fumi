@@ -11,7 +11,7 @@ import (
 // Threads returns the threads with messages in a mailbox, the latest first.
 func (s *Store) Threads(mailbox int64) ([]int64, error) {
 	var ids []int64
-	err := s.r.query("SELECT thread, max(date) AS d FROM messages WHERE mailbox = ? GROUP BY thread ORDER BY d DESC",
+	err := s.r.query("SELECT m.thread, max(m.date) AS d FROM messages m WHERE m.mailbox = ? AND "+visible+" GROUP BY m.thread ORDER BY d DESC",
 		[]any{mailbox}, func(st *sqlite3.Stmt) { ids = append(ids, st.ColumnInt64(0)) })
 	return ids, err
 }
@@ -50,7 +50,7 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 	err := s.r.query(`SELECT m.thread, m.mailbox, m.message_id, m.date, m.subject, m.from_name, m.from_addr, m.flags,
 		m.attachments, m.snippet, x.role, m.id
 		FROM messages m JOIN mailboxes x ON x.id = m.mailbox
-		WHERE `+scope+` AND m.thread IN (`+placeholders(len(threads))+`) ORDER BY m.date`, args, func(st *sqlite3.Stmt) {
+		WHERE `+scope+` AND `+visible+` AND m.thread IN (`+placeholders(len(threads))+`) ORDER BY m.date`, args, func(st *sqlite3.Stmt) {
 		t := st.ColumnInt64(0)
 		r, ok := rows[t]
 		if !ok {
@@ -101,7 +101,7 @@ func (s *Store) ThreadMessages(thread, mailbox int64) ([]Message, error) {
 	var msgs []Message
 	byID := map[string]int{}
 	err := s.r.query("SELECT "+prefixed("m.", messageColumns)+", x.role FROM messages m JOIN mailboxes x ON x.id = m.mailbox "+
-		"WHERE m.thread = ? ORDER BY m.date, m.id", []any{thread}, func(st *sqlite3.Stmt) {
+		"WHERE m.thread = ? AND "+visible+" ORDER BY m.date, m.id", []any{thread}, func(st *sqlite3.Stmt) {
 		r := st.ColumnText(19)
 		if hidden && (r == RoleTrash || r == RoleJunk) {
 			return

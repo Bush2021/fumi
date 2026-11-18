@@ -176,7 +176,7 @@ func fields(s string) []string {
 // Search returns the threads of an account with messages that match q,
 // the latest first, at most limit of them.
 func (s *Store) Search(account string, q Query, limit int) ([]int64, error) {
-	where := "m.account = ?"
+	where := "m.account = ? AND " + visible
 	args := []any{account}
 	from := "messages m"
 	if q.Match != "" {

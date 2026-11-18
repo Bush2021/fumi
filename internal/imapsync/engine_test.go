@@ -22,7 +22,9 @@ type literal struct{ *bytes.Reader }
 
 func (l literal) Size() int64 { return int64(l.Len()) }
 
-func crlf(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n") }
+func crlf(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
+}
 
 var first = crlf(`From: Ada <ada@example.com>
 To: me@example.com
@@ -74,6 +76,11 @@ type server struct {
 
 func serve(t *testing.T) server {
 	t.Helper()
+	return serveCaps(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIMAP4rev2: {}})
+}
+
+func serveCaps(t *testing.T, caps imap.CapSet) server {
+	t.Helper()
 	mem := imapmemserver.New()
 	user := imapmemserver.NewUser("me", "pw")
 	mem.AddUser(user)
@@ -85,7 +92,7 @@ func serve(t *testing.T) server {
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			return mem.NewSession(), nil, nil
 		},
-		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIMAP4rev2: {}},
+		Caps:         caps,
 		InsecureAuth: true,
 		Logger:       nopLogger{},
 	})

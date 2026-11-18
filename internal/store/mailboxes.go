@@ -95,7 +95,7 @@ func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) 
 func (s *Store) Mailboxes(account string) ([]Mailbox, error) {
 	var list []Mailbox
 	err := s.r.query(`SELECT m.id, m.account, m.name, m.delim, m.role, m.attrs, m.uidvalidity, m.uidnext, m.modseq,
-		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0)
+		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0 AND hidden = 0 AND flags & 16 = 0)
 		FROM mailboxes m WHERE m.account = ? ORDER BY m.name`, []any{account}, func(st *sqlite3.Stmt) {
 		list = append(list, Mailbox{
 			ID: st.ColumnInt64(0), Account: st.ColumnText(1), Name: st.ColumnText(2), Delim: st.ColumnText(3),
