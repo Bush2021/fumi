@@ -72,6 +72,7 @@ type App struct {
 	sigForm   signatureForm
 	idForm    identityForm
 	unsub     unsubscription
+	found     serverSearch
 	folder    folderForm
 	dropping  folderDeletion
 	signing   string // the account signing in again
@@ -276,6 +277,10 @@ func (a *App) reload() {
 		ids = append(ids, acc.ID)
 	}
 	list := a.list.source()
+	var also []int64
+	if list.server && a.found.source == list {
+		also = a.found.ids
+	}
 	categories := a.categories()
 	thread, mailbox := a.reader.thread, a.reader.mailbox
 	go func() {
@@ -300,7 +305,7 @@ func (a *App) reload() {
 				}
 			}
 		}
-		threads, err := list.load(a.store, categories, inboxes)
+		threads, err := list.load(a.store, categories, inboxes, also)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}

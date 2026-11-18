@@ -146,6 +146,15 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.folders[i].parent = "F-del"
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == "GET" && path == "/me/messages":
+		want := strings.Trim(q.Get("$search"), `"`)
+		var out []any
+		for _, m := range f.msgs {
+			if strings.Contains(m.mime, want) {
+				out = append(out, map[string]string{"id": m.id})
+			}
+		}
+		f.json(w, map[string]any{"value": out})
 	case r.Method == "GET" && path == "/me/mailFolders":
 		var out []any
 		for _, c := range f.folders {
@@ -525,4 +534,34 @@ func TestFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	box(t, st, "Deleted Items/Travel")
+}
+
+func TestSearch(t *testing.T) {
+	f := newFake(t)
+	f.add("F-in", "周报", "lin@example.com", "c1", time.Hour)
+	f.add("F-fumi", "Design", "mio@example.com", "c3", time.Hour)
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := e.Search(ctx, "Design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("ids %v", ids)
+	}
+	if m, _, _ := st.Message(ids[0]); m.Subject != "Design" {
+		t.Errorf("found %+v", m)
+	}
+	for q, want := range map[string]string{
+		"from:ada report is:unread": "from:ada report",
+		`subject:"two words" x`:     `subject:\"two words\" x`,
+		"is:starred":                "",
+	} {
+		if got := kql(q); got != want {
+			t.Errorf("%q: %q, want %q", q, got, want)
+		}
+	}
 }

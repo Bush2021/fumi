@@ -20,6 +20,7 @@ type listSource struct {
 	inbox   bool           // a mailbox or mailboxes shown a tab at a time
 	unified bool           // the inboxes of every account
 	tab     store.Category // the tab shown
+	server  bool           // a search that asked the servers too
 }
 
 // owner is the account of a thread of a list of every account's, and the
@@ -39,7 +40,8 @@ type listed struct {
 
 // load reads the threads of the source; categories are the tabs the user
 // chose for senders, inboxes the inboxes of every account.
-func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox) (listed, error) {
+// also are the messages the servers found for a search.
+func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64) (listed, error) {
 	out := listed{owners: map[int64]owner{}}
 	switch {
 	case s.query != "":
@@ -47,7 +49,9 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 		if s.unified {
 			account = ""
 		}
-		hits, err := st.Search(account, store.ParseQuery(s.query), 1000)
+		q := store.ParseQuery(s.query)
+		q.Also = also
+		hits, err := st.Search(account, q, 1000)
 		for _, h := range hits {
 			out.threads = append(out.threads, h.Thread)
 			if s.unified {
@@ -106,6 +110,7 @@ type threadList struct {
 	inbox   bool
 	unified bool
 	tab     store.Category
+	server  bool
 	from    map[int64]string // see listed
 	owners  map[int64]owner
 	unread  [4]int
@@ -123,12 +128,12 @@ type threadList struct {
 }
 
 func (l *threadList) source() listSource {
-	return listSource{l.account, l.mailbox, l.query, l.inbox, l.unified, l.tab}
+	return listSource{l.account, l.mailbox, l.query, l.inbox, l.unified, l.tab, l.server}
 }
 
 // show shows a source afresh.
 func (l *threadList) show(s listSource) {
-	*l = threadList{account: s.account, mailbox: s.mailbox, query: s.query, inbox: s.inbox, unified: s.unified, tab: s.tab,
+	*l = threadList{account: s.account, mailbox: s.mailbox, query: s.query, inbox: s.inbox, unified: s.unified, tab: s.tab, server: s.server,
 		rows: map[int64]store.ThreadRow{}, fresh: map[int64]bool{}, chosen: -1}
 }
 

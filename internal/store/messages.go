@@ -207,6 +207,17 @@ func (s *Store) UIDs(mailbox int64) ([]uint32, error) {
 	return uids, err
 }
 
+// IDsOf returns the cache's IDs of messages of a mailbox, by UID.
+func (s *Store) IDsOf(mailbox int64, uids []uint32) ([]int64, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	var out []int64
+	err := s.r.query("SELECT id FROM messages WHERE mailbox = ? AND uid IN ("+placeholders(len(uids))+")",
+		append([]any{mailbox}, anys(uids)...), func(st *sqlite3.Stmt) { out = append(out, st.ColumnInt64(0)) })
+	return out, err
+}
+
 // SetFlags gives messages of a mailbox, by UID, the flags they have on the
 // server, but for those an op waiting to be made changes.
 func (s *Store) SetFlags(account string, mailbox int64, flags map[uint32]Flags) error {

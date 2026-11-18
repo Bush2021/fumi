@@ -149,3 +149,44 @@ func TestSearchFields(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAlso(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Trash", Role: RoleTrash}})
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1", Subject: "Invoice", Date: time.Unix(100, 0)},
+		{Account: "a", Mailbox: boxes[0].ID, UID: 2, MessageID: "2", Subject: "Lunch", Date: time.Unix(300, 0)},
+		{Account: "a", Mailbox: boxes[0].ID, UID: 3, MessageID: "3", Subject: "Other", Date: time.Unix(200, 0), Flags: Seen},
+		{Account: "a", Mailbox: boxes[1].ID, UID: 1, MessageID: "4", Subject: "Old", Date: time.Unix(400, 0)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.IDsOf(boxes[0].ID, []uint32{2, 3})
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("%v %v", ids, err)
+	}
+	trash, _ := s.IDsOf(boxes[1].ID, []uint32{1})
+	q := ParseQuery("invoice")
+	q.Also = append(ids, trash...)
+	hits, err := s.Search("a", q, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, h := range hits {
+		m, _ := s.ThreadMessages(h.Thread, 0)
+		subjects = append(subjects, m[0].Subject)
+	}
+	// The latest first; the trash's left out as the index's are.
+	if !slices.Equal(subjects, []string{"Lunch", "Other", "Invoice"}) {
+		t.Errorf("hits %v", subjects)
+	}
+	q = ParseQuery("invoice is:unread")
+	q.Also = ids
+	if hits, _ := s.Search("a", q, 10); len(hits) != 2 {
+		t.Errorf("unread hits %v", hits)
+	}
+	if got := Terms(`from:ada "two words" https://x.com/a`); !slices.Equal(got, []Term{{"from", "ada"}, {"", "two words"}, {"", "https://x.com/a"}}) {
+		t.Errorf("terms %+v", got)
+	}
+}

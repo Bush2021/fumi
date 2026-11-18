@@ -105,6 +105,27 @@ type Query struct {
 	Unread     bool
 	Flagged    bool
 	Attachment bool
+	// Also are messages a search on the server found, which match as the
+	// index's do: the index has only the words of bodies fetched.
+	Also []int64
+}
+
+// Term is a word of a search, with its key, as from:ada, or none.
+type Term struct {
+	Key, Value string
+}
+
+// Terms splits what the user typed into its terms, their keys lowercase.
+func Terms(s string) []Term {
+	var out []Term
+	for _, f := range fields(s) {
+		if key, val, ok := strings.Cut(f, ":"); ok && val != "" && key != "" && !strings.HasPrefix(val, "//") {
+			out = append(out, Term{strings.ToLower(key), val})
+			continue
+		}
+		out = append(out, Term{Value: f})
+	}
+	return out
 }
 
 // ParseQuery reads what the user typed in the search field.
@@ -185,13 +206,16 @@ func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
 		where += " AND m.account = ?"
 		args = append(args, account)
 	}
-	from := "messages m"
 	if q.Match != "" {
-		from = "search JOIN messages m ON m.id = search.rowid"
-		where += " AND search MATCH ?"
+		match := "m.id IN (SELECT rowid FROM search WHERE search MATCH ?)"
 		args = append(args, q.Match)
+		if len(q.Also) > 0 {
+			match = "(" + match + " OR m.id IN (" + placeholders(len(q.Also)) + "))"
+			args = append(args, anys(q.Also)...)
+		}
+		where += " AND " + match
 	}
-	from += " JOIN mailboxes x ON x.id = m.mailbox"
+	from := "messages m JOIN mailboxes x ON x.id = m.mailbox"
 	if q.Unread {
 		where += " AND m.flags & 1 = 0"
 	}

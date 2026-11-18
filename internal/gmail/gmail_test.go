@@ -165,6 +165,16 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/profile":
 		f.json(w, map[string]string{"emailAddress": "Me@Gmail.com", "historyId": strconv.Itoa(f.hid)})
 	case r.Method == "GET" && path == "/messages":
+		if want := q.Get("q"); want != "" {
+			var out []any
+			for _, id := range f.order {
+				if m := f.msgs[id]; strings.Contains(m.raw, want) && !slices.Contains(m.labels, "TRASH") {
+					out = append(out, map[string]string{"id": id, "threadId": m.thread})
+				}
+			}
+			f.json(w, map[string]any{"messages": out})
+			return
+		}
 		if q.Get("includeSpamTrash") != "true" {
 			f.t.Error("list without the trash")
 		}
@@ -500,5 +510,29 @@ func TestLabels(t *testing.T) {
 	}
 	if got := subjects(st, box(t, st, store.RoleAll, "")); !slices.Equal(got, []string{"Design"}) {
 		t.Errorf("the message went with its label: %v", got)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	f := newFake(t)
+	f.add("t1", "Lin <lin@example.com>", "周报", 3*time.Hour, "INBOX")
+	e, st := newEngine(t, f)
+	sync1(t, e)
+	// One the first sync has not read yet.
+	f.add("t2", "Bo <bo@example.com>", "Contract", time.Hour, "Label_7")
+	f.add("t3", "Cy <cy@example.com>", "正文 Old", time.Hour, "TRASH")
+	ids, err := e.Search(context.Background(), "正文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, id := range ids {
+		m, _, _ := st.Message(id)
+		got = append(got, m.Subject)
+	}
+	slices.Sort(got)
+	// Each copy: Contract is in its label and in All Mail.
+	if !slices.Equal(got, []string{"Contract", "Contract", "周报", "周报"}) {
+		t.Errorf("found %v", got)
 	}
 }

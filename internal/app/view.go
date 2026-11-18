@@ -253,7 +253,7 @@ func (a *App) listPane(c *ui.Context) {
 		}
 		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {
 			src := l.source()
-			src.query = a.typed
+			src.query, src.server = a.typed, false
 			l.show(src)
 			a.reload()
 		}
@@ -271,7 +271,7 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	if len(l.threads) == 0 {
 		switch {
 		case l.query != "":
-			kit.Empty(c, iconSearch, "没有找到邮件", "换个词再试试，或者用 from:、subject:、is:unread 缩小范围。", nil)
+			kit.Empty(c, iconSearch, "没有找到邮件", "换个词再试试，或者用 from:、subject:、is:unread 缩小范围。", func() { a.serverSearchRow(c) })
 		case hasBox && a.syncing(b.Account):
 			kit.Empty(c, iconInbox, "正在同步", "邮件会在下载后出现在这里。", nil)
 		default:
@@ -342,6 +342,9 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		})
 	})
 	c.SetTheme(t)
+	if l.query != "" {
+		a.serverSearchRow(c)
+	}
 	// Choosing several threads opens none of them, which would mark it read.
 	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && l.picks.Len() <= 1 {
 		l.opened = l.threads[l.chosen]

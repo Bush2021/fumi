@@ -183,3 +183,30 @@ func TestSettings(t *testing.T) {
 	h.settle()
 	h.shot(t, "add-account")
 }
+
+func TestSearchServer(t *testing.T) {
+	h := newHarness(t, false)
+	f := h.fake()
+	g, _ := h.store.Search("a", store.ParseQuery("from:github"), 1)
+	msgs, _ := h.store.ThreadMessages(g[0].Thread, 0)
+	f.found = []int64{msgs[0].ID}
+	h.App.typed = "合同"
+	h.App.typedAt = time.Time{}
+	h.settle()
+	if h.tt.HasText("GitHub") || !h.tt.HasText("在服务器上搜索") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	h.tt.Click("在服务器上搜索")
+	h.settle()
+	if !h.tt.HasText("GitHub") || !h.tt.HasText("已包括服务器上找到的邮件") || len(f.asked) != 1 || f.asked[0] != "合同" {
+		t.Errorf("%q, asked %q", h.tt.Texts(), f.asked)
+	}
+	h.shot(t, "search-server")
+	// Another search starts with the cache's alone.
+	h.App.typed = "invoice"
+	h.App.typedAt = time.Time{}
+	h.settle()
+	if h.list.server || !h.tt.HasText("在服务器上搜索") {
+		t.Errorf("%v %q", h.list.server, h.tt.Texts())
+	}
+}

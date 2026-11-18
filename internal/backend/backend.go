@@ -75,6 +75,9 @@ type Engine interface {
 	RenameMailbox(ctx context.Context, id int64, name string) error
 	// DeleteMailbox deletes a mailbox and the mailboxes inside it.
 	DeleteMailbox(ctx context.Context, id int64) error
+	// Search asks the server for the messages a search typed finds, in
+	// their bodies too, and returns those the cache has.
+	Search(ctx context.Context, query string) ([]int64, error)
 }
 
 // Permanent tells a failure to send that trying again does not mend.

@@ -17,6 +17,8 @@ type fakeEngine struct {
 	sent  [][]byte
 	kicks int
 	boxes []string // what it was asked to do to mailboxes
+	found []int64  // what its search finds
+	asked []string // the searches it was asked
 }
 
 var _ backend.Engine = (*fakeEngine)(nil)
@@ -57,6 +59,13 @@ func (f *fakeEngine) RenameMailbox(_ context.Context, id int64, name string) err
 }
 func (f *fakeEngine) DeleteMailbox(_ context.Context, id int64) error {
 	return f.did(fmt.Sprint("delete ", id))
+}
+
+func (f *fakeEngine) Search(_ context.Context, q string) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, q)
+	return f.found, nil
 }
 
 func (f *fakeEngine) did(s string) error {

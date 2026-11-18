@@ -309,3 +309,36 @@ func TestEngineFolders(t *testing.T) {
 	}
 	until(t, st, func() bool { return !has("Projects") && !has("Projects/Design") && !has("Projects/Old") })
 }
+
+func TestEngineSearch(t *testing.T) {
+	srv := serve(t)
+	srv.add(t, "INBOX", first)
+	srv.add(t, "Sent", later)
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	host, port, _ := net.SplitHostPort(srv.addr)
+	acc := config.Account{ID: "a", Username: "me", IMAP: config.Server{Host: host, Port: atoi(port), Security: config.Plain}}
+	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st, Metered: func() bool { return true }})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	until(t, st, func() bool { h, _ := st.Search("a", store.ParseQuery("subject:News"), 1); return len(h) == 1 })
+	// The body's words, which the cache has not fetched.
+	ids, err := e.Search(context.Background(), "Fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("ids %v", ids)
+	}
+	if m, _, _ := st.Message(ids[0]); m.Subject != "News" || m.HasBody {
+		t.Errorf("found %+v", m)
+	}
+	if ids, _ := e.Search(context.Background(), "is:unread"); ids != nil {
+		t.Errorf("flags alone asked the server: %v", ids)
+	}
+}

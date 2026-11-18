@@ -1,0 +1,95 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/internal/backend"
+)
+
+// serverSearch is what the servers found for the search the list shows:
+// the local search knows the words of the bodies fetched alone.
+type serverSearch struct {
+	source listSource
+	ids    []int64
+	busy   bool
+	err    string
+}
+
+// searchServers asks the servers of the accounts the list searches for
+// what they find, and shows it with what the cache found.
+func (a *App) searchServers() {
+	l := &a.list
+	if l.query == "" || l.server {
+		return
+	}
+	src := l.source()
+	src.server = true
+	l.server = true
+	a.found = serverSearch{source: src, busy: true}
+	engines := map[string]backend.Engine{}
+	for _, acc := range a.accounts.List {
+		if (src.unified || acc.ID == src.account) && a.engine(acc.ID) != nil {
+			engines[acc.ID] = a.engine(acc.ID)
+		}
+	}
+	query := src.query
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		var mu sync.Mutex
+		var ids []int64
+		var errs []error
+		var wg sync.WaitGroup
+		for _, e := range engines {
+			wg.Go(func() {
+				got, err := e.Search(ctx, query)
+				mu.Lock()
+				ids = append(ids, got...)
+				errs = append(errs, err)
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		err := errors.Join(errs...)
+		a.update(func() {
+			if a.found.source != src {
+				return
+			}
+			a.found.ids, a.found.busy = ids, false
+			if err != nil {
+				log.Printf("search: %v", err)
+				a.found.err = errorText(err)
+			}
+			a.reload()
+		})
+	}()
+}
+
+// serverSearchRow offers, below a search's results, to ask the servers,
+// and tells how that goes.
+func (a *App) serverSearchRow(c *ui.Context) {
+	l := &a.list
+	t := c.Theme()
+	ui.Row(c.Key("server-search")).Padding(8, 16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		switch {
+		case !l.server:
+			if ui.Button(c, "在服务器上搜索").Tooltip("本地只能搜到已经下载的正文").Clicked() {
+				a.searchServers()
+			}
+		case a.found.busy:
+			ui.Spinner(c)
+			kit.Muted(c, "正在服务器上搜索…")
+		case a.found.err != "":
+			ui.Text(c, "服务器没能搜索："+a.found.err).TextColor(t.Danger).Selectable()
+		default:
+			kit.Muted(c, "已包括服务器上找到的邮件")
+		}
+	})
+}
