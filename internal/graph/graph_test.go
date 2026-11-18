@@ -441,3 +441,34 @@ func TestSendAndDrafts(t *testing.T) {
 		t.Errorf("me %+v %v", p, err)
 	}
 }
+
+func TestDraftEditedElsewhere(t *testing.T) {
+	f := newFake(t)
+	d := f.add("F-dr", "Plan", "me@outlook.com", "c9", time.Hour)
+	f.msgs[d].draft = true
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := st.ByRemote("o", d)
+	if len(ms) != 1 {
+		t.Fatalf("draft %+v", ms)
+	}
+	if err := e.FetchBody(ctx, ms[0]); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	m := f.msgs[d]
+	m.subject = "Plan v2"
+	m.mime = strings.Replace(m.mime, "Subject: Plan", "Subject: Plan v2", 1)
+	f.touch(m)
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ = st.ByRemote("o", d)
+	if len(ms) != 1 || ms[0].Subject != "Plan v2" || ms[0].HasBody {
+		t.Errorf("draft after the edit %+v", ms)
+	}
+}

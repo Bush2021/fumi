@@ -380,17 +380,25 @@ func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
 		}
 		var add []store.Message
 		flags := map[string]store.Flags{}
-		var gone []string
+		var gone, edited []string
 		for _, m := range page.Value {
 			switch _, ok := known[m.ID]; {
 			case m.Removed != nil:
 				gone = append(gone, m.ID)
+			case ok && m.IsDraft:
+				// A draft edited in another client keeps its ID: read it
+				// again, as its recipients and body may have changed.
+				edited = append(edited, m.ID)
+				add = append(add, e.convert(b, m))
 			case ok:
 				flags[m.ID] = m.flags()
 			default:
 				add = append(add, e.convert(b, m))
 				known[m.ID] = m.flags()
 			}
+		}
+		if err := e.cfg.Store.RemoveRemotes(e.account(), b.ID, edited); err != nil {
+			return err
 		}
 		if err := e.cfg.Store.AddMessages(add); err != nil {
 			return err
