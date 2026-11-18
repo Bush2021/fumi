@@ -179,3 +179,87 @@ func TestSendKeepsComposerUntilQueued(t *testing.T) {
 		t.Errorf("the draft is gone: %v", err)
 	}
 }
+
+func TestUndoSend(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	h.tt.Key(0, ui.KeyR)
+	h.settle()
+	h.tt.Type("收到")
+	h.settle()
+	id := h.inline.messageID
+	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.settle()
+	items, _ := h.outbox.List()
+	if len(items) != 1 || items[0].MessageID != id || time.Until(items[0].Due) < undoSend/2 {
+		t.Fatalf("outbox %+v", items)
+	}
+	if _, err := os.Stat(filepath.Join(h.draftDir(id), "draft.json")); err != nil {
+		t.Fatalf("no draft to take back: %v", err)
+	}
+	if err := h.tt.Click("撤销"); err != nil {
+		t.Fatalf("%v: %q", err, h.tt.Texts())
+	}
+	h.settle()
+	if items, _ := h.outbox.List(); len(items) != 0 {
+		t.Errorf("still in the outbox: %+v", items)
+	}
+	if cm := h.inline; cm == nil || !strings.HasPrefix(cm.doc.Text().PlainText(), "收到") || cm.inReplyTo != "w3" || cm.sent {
+		t.Fatalf("not opened again below the thread: %+v", cm)
+	}
+}
+
+func TestScheduleSend(t *testing.T) {
+	h := newHarness(t, false)
+	cm := newComposer("a")
+	cm.to = []string{"lin@example.com"}
+	cm.subject = "周报"
+	h.inline = cm
+	h.settle()
+	at := laterTimes(time.Now())[0]
+	h.send(cm, at)
+	h.settle()
+	items, _ := h.outbox.List()
+	if len(items) != 1 || !items[0].Due.Equal(at) {
+		t.Fatalf("outbox %+v", items)
+	}
+	if !h.tt.HasText("将在明天 08:00发送") {
+		t.Errorf("%q", h.tt.Texts())
+	}
+	h.nav = navOutbox
+	h.settle()
+	if !h.tt.HasText("立即发送") || !strings.Contains(strings.Join(h.tt.Texts(), " "), "定时：明天 08:00") {
+		t.Errorf("%q", h.tt.Texts())
+	}
+	h.shot(t, "scheduled")
+	h.tt.Click("立即发送")
+	h.settle()
+	if items, _ := h.outbox.List(); len(items) != 1 || !items[0].Due.IsZero() {
+		t.Errorf("outbox %+v", items)
+	}
+}
+
+func TestScheduleText(t *testing.T) {
+	now := time.Date(2026, 11, 18, 22, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 11, 18, 23, 30, 0, 0, time.Local), "今天 23:30"},
+		{time.Date(2026, 11, 19, 8, 0, 0, 0, time.Local), "明天 08:00"},
+		{time.Date(2026, 11, 23, 8, 0, 0, 0, time.Local), "11月23日 周一 08:00"},
+		{time.Date(2027, 1, 4, 8, 0, 0, 0, time.Local), "2027年1月4日 08:00"},
+	} {
+		if got := scheduleText(c.at, now); got != c.want {
+			t.Errorf("%v: %q, want %q", c.at, got, c.want)
+		}
+	}
+	// A Wednesday's next Monday, and a Monday's the week after.
+	if got := laterTimes(now)[2]; got.Weekday() != time.Monday || got.Day() != 23 {
+		t.Errorf("monday %v", got)
+	}
+	if got := laterTimes(time.Date(2026, 11, 23, 9, 0, 0, 0, time.Local))[2]; got.Day() != 30 {
+		t.Errorf("monday %v", got)
+	}
+}

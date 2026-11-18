@@ -31,21 +31,28 @@ type Item struct {
 	// Answers is the cache's ID of the message replied to, flagged
 	// answered once this one is sent.
 	Answers int64
+	// Due is when it may be sent: a few seconds after the user sent it,
+	// for them to take it back, or the time they chose. Zero is at once.
+	Due time.Time
+	// MessageID is the draft's, which stays on disk until the message is
+	// sent, so that a message taken back opens again as it was.
+	MessageID string
 }
 
 // Outbox keeps the messages being sent in a folder of the user's data,
 // not in the cache, which may be dropped: each as its item, the message
 // sent and the copy for the Sent mailbox.
 type Outbox struct {
-	dir string
-	mu  sync.Mutex
+	dir  string
+	mu   sync.Mutex
+	busy map[string]bool // the items being sent
 }
 
 func OpenOutbox(dir string) (*Outbox, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Outbox{dir: dir}, nil
+	return &Outbox{dir: dir, busy: map[string]bool{}}, nil
 }
 
 func (o *Outbox) path(id, ext string) string { return filepath.Join(o.dir, id+ext) }
@@ -109,6 +116,43 @@ func (o *Outbox) List() ([]Item, error) {
 	return items, nil
 }
 
+// Claim marks an item as being sent, which Cancel leaves alone until
+// Release; false when it was taken back.
+func (o *Outbox) Claim(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, err := os.Stat(o.path(id, ".json")); err != nil {
+		return false
+	}
+	o.busy[id] = true
+	return true
+}
+
+func (o *Outbox) Release(id string) {
+	o.mu.Lock()
+	delete(o.busy, id)
+	o.mu.Unlock()
+}
+
+// Cancel takes back an item neither being sent nor sent, and returns it;
+// false when it is too late.
+func (o *Outbox) Cancel(id string) (Item, bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var it Item
+	b, err := os.ReadFile(o.path(id, ".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return it, false, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &it)
+	}
+	if err != nil || o.busy[id] || it.Sent {
+		return it, false, err
+	}
+	return it, true, o.remove(id)
+}
+
 // Raw returns the message to send.
 func (o *Outbox) Raw(id string) ([]byte, error) { return os.ReadFile(o.path(id, ".eml")) }
 
@@ -119,6 +163,10 @@ func (o *Outbox) Copy(id string) ([]byte, error) { return os.ReadFile(o.path(id,
 func (o *Outbox) Remove(id string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.remove(id)
+}
+
+func (o *Outbox) remove(id string) error {
 	var errs []error
 	for _, ext := range []string{".json", ".eml", ".sent.eml"} {
 		if err := os.Remove(o.path(id, ext)); err != nil && !errors.Is(err, os.ErrNotExist) {

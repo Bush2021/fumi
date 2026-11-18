@@ -56,8 +56,10 @@ type composer struct {
 	answers     int64
 	thread      int64 // the thread it replies in, below which it shows
 	files       []attachment
-	fetching    int  // attachments being read or fetched
-	queuing     bool // the message is being put in the outbox
+	fetching    int       // attachments being read or fetched
+	queuing     bool      // the message is being put in the outbox
+	scheduling  bool      // the dialog choosing when to send shows
+	when        time.Time // the time it chooses
 	err         string
 	win         *mygo.Window
 	first, body ui.Handle // the field the composer starts in, and the editor
@@ -357,11 +359,12 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 	} else {
 		root.Padding(12).Radius(kit.PanelRadius).Border(1, t.Border)
 	}
-	root.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm) })
+	root.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm, time.Time{}) })
 	a.autosave(c, cm)
 	if files := root.DroppedFiles(); len(files) > 0 {
 		a.insertFiles(cm, files)
 	}
+	a.scheduleDialog(c, cm)
 	root.Children(func() {
 		if len(a.accounts.List) > 1 {
 			labels := make([]string, len(a.accounts.List))
@@ -439,9 +442,24 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			ui.Text(c, cm.err).TextColor(t.Danger).Selectable()
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			send := ui.PrimaryButton(c.Key("send"), "发送").Disabled(cm.quoting || cm.fetching > 0 || cm.queuing).Tooltip("Ctrl+Enter")
-			if send.Clicked() {
-				a.send(cm)
+			busy := cm.quoting || cm.fetching > 0 || cm.queuing
+			send := ui.PrimarySplitButton(c.Key("send"), "发送")
+			send.Button.Disabled(busy).Tooltip("Ctrl+Enter")
+			send.Arrow.Label("定时发送").Disabled(busy).Menu(func(m *ui.Menu) {
+				now := time.Now()
+				for _, t := range laterTimes(now) {
+					if m.Item(scheduleText(t, now)).Chosen() {
+						a.send(cm, t)
+					}
+				}
+				m.Separator()
+				if m.Item("选择时间…").Chosen() {
+					cm.when = laterTimes(now)[0]
+					cm.scheduling = true
+				}
+			})
+			if send.Button.Clicked() {
+				a.send(cm, time.Time{})
 			}
 			if kit.IconButton(c, "attach", iconPaperclip, "添加附件", "添加附件").Clicked() {
 				a.pickFiles(cm)
@@ -453,6 +471,38 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			if kit.IconButton(c, "discard", iconTrash, "放弃", "放弃这封信").Clicked() {
 				a.discard(cm)
 			}
+		})
+	})
+}
+
+// scheduleDialog chooses the day and the time to send a message at.
+func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
+	if !cm.scheduling {
+		return
+	}
+	t := c.Theme()
+	ui.Modal(c, &cm.scheduling, func() {
+		ui.Column(c).Width(360).Gap(16).Children(func() {
+			ui.Text(c, "定时发送").FontSize(20).FontWeight(600)
+			ui.Row(c).Gap(12).Children(func() {
+				ui.Field(c, "日期", func() { ui.DateInput(c.Key("day"), &cm.when).Label("日期") }).Grow(1)
+				ui.Field(c, "时间", func() { ui.TimeInput(c.Key("time"), &cm.when).Label("时间") })
+			})
+			past := !cm.when.After(time.Now())
+			if past {
+				ui.Text(c, "这个时间已经过去了。").TextColor(t.Danger)
+			} else {
+				kit.Muted(c, "到时 Fumi 需要在运行，托盘里的也行。")
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					cm.scheduling = false
+				}
+				if ui.PrimaryButton(c, "定时发送").Disabled(past).Clicked() {
+					cm.scheduling = false
+					a.send(cm, cm.when)
+				}
+			})
 		})
 	})
 }
@@ -599,10 +649,11 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 	}()
 }
 
-// send puts a composer's message in the outbox, then closes the composer
-// and drops its draft: until the outbox has the message, they are all
-// there is of it.
-func (a *App) send(cm *composer) {
+// send puts a composer's message in the outbox, to go at, or once the
+// user had a few seconds to take it back with at zero. The composer closes
+// and its draft leaves the server; the draft stays on disk until the
+// message is sent, to open again if the user takes it back.
+func (a *App) send(cm *composer, at time.Time) {
 	if cm.quoting || cm.fetching > 0 || cm.queuing {
 		return
 	}
@@ -619,9 +670,26 @@ func (a *App) send(cm *composer) {
 		cm.err = err.Error()
 		return
 	}
-	item := mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers}
+	scheduled := !at.IsZero()
+	if !scheduled {
+		at = time.Now().Add(undoSend)
+	}
+	item := mailout.Item{Account: acc.ID, From: acc.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
+		Due: at, MessageID: cm.messageID}
 	cm.queuing, cm.err = true, ""
-	a.queue(item, m, func(err error) {
+	queued := a.sent(cm, at, scheduled)
+	saved := make(chan struct{})
+	a.saveLocal(cm, false, saved)
+	go func() {
+		<-saved
+		a.post(func() { a.queue(item, m, queued) })
+	}()
+}
+
+// sent ends a send of a composer, once its message is in the outbox or
+// failed to get there.
+func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item, error) {
+	return func(it mailout.Item, err error) {
 		cm.queuing = false
 		if err != nil {
 			cm.err = "邮件没能放进发件箱：" + err.Error()
@@ -631,14 +699,21 @@ func (a *App) send(cm *composer) {
 			return
 		}
 		cm.sent = true
-		a.dropDraft(cm)
+		a.unsent[it.ID] = cm
+		a.dropServerDraft(cm)
 		a.closeComposer(cm)
-	})
+		title, timeout := "正在发送…", undoSend
+		if scheduled {
+			title, timeout = "将在"+scheduleText(at, time.Now())+"发送", 8*time.Second
+		}
+		a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: "撤销",
+			OnAction: func() { a.unsend(it.ID) }})
+	}
 }
 
 // queue builds a message and puts it in the outbox for the sender, then
-// calls done on the main thread.
-func (a *App) queue(item mailout.Item, m mailout.Message, done func(error)) {
+// calls done on the main thread with the item it made.
+func (a *App) queue(item mailout.Item, m mailout.Message, done func(mailout.Item, error)) {
 	go func() {
 		raw, id, err := mailout.Build(m, false)
 		var kept []byte
@@ -647,19 +722,46 @@ func (a *App) queue(item mailout.Item, m mailout.Message, done func(error)) {
 			kept, _, err = mailout.Build(m, true)
 		}
 		if err == nil {
-			_, err = a.outbox.Add(item, raw, kept)
+			item, err = a.outbox.Add(item, raw, kept)
 		}
 		a.update(func() {
 			if err != nil {
 				log.Printf("send: %v", err)
 			} else {
-				a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: "正在发送…"})
 				a.loadOutbox()
 				a.kickSender()
 			}
-			done(err)
+			done(item, err)
 		})
 	}()
+}
+
+// scheduleText says when a message goes: today's, tomorrow's or another
+// day's time.
+func scheduleText(t, now time.Time) string {
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch day := t.Sub(today); {
+	case day >= 0 && day < 24*time.Hour:
+		return "今天 " + t.Format("15:04")
+	case day >= 24*time.Hour && day < 48*time.Hour:
+		return "明天 " + t.Format("15:04")
+	case t.Year() == now.Year():
+		return fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], t.Format("15:04"))
+	}
+	return fmt.Sprintf("%d年%d月%d日 %s", t.Year(), t.Month(), t.Day(), t.Format("15:04"))
+}
+
+// laterTimes are the times the send button's menu offers: tomorrow
+// morning and afternoon, and next Monday morning.
+func laterTimes(now time.Time) []time.Time {
+	y, m, d := now.Date()
+	at := func(days, hour int) time.Time { return time.Date(y, m, d+days, hour, 0, 0, 0, now.Location()) }
+	monday := (8 - int(now.Weekday())) % 7
+	if monday == 0 {
+		monday = 7
+	}
+	return []time.Time{at(1, 8), at(1, 13), at(monday, 8)}
 }
 
 func toastSent(it mailout.Item) ui.Toast {

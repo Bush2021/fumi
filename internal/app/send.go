@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -52,11 +54,20 @@ func (a *App) runSender(ctx context.Context) {
 			if it.Stuck {
 				continue
 			}
+			if time.Now().Before(it.Due) {
+				wait = min(wait, time.Until(it.Due))
+				continue
+			}
 			if at, ok := retry[it.ID]; ok && time.Now().Before(at) {
 				wait = min(wait, time.Until(at))
 				continue
 			}
-			if err := a.sendItem(ctx, it); err != nil {
+			if !a.outbox.Claim(it.ID) {
+				continue
+			}
+			err := a.sendItem(ctx, it)
+			a.outbox.Release(it.ID)
+			if err != nil {
 				tries[it.ID]++
 				backoff := min(30*time.Second<<min(tries[it.ID]-1, 5), 15*time.Minute)
 				retry[it.ID] = time.Now().Add(backoff)
@@ -121,6 +132,11 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		if err := a.outbox.Save(it); err != nil {
 			log.Printf("outbox: %v", err)
 		}
+		if it.MessageID != "" {
+			if err := os.RemoveAll(a.draftDir(it.MessageID)); err != nil {
+				log.Printf("draft: %v", err)
+			}
+		}
 		if it.Answers != 0 {
 			if _, err := a.store.Enqueue(it.Account, []store.Op{{Message: it.Answers, Kind: store.OpFlag, Flag: store.Answered, Set: true, Due: time.Now()}}); err != nil {
 				log.Printf("answered: %v", err)
@@ -142,6 +158,43 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 	return a.outbox.Remove(it.ID)
 }
 
+// undoSend is how long a message waits in the outbox before it is sent,
+// for the user to take it back.
+const undoSend = 10 * time.Second
+
+// unsend takes a message back from the outbox before it is sent, and opens
+// it again in a composer, as a draft.
+func (a *App) unsend(id string) {
+	go func() {
+		it, ok, err := a.outbox.Cancel(id)
+		cm := onMain(a, func() *composer { return a.unsent[id] })
+		if ok && err == nil && cm == nil && it.MessageID != "" {
+			cm, err = a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
+		}
+		a.update(func() {
+			delete(a.unsent, id)
+			a.loadOutbox()
+			switch {
+			case err != nil:
+				a.notice = "没能撤销：" + errorText(err)
+			case !ok:
+				a.notice = "邮件已经发出，没法撤销。"
+			case cm != nil:
+				cm.sent, cm.dropped = false, false
+				cm.seen = cm.state()
+				cm.body.Focus()
+				// A reply goes back below its thread, while it shows.
+				if cm.thread != 0 && cm.thread == a.reader.thread && a.inline == nil {
+					a.inline = cm
+				} else {
+					a.openComposer(cm)
+				}
+				a.keepDraft(cm)
+			}
+		})
+	}()
+}
+
 // loadOutbox reads the outbox again for the sidebar and its page.
 func (a *App) loadOutbox() {
 	go func() {
@@ -149,6 +202,13 @@ func (a *App) loadOutbox() {
 		if err != nil {
 			log.Printf("outbox: %v", err)
 		}
-		a.update(func() { a.outgoing = items })
+		a.update(func() {
+			a.outgoing = items
+			for id := range a.unsent {
+				if !slices.ContainsFunc(items, func(it mailout.Item) bool { return it.ID == id }) {
+					delete(a.unsent, id)
+				}
+			}
+		})
 	}()
 }

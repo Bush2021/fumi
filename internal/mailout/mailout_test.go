@@ -275,3 +275,28 @@ func TestSendQuitUnanswered(t *testing.T) {
 		t.Errorf("a message the server took failed: %v", err)
 	}
 }
+
+func TestOutboxCancel(t *testing.T) {
+	o, err := OpenOutbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := o.Add(Item{Subject: "a"}, []byte("raw"), []byte("copy"))
+	b, _ := o.Add(Item{Subject: "b"}, []byte("raw"), []byte("copy"))
+	if !o.Claim(b.ID) {
+		t.Fatal("no claim")
+	}
+	if _, ok, err := o.Cancel(b.ID); ok || err != nil {
+		t.Errorf("an item being sent was taken back: %v", err)
+	}
+	o.Release(b.ID)
+	if it, ok, err := o.Cancel(a.ID); !ok || err != nil || it.Subject != "a" {
+		t.Errorf("cancel %+v %v %v", it, ok, err)
+	}
+	if o.Claim(a.ID) {
+		t.Error("an item taken back was claimed")
+	}
+	if items, _ := o.List(); len(items) != 1 || items[0].ID != b.ID {
+		t.Errorf("items %+v", items)
+	}
+}

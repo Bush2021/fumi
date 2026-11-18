@@ -30,7 +30,10 @@ func (a *App) outboxPage(c *ui.Context) {
 		kit.Panel(c, func() {
 			for _, it := range a.outgoing {
 				state := "正在发送"
+				later := !it.Sent && time.Until(it.Due) > undoSend
 				switch {
+				case later:
+					state = "定时：" + scheduleText(it.Due, time.Now())
 				case it.Stuck:
 					state = "没能发出：" + it.Err
 				case it.Sent:
@@ -50,9 +53,14 @@ func (a *App) outboxPage(c *ui.Context) {
 						a.loadOutbox()
 						a.kickSender()
 					}
-					if !it.Sent && ui.Button(c.Key("drop"), "删除").Clicked() {
-						a.outbox.Remove(id)
+					if later && ui.Button(c.Key("now"), "立即发送").Clicked() {
+						it.Due = time.Time{}
+						a.outbox.Save(it)
 						a.loadOutbox()
+						a.kickSender()
+					}
+					if !it.Sent && ui.Button(c.Key("unsend"), "取消发送").Tooltip("放回草稿，可以接着改").Clicked() {
+						a.unsend(id)
 					}
 				})
 				if it.Stuck {

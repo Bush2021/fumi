@@ -227,6 +227,22 @@ func (a *App) dropDraft(cm *composer) {
 		return
 	}
 	dir := a.draftDir(cm.messageID)
+	go func() {
+		draftWrites.Lock()
+		defer draftWrites.Unlock()
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("draft: %v", err)
+		}
+	}()
+	a.dropServerDraft(cm)
+}
+
+// dropServerDraft deletes a composer's draft from the servers it was saved
+// to, and stops saving it.
+func (a *App) dropServerDraft(cm *composer) {
+	if cm.messageID == "" {
+		return
+	}
 	var engines []backend.Engine
 	for _, account := range append(slices.Clone(cm.onServers), cm.account) {
 		if e := a.engine(account); e != nil && !slices.Contains(engines, e) {
@@ -236,9 +252,6 @@ func (a *App) dropDraft(cm *composer) {
 	id := cm.messageID
 	cm.localDirty, cm.serverDirty, cm.dropped = false, false, true
 	go func() {
-		if err := os.RemoveAll(dir); err != nil {
-			log.Printf("draft: %v", err)
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		for _, e := range engines {

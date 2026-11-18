@@ -63,7 +63,10 @@ type App struct {
 	outgoing  []mailout.Item // what the outbox holds, as last read
 	sendKick  chan struct{}
 	composers []*composer // those in windows of their own
-	inline    *composer   // the reply below the thread it answers
+	// unsent are the composers of the messages in the outbox, by item, to
+	// open again if the user takes one back.
+	unsent    map[string]*composer
+	inline    *composer // the reply below the thread it answers
 	draftsDir string
 	smtpForm  smtpForm
 	sigForm   signatureForm
@@ -140,8 +143,8 @@ func New() (*App, error) {
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache,
-		http:    &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
-		engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
+		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
+		unsent: map[string]*composer{}, engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
