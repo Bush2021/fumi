@@ -23,6 +23,7 @@ func (a *App) view(c *ui.Context) {
 	a.accountDialog(c)
 	a.confirmDialog(c)
 	a.smtpDialog(c)
+	a.signatureDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
 	if a.notice != "" {

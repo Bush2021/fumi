@@ -66,6 +66,7 @@ type App struct {
 	inline    *composer   // the reply below the thread it answers
 	draftsDir string
 	smtpForm  smtpForm
+	sigForm   signatureForm
 	signing   string // the account signing in again
 
 	notifyKick chan struct{}

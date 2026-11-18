@@ -474,7 +474,8 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.nav == navSettings || len(a.accounts.List) == 0 {
 		return
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyK) {
+	// Ctrl+K in the text of a reply makes a link.
+	if (a.inline == nil || !a.inline.body.Focused(c)) && c.Shortcut(ui.Cmd, ui.KeyK) {
 		a.openPalette(false)
 	}
 	if c.FocusTakesText() {

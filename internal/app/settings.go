@@ -1,9 +1,12 @@
 package app
 
 import (
+	"strings"
+
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
@@ -65,6 +68,9 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 				id := acc.ID
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
+					if ui.Button(c.Key("signature"), "签名…").Clicked() {
+						a.editSignature(acc)
+					}
 					switch {
 					case acc.Kind == config.KindIMAP:
 						if ui.Button(c.Key("smtp"), "发信服务器…").Clicked() {
@@ -86,4 +92,75 @@ func (a *App) settingsPage(c *ui.Context) {
 		})
 		a.clientSettings(c)
 	})
+}
+
+// signatureForm is the dialog that writes an account's signature.
+type signatureForm struct {
+	open    bool
+	account string
+	label   string
+	doc     *richtext.Document
+	bar     formatBar
+	body    ui.Handle
+	err     string
+}
+
+func (a *App) editSignature(acc config.Account) {
+	t := richtext.NewText("")
+	if acc.Signature != "" {
+		t = richtext.ParseHTML(acc.Signature)
+	}
+	a.sigForm = signatureForm{open: true, account: acc.ID, label: acc.Label(), doc: richtext.NewDocument(t)}
+	a.sigForm.body.Focus()
+}
+
+func (a *App) signatureDialog(c *ui.Context) {
+	f := &a.sigForm
+	if !f.open {
+		return
+	}
+	t := c.Theme()
+	ui.Modal(c, &f.open, func() {
+		ui.Column(c).Width(560).Gap(12).Children(func() {
+			ui.Text(c, "签名").FontSize(20).FontWeight(600)
+			kit.Muted(c, f.label+" 写新邮件、回复和转发时，放在正文下面。")
+			formatToolbar(c, f.doc, &f.bar, &f.body, nil)
+			editorFrame(c).FillWidth().Height(180).Children(func() {
+				richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{
+					Label: "签名", Placeholder: "姓名、职位、电话…",
+					OnLinkCommand: func() { f.bar.openLink(f.doc) },
+				}).Fill().Bind(&f.body)
+			})
+			if f.err != "" {
+				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					f.open = false
+				}
+				if ui.PrimaryButton(c, "保存").Clicked() {
+					a.saveSignature()
+				}
+			})
+		})
+	})
+}
+
+func (a *App) saveSignature() {
+	f := &a.sigForm
+	text := f.doc.Text()
+	html := ""
+	if strings.TrimSpace(text.PlainText()) != "" {
+		html = strings.TrimPrefix(text.HTML(), `<meta charset="utf-8">`)
+	}
+	for i := range a.accounts.List {
+		if a.accounts.List[i].ID == f.account {
+			a.accounts.List[i].Signature = html
+		}
+	}
+	if err := a.accounts.Save(); err != nil {
+		f.err = "没能保存：" + err.Error()
+		return
+	}
+	f.open = false
 }

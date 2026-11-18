@@ -16,6 +16,7 @@ import (
 	"github.com/emersion/go-smtp"
 
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
 )
 
 func TestBuild(t *testing.T) {
@@ -193,5 +194,35 @@ func TestBuildCalendarReply(t *testing.T) {
 	s := string(raw)
 	if !strings.Contains(s, "multipart/alternative") || !regexp.MustCompile(`(?i)Content-Type: text/calendar;[^\r\n]*method=REPLY`).MatchString(s) {
 		t.Errorf("no calendar alternative:\n%s", s)
+	}
+}
+
+func TestBuildInline(t *testing.T) {
+	m := Message{
+		From:        &mail.Address{Address: "me@kaede.dev"},
+		To:          []*mail.Address{{Address: "lin@example.com"}},
+		Subject:     "截图",
+		Text:        "看图：\nshot.png",
+		HTML:        `<p>看图：</p><p><img src="cid:img1@kaede.dev" alt="shot.png"></p>`,
+		Inline:      []Inline{{ContentID: "img1@kaede.dev", Name: "截图.png", Type: "image/png", Data: []byte("\x89PNG")}},
+		Attachments: []Attachment{{Name: "a.txt", Type: "text/plain", Data: []byte("a")}},
+	}
+	raw, _, err := Build(m, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := mailmime.ParseRaw(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Structure
+	if s.Text == nil || s.HTML == nil || len(s.Related) != 1 || len(s.Attachments) != 1 {
+		t.Fatalf("structure %+v", s)
+	}
+	if p := s.Related[0]; p.ContentID != "img1@kaede.dev" || p.Type != "image/png" || p.Name != "截图.png" {
+		t.Errorf("inline %+v", p)
+	}
+	if !bytes.Contains(raw, []byte("multipart/related")) {
+		t.Errorf("no multipart/related:\n%s", raw)
 	}
 }

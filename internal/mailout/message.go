@@ -6,12 +6,12 @@ package mailout
 import (
 	"bytes"
 	"html"
-	"io"
 	"maps"
 	"mime"
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -27,8 +27,11 @@ type Message struct {
 	InReplyTo   string // without angle brackets
 	References  []string
 	Attachments []Attachment
-	MessageID   string // made by Build when empty
-	Date        time.Time
+	// Inline are the images the HTML shows by their Content-IDs, as
+	// "cid:" URLs.
+	Inline    []Inline
+	MessageID string // made by Build when empty
+	Date      time.Time
 	// Calendar is an iTIP message of method CalendarMethod, as the answer
 	// to an invitation, sent as the third alternative to the text.
 	Calendar, CalendarMethod string
@@ -36,6 +39,14 @@ type Message struct {
 
 // Attachment is a file sent with a message.
 type Attachment struct {
+	Name, Type string
+	Data       []byte
+}
+
+// Inline is an image in the HTML of a message, sent beside it in
+// multipart/related.
+type Inline struct {
+	ContentID  string // without angle brackets
 	Name, Type string
 	Data       []byte
 }
@@ -97,53 +108,21 @@ func Build(m Message, bcc bool) ([]byte, string, error) {
 	h.Set("User-Agent", "Fumi")
 
 	text, htmlBody := bodies(m)
+	root := alternative(text, htmlBody, m)
+	if len(m.Attachments) > 0 {
+		root = multipart("multipart/mixed", append([]part{root}, attachmentParts(m.Attachments)...)...)
+	}
+	fields := root.header.Fields()
+	for fields.Next() {
+		h.Set(fields.Key(), fields.Value())
+	}
 	var buf bytes.Buffer
-	if len(m.Attachments) == 0 {
-		h.Set("MIME-Version", "1.0")
-		w, err := mail.CreateInlineWriter(&buf, h)
-		if err != nil {
-			return nil, "", err
-		}
-		if err := alternatives(w, text, htmlBody, m); err != nil {
-			return nil, "", err
-		}
-		if err := w.Close(); err != nil {
-			return nil, "", err
-		}
-		return buf.Bytes(), m.MessageID, nil
-	}
-	w, err := mail.CreateWriter(&buf, h)
+	w, err := message.CreateWriter(&buf, h.Header)
 	if err != nil {
 		return nil, "", err
 	}
-	iw, err := w.CreateInline()
-	if err != nil {
+	if err := root.write(w); err != nil {
 		return nil, "", err
-	}
-	if err := alternatives(iw, text, htmlBody, m); err != nil {
-		return nil, "", err
-	}
-	if err := iw.Close(); err != nil {
-		return nil, "", err
-	}
-	for _, a := range m.Attachments {
-		var ah mail.AttachmentHeader
-		typ := a.Type
-		if typ == "" {
-			typ = "application/octet-stream"
-		}
-		ah.SetContentType(typ, nil)
-		ah.SetFilename(a.Name)
-		aw, err := w.CreateAttachment(ah)
-		if err != nil {
-			return nil, "", err
-		}
-		if _, err := aw.Write(a.Data); err != nil {
-			return nil, "", err
-		}
-		if err := aw.Close(); err != nil {
-			return nil, "", err
-		}
 	}
 	if err := w.Close(); err != nil {
 		return nil, "", err
@@ -151,32 +130,88 @@ func Build(m Message, bcc bool) ([]byte, string, error) {
 	return buf.Bytes(), m.MessageID, nil
 }
 
-func alternatives(w *mail.InlineWriter, text, htmlBody string, m Message) error {
-	type part struct {
-		typ, body string
-		params    map[string]string
+// part is a MIME entity to write: a leaf of data, or a multipart of parts.
+type part struct {
+	header message.Header
+	data   []byte
+	parts  []part
+}
+
+func (p part) write(w *message.Writer) error {
+	if len(p.parts) == 0 {
+		_, err := w.Write(p.data)
+		return err
 	}
-	parts := []part{{"text/plain", text, nil}, {"text/html", htmlBody, nil}}
-	if m.Calendar != "" {
-		parts = append(parts, part{"text/calendar", m.Calendar, map[string]string{"method": m.CalendarMethod}})
-	}
-	for _, p := range parts {
-		var ih mail.InlineHeader
-		params := map[string]string{"charset": "utf-8"}
-		maps.Copy(params, p.params)
-		ih.SetContentType(p.typ, params)
-		pw, err := w.CreatePart(ih)
+	for _, c := range p.parts {
+		cw, err := w.CreatePart(c.header)
 		if err != nil {
 			return err
 		}
-		if _, err := io.WriteString(pw, p.body); err != nil {
+		if err := c.write(cw); err != nil {
 			return err
 		}
-		if err := pw.Close(); err != nil {
+		if err := cw.Close(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func multipart(typ string, parts ...part) part {
+	var h message.Header
+	h.SetContentType(typ, nil)
+	return part{header: h, parts: parts}
+}
+
+func textPart(typ, body string, params map[string]string) part {
+	var h message.Header
+	ps := map[string]string{"charset": "utf-8"}
+	maps.Copy(ps, params)
+	h.SetContentType(typ, ps)
+	h.Set("Content-Transfer-Encoding", "quoted-printable")
+	return part{header: h, data: []byte(body)}
+}
+
+// alternative is the text of a message: plain, then HTML with the images
+// it shows, then an invitation's answer.
+func alternative(text, htmlBody string, m Message) part {
+	htmlPart := textPart("text/html", htmlBody, nil)
+	if len(m.Inline) > 0 {
+		related := []part{htmlPart}
+		for _, in := range m.Inline {
+			var h mail.AttachmentHeader
+			h.SetContentType(orOctets(in.Type), nil)
+			h.SetContentDisposition("inline", map[string]string{"filename": in.Name})
+			h.Set("Content-ID", "<"+in.ContentID+">")
+			h.Set("Content-Transfer-Encoding", "base64")
+			related = append(related, part{header: h.Header, data: in.Data})
+		}
+		htmlPart = multipart("multipart/related", related...)
+	}
+	parts := []part{textPart("text/plain", text, nil), htmlPart}
+	if m.Calendar != "" {
+		parts = append(parts, textPart("text/calendar", m.Calendar, map[string]string{"method": m.CalendarMethod}))
+	}
+	return multipart("multipart/alternative", parts...)
+}
+
+func attachmentParts(list []Attachment) []part {
+	var out []part
+	for _, a := range list {
+		var h mail.AttachmentHeader
+		h.SetContentType(orOctets(a.Type), nil)
+		h.SetFilename(a.Name)
+		h.Set("Content-Transfer-Encoding", "base64")
+		out = append(out, part{header: h.Header, data: a.Data})
+	}
+	return out
+}
+
+func orOctets(typ string) string {
+	if typ == "" {
+		return "application/octet-stream"
+	}
+	return typ
 }
 
 // bodies are the message's plain text and HTML, with the quote after what
@@ -184,7 +219,9 @@ func alternatives(w *mail.InlineWriter, text, htmlBody string, m Message) error 
 func bodies(m Message) (string, string) {
 	var text strings.Builder
 	text.WriteString(strings.TrimRight(m.Text, "\n") + "\n")
-	body := m.HTML
+	// The composer's paragraphs are lines, as in its editor; a reader's
+	// default margins would open a blank line between each two.
+	body := `<div class="fumi-body">` + m.HTML + "</div>"
 	q := m.Quote
 	if q.Intro != "" || q.Text != "" || q.HTML != "" {
 		text.WriteString("\n" + q.Intro + "\n")
@@ -211,7 +248,7 @@ func bodies(m Message) (string, string) {
 			body += "<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">" + inner + "</blockquote></div>"
 		}
 	}
-	return text.String(), "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>" + body + "</body></html>"
+	return text.String(), "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>.fumi-body p{margin:0}</style></head><body>" + body + "</body></html>"
 }
 
 // bodyOf returns what the body of an HTML document holds, without its

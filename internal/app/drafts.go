@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -43,9 +44,20 @@ type draft struct {
 	References  []string
 	Answers     int64
 	Files       []string // names of the files beside it, in order
+	Images      []draftImage
+	Signature   string // the signature at the end of Body, as put there
 	// Pending is a draft newer than its copy on the server, which a
 	// restart sends there.
 	Pending bool
+}
+
+// draftWrites lets one draft be written at a time: two saves of the same
+// draft would rename their files over each other, which Windows refuses.
+var draftWrites sync.Mutex
+
+// draftImage is a picture of a draft's text, in a file beside it.
+type draftImage struct {
+	CID, Name, Type, File string
 }
 
 // state is what of a composer a save keeps, to tell when it changed.
@@ -93,7 +105,7 @@ func (a *App) autosave(c *ui.Context, cm *composer) {
 
 func (a *App) draftOf(cm *composer) draft {
 	return draft{Account: cm.account, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
-		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers}
+		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig}
 }
 
 // saveLocal writes a composer's draft to disk, its files beside it, and
@@ -102,11 +114,14 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 	d := a.draftOf(cm)
 	d.Pending = pending
 	files := cm.files
+	images := cm.inlineImages()
 	dir := a.draftDir(cm.messageID)
 	go func() {
 		if done != nil {
 			defer close(done)
 		}
+		draftWrites.Lock()
+		defer draftWrites.Unlock()
 		err := os.MkdirAll(dir, 0o700)
 		for i, f := range files {
 			name := fmt.Sprintf("%d-%s", i, safeName(f.name))
@@ -114,6 +129,15 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 			path := filepath.Join(dir, name)
 			if _, serr := os.Stat(path); err == nil && serr != nil {
 				err = os.WriteFile(path, f.data, 0o600)
+			}
+		}
+		for _, img := range images {
+			sum := sha256.Sum256([]byte(img.cid))
+			name := "img-" + hex.EncodeToString(sum[:8])
+			d.Images = append(d.Images, draftImage{CID: img.cid, Name: img.name, Type: img.typ, File: name})
+			path := filepath.Join(dir, name)
+			if _, serr := os.Stat(path); err == nil && serr != nil {
+				err = os.WriteFile(path, img.data, 0o600)
 			}
 		}
 		var b []byte
@@ -271,6 +295,9 @@ func (a *App) messageOf(cm *composer, name, addr string) (mailout.Message, error
 	for _, f := range cm.files {
 		m.Attachments = append(m.Attachments, mailout.Attachment{Name: f.name, Type: f.typ, Data: f.data})
 	}
+	for _, img := range cm.inlineImages() {
+		m.Inline = append(m.Inline, mailout.Inline{ContentID: img.cid, Name: img.name, Type: img.typ, Data: img.data})
+	}
 	return m, nil
 }
 
@@ -295,6 +322,7 @@ func (a *App) editDraft(m store.Message) {
 				return
 			}
 			cm.seen = cm.state()
+			cm.body.Focus()
 			a.openComposer(cm)
 		})
 	}()
@@ -312,7 +340,16 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	}
 	cm := newComposer(m.Account)
 	cm.messageID, cm.to, cm.cc, cm.bcc, cm.subject = d.MessageID, d.To, d.Cc, d.Bcc, d.Subject
-	cm.doc.SetText(d.Body)
+	imgs := map[string]*inlineImage{}
+	for _, di := range d.Images {
+		data, err := os.ReadFile(filepath.Join(dir, di.File))
+		if err != nil {
+			return nil, err
+		}
+		imgs[di.CID] = &inlineImage{cid: di.CID, name: di.Name, typ: di.Type, data: data}
+	}
+	cm.doc.SetText(withImages(d.Body, imgs))
+	cm.sig = d.Signature
 	cm.quote, cm.inReplyTo, cm.refs, cm.answers = d.Quote, d.InReplyTo, d.References, d.Answers
 	cm.showCc, cm.showBcc = len(d.Cc) > 0, len(d.Bcc) > 0
 	for _, name := range d.Files {
@@ -353,11 +390,25 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 	}
 	cm.showCc = len(cm.cc) > 0
 	cm.inReplyTo, cm.refs = m.InReplyTo, m.References
+	imgs := map[string]*inlineImage{}
+	if e != nil {
+		for _, p := range m.Structure.Related {
+			if p.ContentID == "" || !strings.Contains(b.HTML, "cid:"+p.ContentID) {
+				continue
+			}
+			data, err := e.FetchPart(ctx, m, p)
+			if err != nil {
+				return nil, err
+			}
+			imgs[p.ContentID] = &inlineImage{cid: p.ContentID, name: p.Name, typ: p.Type, data: data}
+		}
+	}
 	if b.HTML != "" {
-		cm.doc.SetText(richtext.ParseHTML(b.HTML))
+		cm.doc.SetText(withImages(richtext.ParseHTML(b.HTML), imgs))
 	} else {
 		cm.doc.SetText(richtext.NewText(strings.TrimRight(b.Text, "\n")))
 	}
+	a.endsWithSignature(cm)
 	if e != nil {
 		for _, p := range m.Structure.Attachments {
 			data, err := e.FetchPart(ctx, m, p)
@@ -368,4 +419,30 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 		}
 	}
 	return cm, nil
+}
+
+// withImages shows in t, a text just read, the pictures of a draft, which
+// it refers to by their Content-IDs.
+func withImages(t richtext.Text, imgs map[string]*inlineImage) richtext.Text {
+	for _, r := range t.Runs(0, t.Len()) {
+		at := r.Attributes.Attachment
+		if at == nil {
+			continue
+		}
+		cid, ok := strings.CutPrefix(at.URL, "cid:")
+		img := imgs[cid]
+		if !ok || img == nil {
+			continue
+		}
+		shown, err := imageAttachment(img)
+		if err != nil {
+			continue
+		}
+		// The text was just read, so its attachments are no one else's.
+		at.Image, at.Data = shown.Image, img
+		if at.Width <= 0 || at.Height <= 0 {
+			at.Width, at.Height = shown.Width, shown.Height
+		}
+	}
+	return t
 }

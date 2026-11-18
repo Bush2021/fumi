@@ -59,6 +59,8 @@ type composer struct {
 	err         string
 	win         *mygo.Window
 	first, body ui.Handle // the field the composer starts in, and the editor
+	bar         formatBar
+	sig         string // the signature at the end of the text, as put there
 
 	messageID   string // the draft's and then the message's, without angle brackets
 	seen        string // the state of the composer last looked at
@@ -76,7 +78,8 @@ func newComposer(account string) *composer {
 
 // empty tells a composer with nothing the user put in it.
 func (cm *composer) empty() bool {
-	return len(cm.to)+len(cm.cc)+len(cm.bcc) == 0 && strings.TrimSpace(cm.doc.Text().PlainText()) == "" && len(cm.files) == 0
+	body := strings.TrimSuffix(cm.doc.Text().String(), cm.sig)
+	return len(cm.to)+len(cm.cc)+len(cm.bcc) == 0 && strings.TrimSpace(body) == "" && len(cm.files) == 0
 }
 
 // addressToken is how an address shows in an address field.
@@ -191,6 +194,7 @@ func (a *App) compose() {
 		return
 	}
 	cm := newComposer(account)
+	a.sign(cm)
 	cm.first.Focus()
 	a.openComposer(cm)
 }
@@ -212,6 +216,7 @@ func (a *App) reply(kind replyKind) {
 		a.openComposer(old)
 	}
 	cm := startFrom(acc, m, kind)
+	a.sign(cm)
 	cm.thread = r.thread
 	cm.quoting = true
 	if kind == forward {
@@ -318,7 +323,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 	root.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm) })
 	a.autosave(c, cm)
 	if files := root.DroppedFiles(); len(files) > 0 {
-		a.attachFiles(cm, files)
+		a.insertFiles(cm, files)
 	}
 	root.Children(func() {
 		if len(a.accounts.List) > 1 {
@@ -334,6 +339,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			ui.Field(c, "发件人", func() {
 				if ui.Select(c.Key("from"), &from, labels).Changed() {
 					cm.account = a.accounts.List[slices.Index(labels, from)].ID
+					a.resign(cm)
 				}
 			})
 		}
@@ -353,13 +359,24 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			a.addressField(c, cm, 2, "密送", &cm.bcc)
 		}
 		ui.TextInput(c.Key("subject"), &cm.subject).Placeholder("主题").Label("主题").FillWidth()
-		editor := richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{Label: "正文", Placeholder: "写点什么…"}).
-			FillWidth().Bind(&cm.body)
+		formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
+		svc := c.Services()
+		frame := editorFrame(c).FillWidth()
 		if inline {
-			editor.Height(240)
+			frame.Height(240)
 		} else {
-			editor.Grow(1).MinHeight(160)
+			frame.Grow(1).MinHeight(160)
 		}
+		frame.Children(func() {
+			richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{
+				Label: "正文", Placeholder: "写点什么…",
+				OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
+				OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+					return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, svc)
+				},
+				OnCommand: func(name string) bool { return name == "paste" && a.pasteInto(cm, svc) },
+			}).Fill().Bind(&cm.body)
+		})
 		a.quoteView(c, cm)
 		if len(cm.files) > 0 || cm.fetching > 0 {
 			ui.Row(c).Wrap().Gap(8).Children(func() {
@@ -508,10 +525,7 @@ func (a *App) pickFiles(cm *composer) {
 // attachFiles reads files into a composer, refusing what would make it too
 // large to send.
 func (a *App) attachFiles(cm *composer, paths []string) {
-	total := 0
-	for _, f := range cm.files {
-		total += len(f.data)
-	}
+	total := cm.size()
 	go func() {
 		var add []attachment
 		var errs []error
@@ -521,7 +535,7 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 				err = errors.New("文件夹不能作附件")
 			}
 			if err == nil && total+int(fi.Size()) > maxAttachments {
-				err = errors.New("附件加起来超过 25 MB，服务器多半不收")
+				err = errors.New("附件和图片加起来超过 25 MB，服务器多半不收")
 			}
 			var data []byte
 			if err == nil {

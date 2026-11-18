@@ -46,6 +46,8 @@ type Account struct {
 	Username string // to sign in with, often the address
 	IMAP     Server
 	SMTP     Server // where mail is sent, with the same user name and password
+	// Signature is the HTML the composer puts below what the user writes.
+	Signature string `json:",omitempty"`
 }
 
 // Label is how the sidebar names the account.
