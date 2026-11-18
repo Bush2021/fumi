@@ -81,6 +81,8 @@ type App struct {
 	openAtLogin bool
 	// showNotification shows a desktop notification; tests keep them.
 	showNotification func(mygo.NotificationOptions)
+	// askSavePath asks where to save a file; tests answer themselves.
+	askSavePath func(mygo.SaveDialogOptions) (string, error)
 
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.
@@ -142,6 +144,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
+		askSavePath:      mygo.Dialog.Save,
 	}
 	a.reader.init()
 	a.list.show(listSource{})

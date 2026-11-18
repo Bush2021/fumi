@@ -396,8 +396,19 @@ func (a *App) attachments(c *ui.Context, m store.Message) {
 					kit.Muted(c, size(p.Size))
 				})
 			})
+			btn.ContextMenu(func(menu *ui.Menu) {
+				if menu.Item("打开").Chosen() {
+					a.openAttachment(m, p, key, name)
+				}
+				if menu.Item("另存为…").Chosen() {
+					a.saveAttachment(m, p, key, name)
+				}
+			})
 			if btn.Clicked() {
 				a.openAttachment(m, p, key, name)
+			}
+			if kit.IconButton(c.Key(key+"/save"), "save", iconDownload, "另存为 "+name, "另存为…").Disabled(r.getting[key]).Clicked() {
+				a.saveAttachment(m, p, key, name)
 			}
 		}
 	})
@@ -432,6 +443,37 @@ func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string)
 			if err != nil {
 				a.notice = "附件没能打开：" + errorText(err)
 			}
+		})
+	}()
+}
+
+// saveAttachment asks where to keep an attachment, then fetches it there.
+func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string) {
+	r := &a.reader
+	e := a.engine(m.Account)
+	if e == nil {
+		return
+	}
+	parent := a.win
+	go func() {
+		path, err := a.askSavePath(mygo.SaveDialogOptions{Parent: parent, Title: "保存附件", DefaultPath: safeName(name)})
+		if err != nil || path == "" {
+			return
+		}
+		a.update(func() { r.getting[key] = true })
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		data, err := e.FetchPart(ctx, m, p)
+		if err == nil {
+			err = os.WriteFile(path, data, 0o644)
+		}
+		a.update(func() {
+			delete(r.getting, key)
+			if err != nil {
+				a.notice = "附件没能保存：" + errorText(err)
+				return
+			}
+			a.toasts = append(a.toasts, ui.Toast{Title: "已保存到 " + path, Type: "success"})
 		})
 	}()
 }
