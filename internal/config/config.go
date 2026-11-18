@@ -37,6 +37,7 @@ type Account struct {
 	Email    string
 	Username string // to sign in with, often the address
 	IMAP     Server
+	SMTP     Server // where mail is sent, with the same user name and password
 }
 
 // Label is how the sidebar names the account.

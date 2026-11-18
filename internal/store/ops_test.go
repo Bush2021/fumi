@@ -5,6 +5,36 @@ import (
 	"time"
 )
 
+func TestContacts(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Sent", Role: RoleSent}})
+	inbox, sent := boxes[0].ID, boxes[1].ID
+	if boxes[0].Role != RoleInbox {
+		inbox, sent = sent, inbox
+	}
+	s.AddMessages([]Message{
+		{Account: "a", Mailbox: inbox, UID: 1, MessageID: "1", From: Address{"Lin Xiao", "lin@x.com"}},
+		{Account: "a", Mailbox: inbox, UID: 2, MessageID: "2", From: Address{"Lina", "lina@x.com"}},
+		{Account: "a", Mailbox: inbox, UID: 3, MessageID: "3", From: Address{"Lina", "lina@x.com"}},
+		{Account: "a", Mailbox: inbox, UID: 4, MessageID: "4", From: Address{"", "noreply@lin.com"}},
+		{Account: "a", Mailbox: sent, UID: 1, MessageID: "5", From: Address{"Me", "me@x.com"},
+			Recipients: Recipients{To: []Address{{"林晓", "lin@x.com"}}}},
+	})
+	got, err := s.Contacts("a", "lin", 5, "me@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Addr != "lin@x.com" || got[0].Name != "林晓" || got[1].Addr != "lina@x.com" {
+		t.Errorf("contacts %+v", got)
+	}
+	if got, _ := s.Contacts("a", "林", 5); len(got) != 1 {
+		t.Errorf("by name %+v", got)
+	}
+	if got, _ := s.Contacts("a", "me", 5, "me@x.com"); len(got) != 0 {
+		t.Errorf("own %+v", got)
+	}
+}
+
 func TestOps(t *testing.T) {
 	s := open(t)
 	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Archive", Role: RoleArchive}})

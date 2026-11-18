@@ -1,6 +1,6 @@
-// Package discover finds the IMAP server of an address: from the domain's
-// DNS SRV records (RFC 6186), from Thunderbird's database of providers, or
-// at the names servers usually have.
+// Package discover finds the IMAP and SMTP servers of an address: from the
+// domain's DNS SRV records (RFC 6186, RFC 8314), from Thunderbird's database
+// of providers, or at the names servers usually have.
 package discover
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 // ErrNotFound is an address whose server none of the ways found.
-var ErrNotFound = errors.New("no IMAP server found for the address")
+var ErrNotFound = errors.New("no server found for the address")
 
 // IMAP finds the IMAP server of an address. client makes the request to
 // Thunderbird's database, which tells it the address's domain.
@@ -36,7 +36,7 @@ func IMAP(ctx context.Context, email string, client *http.Client) (config.Server
 			return config.Server{Host: strings.TrimSuffix(addrs[0].Target, "."), Port: int(addrs[0].Port), Security: srv.security}, nil
 		}
 	}
-	if s, err := ispdb(ctx, domain, client); err == nil {
+	if s, err := ispdb(ctx, domain, client, "imap"); err == nil {
 		return s, nil
 	}
 	for _, host := range []string{"imap." + domain, "mail." + domain, domain} {
@@ -49,16 +49,61 @@ func IMAP(ctx context.Context, email string, client *http.Client) (config.Server
 	return config.Server{}, ErrNotFound
 }
 
-type clientConfig struct {
-	Servers []struct {
-		Type       string `xml:"type,attr"`
-		Hostname   string `xml:"hostname"`
-		Port       int    `xml:"port"`
-		SocketType string `xml:"socketType"`
-	} `xml:"emailProvider>incomingServer"`
+// SMTP finds the server to send the mail of an address through, for an
+// account whose IMAP server is imap: a self-hosted server usually takes
+// both.
+func SMTP(ctx context.Context, email string, imap config.Server, client *http.Client) (config.Server, error) {
+	domain := config.Domain(email)
+	if domain == "" {
+		return config.Server{}, ErrNotFound
+	}
+	var r net.Resolver
+	for _, srv := range []struct {
+		service  string
+		security config.Security
+	}{{"submissions", config.TLS}, {"submission", config.StartTLS}} {
+		_, addrs, err := r.LookupSRV(ctx, srv.service, "tcp", domain)
+		if err == nil && len(addrs) > 0 && addrs[0].Target != "." {
+			return config.Server{Host: strings.TrimSuffix(addrs[0].Target, "."), Port: int(addrs[0].Port), Security: srv.security}, nil
+		}
+	}
+	if s, err := ispdb(ctx, domain, client, "smtp"); err == nil {
+		return s, nil
+	}
+	hosts := []string{"smtp." + domain, "mail." + domain, domain}
+	if imap.Host != "" {
+		hosts = append([]string{imap.Host}, hosts...)
+	}
+	for _, host := range hosts {
+		for _, p := range []struct {
+			port     int
+			security config.Security
+		}{{465, config.TLS}, {587, config.StartTLS}} {
+			d := net.Dialer{Timeout: 4 * time.Second}
+			if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(p.port))); err == nil {
+				c.Close()
+				return config.Server{Host: host, Port: p.port, Security: p.security}, nil
+			}
+		}
+	}
+	return config.Server{}, ErrNotFound
 }
 
-func ispdb(ctx context.Context, domain string, client *http.Client) (config.Server, error) {
+type server struct {
+	Type       string `xml:"type,attr"`
+	Hostname   string `xml:"hostname"`
+	Port       int    `xml:"port"`
+	SocketType string `xml:"socketType"`
+}
+
+type clientConfig struct {
+	Incoming []server `xml:"emailProvider>incomingServer"`
+	Outgoing []server `xml:"emailProvider>outgoingServer"`
+}
+
+// ispdb asks Thunderbird's database for a domain's server of a protocol,
+// "imap" or "smtp".
+func ispdb(ctx context.Context, domain string, client *http.Client, protocol string) (config.Server, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://autoconfig.thunderbird.net/v1.1/"+domain, nil)
@@ -77,8 +122,8 @@ func ispdb(ctx context.Context, domain string, client *http.Client) (config.Serv
 	if err := xml.NewDecoder(resp.Body).Decode(&cfg); err != nil {
 		return config.Server{}, err
 	}
-	for _, s := range cfg.Servers {
-		if s.Type != "imap" {
+	for _, s := range append(cfg.Incoming, cfg.Outgoing...) {
+		if s.Type != protocol {
 			continue
 		}
 		sec := config.TLS

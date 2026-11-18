@@ -1,0 +1,183 @@
+package mailout
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/emersion/go-message/mail"
+	"github.com/emersion/go-sasl"
+	"github.com/emersion/go-smtp"
+
+	"github.com/Bush2021/fumi/internal/config"
+)
+
+func TestBuild(t *testing.T) {
+	m := Message{
+		From:        &mail.Address{Name: "Kaede", Address: "me@kaede.dev"},
+		To:          []*mail.Address{{Name: "林晓", Address: "lin@example.com"}},
+		Bcc:         []*mail.Address{{Address: "boss@example.com"}},
+		Subject:     ReplySubject("本周周报"),
+		Text:        "收到。",
+		HTML:        "<p>收到。</p>",
+		Quote:       Quote{Intro: "林晓 wrote:", Text: "好的\n> 更早的", HTML: "<html><head><style>p{color:red}</style></head><body><p>好的</p><script>x()</script></body></html>"},
+		InReplyTo:   "w3@x",
+		References:  []string{"w1@x", "w3@x"},
+		Attachments: []Attachment{{Name: "报告.pdf", Type: "application/pdf", Data: []byte("%PDF")}},
+	}
+	raw, id, err := Build(m, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(id, "@kaede.dev") {
+		t.Errorf("id %q", id)
+	}
+	r, err := mail.CreateReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.Header.Subject(); s != "Re: 本周周报" {
+		t.Errorf("subject %q", s)
+	}
+	if r.Header.Get("Bcc") != "" {
+		t.Error("Bcc in the message sent")
+	}
+	if refs, _ := r.Header.MsgIDList("References"); len(refs) != 2 {
+		t.Errorf("references %v", refs)
+	}
+	var text, html, att string
+	for {
+		p, err := r.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(p.Body)
+		switch h := p.Header.(type) {
+		case *mail.InlineHeader:
+			ct, _, _ := h.ContentType()
+			if ct == "text/plain" {
+				text = string(b)
+			} else {
+				html = string(b)
+			}
+		case *mail.AttachmentHeader:
+			att, _ = h.Filename()
+		}
+	}
+	if text = strings.ReplaceAll(text, "\r\n", "\n"); !strings.Contains(text, "收到。\n\n林晓 wrote:\n> 好的\n>> 更早的") {
+		t.Errorf("text %q", text)
+	}
+	if !strings.Contains(html, "<blockquote") || !strings.Contains(html, "<p>好的</p>") || strings.Contains(html, "x()") || !strings.Contains(html, "color:red") {
+		t.Errorf("html %q", html)
+	}
+	if att != "报告.pdf" {
+		t.Errorf("attachment %q", att)
+	}
+	withBcc, _, _ := Build(m, true)
+	if !bytes.Contains(withBcc, []byte("boss@example.com")) {
+		t.Error("no Bcc in the copy kept")
+	}
+	if got := m.Recipients(); len(got) != 2 {
+		t.Errorf("recipients %v", got)
+	}
+}
+
+type backend struct{ got chan []string }
+
+func (b backend) NewSession(*smtp.Conn) (smtp.Session, error) { return &session{b: b}, nil }
+
+type session struct {
+	b    backend
+	user bool
+	rcpt []string
+}
+
+func (s *session) AuthMechanisms() []string { return []string{sasl.Plain} }
+func (s *session) Auth(string) (sasl.Server, error) {
+	return sasl.NewPlainServer(func(_, user, pass string) error {
+		if user != "me" || pass != "pw" {
+			return &smtp.SMTPError{Code: 535, Message: "authentication failed"}
+		}
+		s.user = true
+		return nil
+	}), nil
+}
+func (s *session) Mail(string, *smtp.MailOptions) error { return nil }
+func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
+	if strings.HasPrefix(to, "nobody@") {
+		return &smtp.SMTPError{Code: 550, Message: "no such user"}
+	}
+	s.rcpt = append(s.rcpt, to)
+	return nil
+}
+func (s *session) Data(r io.Reader) error {
+	if !s.user {
+		return &smtp.SMTPError{Code: 530, Message: "sign in first"}
+	}
+	io.Copy(io.Discard, r)
+	s.b.got <- s.rcpt
+	return nil
+}
+func (s *session) Reset()        {}
+func (s *session) Logout() error { return nil }
+
+func TestSend(t *testing.T) {
+	be := backend{got: make(chan []string, 1)}
+	srv := smtp.NewServer(be)
+	srv.AllowInsecureAuth = true
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ln)
+	defer srv.Close()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	p, _ := strconv.Atoi(port)
+	s := config.Server{Host: host, Port: p, Security: config.Plain}
+	ctx := context.Background()
+	if err := Test(ctx, s, "me", "wrong"); !errors.Is(err, ErrAuth) || !Permanent(err) {
+		t.Errorf("wrong password: %v", err)
+	}
+	if err := Send(ctx, s, "me", "pw", "me@x", []string{"a@x", "b@x"}, []byte("Subject: hi\r\n\r\nhi\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-be.got; len(got) != 2 {
+		t.Errorf("rcpt %v", got)
+	}
+	err = Send(ctx, s, "me", "pw", "me@x", []string{"nobody@x"}, []byte("Subject: hi\r\n\r\nhi\r\n"))
+	if !Permanent(err) {
+		t.Errorf("refused recipient: %v", err)
+	}
+}
+
+func TestOutbox(t *testing.T) {
+	o, err := OpenOutbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := o.Add(Item{Account: "a", Subject: "hi"}, []byte("raw"), []byte("copy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	it.Sent = true
+	o.Save(it)
+	items, _ := o.List()
+	if len(items) != 1 || !items[0].Sent {
+		t.Fatalf("items %+v", items)
+	}
+	if c, _ := o.Copy(it.ID); string(c) != "copy" {
+		t.Errorf("copy %q", c)
+	}
+	o.Remove(it.ID)
+	if items, _ := o.List(); len(items) != 0 {
+		t.Errorf("items %+v", items)
+	}
+}

@@ -131,6 +131,49 @@ func TestEngineMakesOps(t *testing.T) {
 	until(t, st, func() bool { _, left := st.NextOp("a"); return !left })
 }
 
+func TestEngineAppends(t *testing.T) {
+	srv := serve(t)
+	srv.user.Create("Drafts", nil)
+	e, st, boxes := run(t, srv)
+	ctx := context.Background()
+	if _, err := e.Append(ctx, store.RoleSent, []byte(later), imap.FlagSeen); err != nil {
+		t.Fatal(err)
+	}
+	until(t, st, func() bool { return len(targets(t, st, boxes["Sent"])) == 1 })
+	draft := func(body string) []byte {
+		return []byte(crlf("From: me@example.com\nSubject: Draft\nMessage-ID: <d@example.com>\n\n" + body + "\n"))
+	}
+	first, err := e.Append(ctx, store.RoleDrafts, draft("one"), imap.FlagDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.Append(ctx, store.RoleDrafts, draft("two"), imap.FlagDraft)
+	if err != nil || first == 0 || second == first {
+		t.Fatalf("uids %d %d %v", first, second, err)
+	}
+	if err := e.DiscardDrafts(ctx, "<d@example.com>", second); err != nil {
+		t.Fatal(err)
+	}
+	left := look(t, srv, "Drafts")
+	if _, ok := left[second]; len(left) != 1 || !ok {
+		t.Errorf("drafts %v", left)
+	}
+	if err := e.DiscardDrafts(ctx, "<d@example.com>", 0); err != nil {
+		t.Fatal(err)
+	}
+	if left := look(t, srv, "Drafts"); len(left) != 0 {
+		t.Errorf("drafts %v", left)
+	}
+	// What the engine fetches for the user still reads after a draft's
+	// mailbox was selected to write.
+	until(t, st, func() bool { return len(targets(t, st, boxes["Sent"])) == 1 })
+	sent := targets(t, st, boxes["Sent"])
+	m, _, _ := st.Message(sent[0].ID)
+	if err := e.FetchBody(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A server without MOVE and UIDPLUS gets a copy, and the original marked
 // deleted, which the cache hides; no EXPUNGE takes what others marked.
 func TestEngineMovesWithoutMove(t *testing.T) {

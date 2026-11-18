@@ -1,0 +1,284 @@
+// Package mailout makes and sends the user's mail: the MIME message of
+// what the composer holds, the SMTP submission, and the outbox that keeps
+// what is not sent yet across restarts.
+package mailout
+
+import (
+	"bytes"
+	"html"
+	"io"
+	"mime"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-message/mail"
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// Message is a mail to send.
+type Message struct {
+	From        *mail.Address
+	To, Cc, Bcc []*mail.Address
+	Subject     string
+	Text, HTML  string // what the user wrote
+	Quote       Quote  // the message replied to or forwarded, after it
+	InReplyTo   string // without angle brackets
+	References  []string
+	Attachments []Attachment
+	MessageID   string // made by Build when empty
+	Date        time.Time
+}
+
+// Attachment is a file sent with a message.
+type Attachment struct {
+	Name, Type string
+	Data       []byte
+}
+
+// Quote is the message a reply quotes or a forward carries, as it is
+// appended below what the user wrote: never edited, so that its HTML goes
+// out as it came.
+type Quote struct {
+	Intro      string // "On …, Ada wrote:", or the forward's header
+	Text, HTML string // the original's bodies; HTML may be empty
+	Forward    bool   // shown as is rather than as a quotation
+}
+
+// Recipients are the addresses a message goes to, Bcc included.
+func (m Message) Recipients() []string {
+	var out []string
+	for _, l := range [][]*mail.Address{m.To, m.Cc, m.Bcc} {
+		for _, a := range l {
+			out = append(out, a.Address)
+		}
+	}
+	return out
+}
+
+// Build writes the message as MIME: multipart/alternative of plain text
+// and HTML, in multipart/mixed when it has attachments. The Bcc header is
+// written only with bcc, for the copy kept in the Sent mailbox. It returns
+// the message and its Message-ID.
+func Build(m Message, bcc bool) ([]byte, string, error) {
+	var h mail.Header
+	if m.Date.IsZero() {
+		m.Date = time.Now()
+	}
+	h.SetDate(m.Date)
+	h.SetAddressList("From", []*mail.Address{m.From})
+	h.SetAddressList("To", m.To)
+	if len(m.Cc) > 0 {
+		h.SetAddressList("Cc", m.Cc)
+	}
+	if bcc && len(m.Bcc) > 0 {
+		h.SetAddressList("Bcc", m.Bcc)
+	}
+	h.SetSubject(m.Subject)
+	if m.MessageID == "" {
+		_, host, _ := strings.Cut(m.From.Address, "@")
+		if err := h.GenerateMessageIDWithHostname(host); err != nil {
+			return nil, "", err
+		}
+		m.MessageID, _ = h.MessageID()
+	} else {
+		h.SetMessageID(m.MessageID)
+	}
+	if m.InReplyTo != "" {
+		h.SetMsgIDList("In-Reply-To", []string{m.InReplyTo})
+	}
+	if len(m.References) > 0 {
+		h.SetMsgIDList("References", m.References)
+	}
+	h.Set("User-Agent", "Fumi")
+
+	text, htmlBody := bodies(m)
+	var buf bytes.Buffer
+	if len(m.Attachments) == 0 {
+		h.Set("MIME-Version", "1.0")
+		w, err := mail.CreateInlineWriter(&buf, h)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := alternatives(w, text, htmlBody); err != nil {
+			return nil, "", err
+		}
+		if err := w.Close(); err != nil {
+			return nil, "", err
+		}
+		return buf.Bytes(), m.MessageID, nil
+	}
+	w, err := mail.CreateWriter(&buf, h)
+	if err != nil {
+		return nil, "", err
+	}
+	iw, err := w.CreateInline()
+	if err != nil {
+		return nil, "", err
+	}
+	if err := alternatives(iw, text, htmlBody); err != nil {
+		return nil, "", err
+	}
+	if err := iw.Close(); err != nil {
+		return nil, "", err
+	}
+	for _, a := range m.Attachments {
+		var ah mail.AttachmentHeader
+		typ := a.Type
+		if typ == "" {
+			typ = "application/octet-stream"
+		}
+		ah.SetContentType(typ, nil)
+		ah.SetFilename(a.Name)
+		aw, err := w.CreateAttachment(ah)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := aw.Write(a.Data); err != nil {
+			return nil, "", err
+		}
+		if err := aw.Close(); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), m.MessageID, nil
+}
+
+func alternatives(w *mail.InlineWriter, text, htmlBody string) error {
+	for _, p := range []struct{ typ, body string }{{"text/plain", text}, {"text/html", htmlBody}} {
+		var ih mail.InlineHeader
+		ih.SetContentType(p.typ, map[string]string{"charset": "utf-8"})
+		pw, err := w.CreatePart(ih)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(pw, p.body); err != nil {
+			return err
+		}
+		if err := pw.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bodies are the message's plain text and HTML, with the quote after what
+// the user wrote.
+func bodies(m Message) (string, string) {
+	var text strings.Builder
+	text.WriteString(strings.TrimRight(m.Text, "\n") + "\n")
+	body := m.HTML
+	q := m.Quote
+	if q.Intro != "" || q.Text != "" || q.HTML != "" {
+		text.WriteString("\n" + q.Intro + "\n")
+		original := strings.TrimRight(q.Text, "\n")
+		if q.Forward {
+			text.WriteString("\n" + original + "\n")
+		} else {
+			for line := range strings.SplitSeq(original, "\n") {
+				if strings.HasPrefix(line, ">") {
+					text.WriteString(">" + line + "\n")
+				} else {
+					text.WriteString("> " + line + "\n")
+				}
+			}
+		}
+		inner := bodyOf(q.HTML)
+		if inner == "" {
+			inner = "<div style=\"white-space:pre-wrap\">" + html.EscapeString(original) + "</div>"
+		}
+		body += "<br><div class=\"fumi-quote\"><div>" + html.EscapeString(q.Intro) + "</div>"
+		if q.Forward {
+			body += inner + "</div>"
+		} else {
+			body += "<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">" + inner + "</blockquote></div>"
+		}
+	}
+	return text.String(), "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>" + body + "</body></html>"
+}
+
+// bodyOf returns what the body of an HTML document holds, without its
+// scripts, to put inside another.
+func bodyOf(src string) string {
+	if strings.TrimSpace(src) == "" {
+		return ""
+	}
+	doc, err := xhtml.Parse(strings.NewReader(src))
+	if err != nil {
+		return ""
+	}
+	var body *xhtml.Node
+	var styles []*xhtml.Node
+	var walk func(n *xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			switch c.DataAtom {
+			case atom.Script:
+				n.RemoveChild(c)
+			case atom.Body:
+				body = c
+				walk(c)
+			case atom.Style:
+				// A newsletter's styles live in its head.
+				if n.DataAtom == atom.Head {
+					styles = append(styles, c)
+				}
+			default:
+				walk(c)
+			}
+			c = next
+		}
+	}
+	walk(doc)
+	if body == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, s := range styles {
+		xhtml.Render(&b, s)
+	}
+	for c := body.FirstChild; c != nil; c = c.NextSibling {
+		xhtml.Render(&b, c)
+	}
+	return b.String()
+}
+
+// ReplySubject is the subject of a reply to a message of subject s.
+func ReplySubject(s string) string {
+	if hasPrefix(s, "re:", "回复:", "回复：", "答复:", "答复：") {
+		return s
+	}
+	return "Re: " + s
+}
+
+// ForwardSubject is the subject of a forward of a message of subject s.
+func ForwardSubject(s string) string {
+	if hasPrefix(s, "fwd:", "fw:", "转发:", "转发：") {
+		return s
+	}
+	return "Fwd: " + s
+}
+
+func hasPrefix(s string, prefixes ...string) bool {
+	l := strings.ToLower(strings.TrimSpace(s))
+	for _, p := range prefixes {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// TypeOf guesses the media type of a file by its name.
+func TypeOf(name string) string {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		if t := mime.TypeByExtension(strings.ToLower(name[i:])); t != "" {
+			return t
+		}
+	}
+	return "application/octet-stream"
+}
