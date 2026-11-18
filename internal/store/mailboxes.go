@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ncruces/go-sqlite3"
@@ -111,6 +112,47 @@ func (s *Store) Mailboxes(account string) ([]Mailbox, error) {
 		})
 	})
 	return list, err
+}
+
+// RenameMailbox renames a mailbox of the cache and the mailboxes inside
+// it, as the server did, so that their messages stay.
+func (s *Store) RenameMailbox(account, old, name string) error {
+	var delim string
+	err := s.tx(func(c *conn) error {
+		if err := c.queryLocked("SELECT delim FROM mailboxes WHERE account = ? AND name = ?", []any{account, old},
+			func(st *sqlite3.Stmt) { delim = st.ColumnText(0) }); err != nil {
+			return err
+		}
+		if err := c.exec("UPDATE mailboxes SET name = ? WHERE account = ? AND name = ?", name, account, old); err != nil {
+			return err
+		}
+		if delim == "" {
+			return nil
+		}
+		prefix := old + delim
+		return c.exec("UPDATE mailboxes SET name = ? || substr(name, ?) WHERE account = ? AND substr(name, 1, ?) = ?",
+			name+delim, len(prefix)+1, account, len(prefix), prefix)
+	})
+	if err == nil {
+		s.changed(Change{Account: account})
+	}
+	return err
+}
+
+// Inside returns the mailboxes inside a mailbox of an account, at any
+// depth, the deepest first.
+func Inside(boxes []Mailbox, b Mailbox) []Mailbox {
+	var out []Mailbox
+	if b.Delim == "" {
+		return nil
+	}
+	for _, x := range boxes {
+		if strings.HasPrefix(x.Name, b.Name+b.Delim) {
+			out = append(out, x)
+		}
+	}
+	slices.SortFunc(out, func(x, y Mailbox) int { return y.Depth() - x.Depth() })
+	return out
 }
 
 // SetMailboxState keeps where a mailbox's sync got to.

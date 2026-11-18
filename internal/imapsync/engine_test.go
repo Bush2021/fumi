@@ -258,3 +258,54 @@ func atoi(s string) int {
 	}
 	return n
 }
+
+func TestEngineFolders(t *testing.T) {
+	srv := serve(t)
+	srv.user.Create("Projects", nil)
+	srv.user.Create("Projects/Fumi", nil)
+	srv.add(t, "Projects/Fumi", later)
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	host, port, _ := net.SplitHostPort(srv.addr)
+	acc := config.Account{ID: "a", Username: "me", IMAP: config.Server{Host: host, Port: atoi(port), Security: config.Plain}}
+	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	named := func(name string) (store.Mailbox, bool) {
+		boxes, _ := st.Mailboxes("a")
+		for _, b := range boxes {
+			if b.Name == name {
+				return b, true
+			}
+		}
+		return store.Mailbox{}, false
+	}
+	has := func(name string) bool { _, ok := named(name); return ok }
+	until(t, st, func() bool { b, ok := named("Projects/Fumi"); u, _ := st.UIDs(b.ID); return ok && len(u) == 1 })
+	proj, ok := named("Projects")
+	if !ok {
+		t.Fatal("no Projects")
+	}
+	if err := e.CreateMailbox(context.Background(), proj.ID, "Old"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, st, func() bool { return has("Projects/Old") })
+	fumi, _ := named("Projects/Fumi")
+	if err := e.RenameMailbox(context.Background(), fumi.ID, "Design"); err != nil {
+		t.Fatal(err)
+	}
+	// The cache renames at once, keeping the messages.
+	b, ok := named("Projects/Design")
+	if u, _ := st.UIDs(b.ID); !ok || len(u) != 1 {
+		t.Fatalf("renamed %v %v", ok, u)
+	}
+	if err := e.DeleteMailbox(context.Background(), proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	until(t, st, func() bool { return !has("Projects") && !has("Projects/Design") && !has("Projects/Old") })
+}

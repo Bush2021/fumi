@@ -107,6 +107,10 @@ func (a *App) commands() []command {
 		u := a.undo
 		out = append(out, command{label: "撤销", words: "undo chexiao", key: "Z", icon: iconUndo, run: func() { a.takeBack(u) }})
 	}
+	if account := a.list.account; account != "" {
+		out = append(out, command{label: "新建文件夹", words: "new folder label xinjian wenjianjia biaoqian", icon: iconFolderPlus,
+			run: func() { a.newFolder(account, 0) }})
+	}
 	out = append(out, command{label: "搜索邮件", words: "search find sousuo", key: "/", icon: iconSearch,
 		run: func() { a.searchField.Focus() }})
 	for _, acc := range a.accounts.List {

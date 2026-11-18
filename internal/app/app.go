@@ -72,6 +72,8 @@ type App struct {
 	sigForm   signatureForm
 	idForm    identityForm
 	unsub     unsubscription
+	folder    folderForm
+	dropping  folderDeletion
 	signing   string // the account signing in again
 
 	notifyKick chan struct{}

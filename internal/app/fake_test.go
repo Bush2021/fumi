@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -15,6 +16,7 @@ type fakeEngine struct {
 	parts map[string][]byte // by part name
 	sent  [][]byte
 	kicks int
+	boxes []string // what it was asked to do to mailboxes
 }
 
 var _ backend.Engine = (*fakeEngine)(nil)
@@ -47,3 +49,19 @@ func (f *fakeEngine) Send(_ context.Context, _ string, _ []string, raw, _ []byte
 	return nil
 }
 func (f *fakeEngine) KeepSent(context.Context, []byte) error { return nil }
+func (f *fakeEngine) CreateMailbox(_ context.Context, parent int64, name string) error {
+	return f.did(fmt.Sprint("create ", parent, " ", name))
+}
+func (f *fakeEngine) RenameMailbox(_ context.Context, id int64, name string) error {
+	return f.did(fmt.Sprint("rename ", id, " ", name))
+}
+func (f *fakeEngine) DeleteMailbox(_ context.Context, id int64) error {
+	return f.did(fmt.Sprint("delete ", id))
+}
+
+func (f *fakeEngine) did(s string) error {
+	f.mu.Lock()
+	f.boxes = append(f.boxes, s)
+	f.mu.Unlock()
+	return nil
+}

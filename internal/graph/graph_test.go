@@ -121,6 +121,31 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	q := r.URL.Query()
 	switch {
+	case r.Method == "POST" && (path == "/me/mailFolders" || len(parts) == 4 && parts[3] == "childFolders"):
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		f.next++
+		rec := folderRec{id: fmt.Sprintf("F-%d", f.next), name: body["displayName"]}
+		if len(parts) == 4 {
+			rec.parent = parts[2]
+		}
+		f.folders = append(f.folders, rec)
+		f.json(w, f.folderJSON(rec))
+	case (r.Method == "PATCH" || r.Method == "DELETE") && len(parts) == 3 && parts[1] == "mailFolders":
+		i := slices.IndexFunc(f.folders, func(c folderRec) bool { return c.id == parts[2] })
+		if i < 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Method == "PATCH" {
+			var body map[string]string
+			json.NewDecoder(r.Body).Decode(&body)
+			f.folders[i].name = body["displayName"]
+			f.json(w, f.folderJSON(f.folders[i]))
+			return
+		}
+		f.folders[i].parent = "F-del"
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == "GET" && path == "/me/mailFolders":
 		var out []any
 		for _, c := range f.folders {
@@ -471,4 +496,33 @@ func TestDraftEditedElsewhere(t *testing.T) {
 	if len(ms) != 1 || ms[0].Subject != "Plan v2" || ms[0].HasBody {
 		t.Errorf("draft after the edit %+v", ms)
 	}
+}
+
+func TestFolders(t *testing.T) {
+	f := newFake(t)
+	f.add("F-fumi", "Design", "mio@example.com", "c3", time.Hour)
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CreateMailbox(ctx, box(t, st, "Projects").ID, "Old"); err != nil {
+		t.Fatal(err)
+	}
+	box(t, st, "Projects/Old")
+	if err := e.CreateMailbox(ctx, 0, "Travel"); err != nil {
+		t.Fatal(err)
+	}
+	box(t, st, "Travel")
+	if err := e.RenameMailbox(ctx, box(t, st, "Projects").ID, "Work"); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, st, box(t, st, "Work/Fumi")); !slices.Equal(got, []string{"Design"}) {
+		t.Errorf("renamed %v", got)
+	}
+	// Deleted, Outlook keeps it in Deleted Items.
+	if err := e.DeleteMailbox(ctx, box(t, st, "Travel").ID); err != nil {
+		t.Fatal(err)
+	}
+	box(t, st, "Deleted Items/Travel")
 }

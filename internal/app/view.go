@@ -26,6 +26,8 @@ func (a *App) view(c *ui.Context) {
 	a.signatureDialog(c)
 	a.identityDialog(c)
 	a.unsubscribeDialog(c)
+	a.folderDialog(c)
+	a.folderDeletionDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
 	if a.notice != "" {
@@ -126,6 +128,7 @@ func (a *App) sidebar(c *ui.Context) {
 					}
 					item := kit.NavItem(c.Key(id), id, icon, mailboxName(b), a.nav == id, badge)
 					item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, b, &menuRun) })
+					a.dropTarget(c, item, b)
 					if b.Role == "" && b.Depth() > 0 {
 						item.PaddingStart(float32(12 * b.Depth()))
 					}
@@ -144,13 +147,6 @@ func (a *App) sidebar(c *ui.Context) {
 		menuRun()
 	}
 	a.statusFoot(c)
-}
-
-// mailboxMenu is the context menu of a mailbox in the sidebar.
-func (a *App) mailboxMenu(m *ui.Menu, b store.Mailbox, run *func()) {
-	if m.Item("全部标为已读").Disabled(b.Unread == 0 && b.Role != store.RoleInbox).Chosen() {
-		*run = func() { a.markMailboxRead(b) }
-	}
 }
 
 // statusFoot says at the sidebar's foot what the engines are doing.
@@ -287,6 +283,13 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	l.state.Selected = &l.chosen
 	l.state.Selection = &l.picks
 	l.state.Label = func(i int) string { return l.rows[l.threads[i]].Subject }
+	l.state.DragRows = func(rows []int) any {
+		d := threadDrag{}
+		for _, i := range rows {
+			d.threads = append(d.threads, l.threads[i])
+		}
+		return d
+	}
 	var need []int
 	var menuRun func()
 	now := time.Now()

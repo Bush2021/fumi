@@ -67,6 +67,14 @@ type Engine interface {
 	// KeepSent keeps the copy of a message sent in the Sent mailbox, where
 	// the server does not by itself.
 	KeepSent(ctx context.Context, copy []byte) error
+	// CreateMailbox makes a mailbox named name, inside the mailbox parent,
+	// or at the top with parent 0.
+	CreateMailbox(ctx context.Context, parent int64, name string) error
+	// RenameMailbox gives a mailbox another name in the same place, its
+	// mailboxes with it.
+	RenameMailbox(ctx context.Context, id int64, name string) error
+	// DeleteMailbox deletes a mailbox and the mailboxes inside it.
+	DeleteMailbox(ctx context.Context, id int64) error
 }
 
 // Permanent tells a failure to send that trying again does not mend.

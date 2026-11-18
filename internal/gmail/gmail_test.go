@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -49,11 +50,12 @@ type fake struct {
 	drafts  map[string]string // draft ID -> message ID
 	sent    []string
 	units   int
-	bare    bool // history records without the messages' labels
+	bare    bool              // history records without the messages' labels
+	labels  map[string]string // the user's, by ID
 }
 
 func newFake(t *testing.T) *fake {
-	f := &fake{t: t, msgs: map[string]*gmsg{}, drafts: map[string]string{}, hid: 100}
+	f := &fake{t: t, msgs: map[string]*gmsg{}, drafts: map[string]string{}, hid: 100, labels: map[string]string{"Label_7": "Projects/Fumi"}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -122,6 +124,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		Add     []string `json:"addLabelIds"`
 		Remove  []string `json:"removeLabelIds"`
 		Raw     string   `json:"raw"`
+		Name    string   `json:"name"`
 		Message struct {
 			Raw string `json:"raw"`
 		} `json:"message"`
@@ -130,13 +133,35 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
 	}
 	switch {
-	case path == "/labels":
+	case r.Method == "GET" && path == "/labels":
 		var out []any
 		for _, id := range []string{"INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "STARRED", "UNREAD", "IMPORTANT", "CATEGORY_PROMOTIONS"} {
 			out = append(out, map[string]string{"id": id, "name": id, "type": "system"})
 		}
-		out = append(out, map[string]string{"id": "Label_7", "name": "Projects/Fumi", "type": "user"})
+		for id, name := range f.labels {
+			out = append(out, map[string]string{"id": id, "name": name, "type": "user"})
+		}
 		f.json(w, map[string]any{"labels": out})
+	case r.Method == "POST" && path == "/labels":
+		f.next++
+		id := fmt.Sprintf("Label_%d", 100+f.next)
+		f.labels[id] = body.Name
+		f.json(w, map[string]string{"id": id, "name": body.Name})
+	case len(parts) == 2 && parts[0] == "labels":
+		if _, ok := f.labels[parts[1]]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Method == "DELETE" {
+			delete(f.labels, parts[1])
+			for _, m := range f.msgs {
+				m.labels = slices.DeleteFunc(m.labels, func(l string) bool { return l == parts[1] })
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		f.labels[parts[1]] = body.Name
+		f.json(w, map[string]string{"id": parts[1], "name": body.Name})
 	case path == "/profile":
 		f.json(w, map[string]string{"emailAddress": "Me@Gmail.com", "historyId": strconv.Itoa(f.hid)})
 	case r.Method == "GET" && path == "/messages":
@@ -432,5 +457,48 @@ func TestHistoryWithoutLabels(t *testing.T) {
 	}
 	if ms, _ := st.ByRemote("g", a); len(ms) == 0 || ms[0].Flags&store.Seen == 0 {
 		t.Errorf("read in Gmail: %+v", ms)
+	}
+}
+
+func TestLabels(t *testing.T) {
+	f := newFake(t)
+	f.add("t1", "Bo <bo@example.com>", "Design", time.Hour, "INBOX", "Label_7")
+	e, st := newEngine(t, f)
+	sync1(t, e)
+	ctx := context.Background()
+	proj := box(t, st, "", "Projects/Fumi")
+	if err := e.CreateMailbox(ctx, proj.ID, "Old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CreateMailbox(ctx, 0, "Travel"); err != nil {
+		t.Fatal(err)
+	}
+	box(t, st, "", "Projects/Fumi/Old")
+	box(t, st, "", "Travel")
+	if err := e.CreateMailbox(ctx, box(t, st, store.RoleInbox, "").ID, "x"); err == nil {
+		t.Error("a label made inside the inbox")
+	}
+	// Renamed with what is inside it, keeping its messages.
+	if err := e.RenameMailbox(ctx, proj.ID, "Fumi 2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(st, box(t, st, "", "Projects/Fumi 2")); !slices.Equal(got, []string{"Design"}) {
+		t.Errorf("renamed %v", got)
+	}
+	if !slices.Contains(slices.Collect(maps.Values(f.labels)), "Projects/Fumi 2/Old") {
+		t.Errorf("labels %v", f.labels)
+	}
+	if err := e.DeleteMailbox(ctx, box(t, st, "", "Projects/Fumi 2").ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.labels) != 1 {
+		t.Errorf("labels %v", f.labels)
+	}
+	boxes, _ := st.Mailboxes("g")
+	if slices.ContainsFunc(boxes, func(b store.Mailbox) bool { return strings.HasPrefix(b.Name, "Projects") }) {
+		t.Errorf("boxes %+v", boxes)
+	}
+	if got := subjects(st, box(t, st, store.RoleAll, "")); !slices.Equal(got, []string{"Design"}) {
+		t.Errorf("the message went with its label: %v", got)
 	}
 }
