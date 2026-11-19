@@ -2,10 +2,8 @@ module github.com/Bush2021/fumi
 
 go 1.27.3
 
-replace github.com/Bush2021/mygo-kit => ../mygo-kit
-
 require (
-	github.com/Bush2021/mygo-kit v0.0.0
+	github.com/Bush2021/mygo-kit v0.2.0
 	github.com/arran4/golang-ical v0.3.8
 	github.com/egoist/mygo v0.10.0
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
