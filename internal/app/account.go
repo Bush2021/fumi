@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,17 +16,116 @@ import (
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
 	"github.com/Bush2021/fumi/internal/imapsync"
+	"github.com/Bush2021/fumi/internal/mailout"
 )
 
 var securityNames = []string{"SSL/TLS", "STARTTLS", "不加密"}
 
 var securities = map[string]config.Security{"SSL/TLS": config.TLS, "STARTTLS": config.StartTLS, "不加密": config.Plain}
 
+// protocol is what the fields of a server need to know of what it serves.
+type protocol struct {
+	name      string
+	tls, rest int // the usual ports, with SSL/TLS and without
+}
+
+var (
+	imapProtocol = protocol{"IMAP", 993, 143}
+	smtpProtocol = protocol{"SMTP", 465, 587}
+)
+
+func (p protocol) port(security string) string {
+	if security == "SSL/TLS" {
+		return strconv.Itoa(p.tls)
+	}
+	return strconv.Itoa(p.rest)
+}
+
+// serverFields are the inputs of a server in a form.
+type serverFields struct {
+	host, port, security string
+}
+
+func newServerFields(s config.Server, p protocol) serverFields {
+	f := serverFields{host: s.Host, port: p.port(securityNames[0]), security: securityNames[0]}
+	if s.Host == "" {
+		return f
+	}
+	if s.Port != 0 {
+		f.port = strconv.Itoa(s.Port)
+	}
+	for name, sec := range securities {
+		if sec == s.Security {
+			f.security = name
+		}
+	}
+	return f
+}
+
+func (f *serverFields) set(s config.Server, p protocol) { *f = newServerFields(s, p) }
+
+func (f serverFields) blank() bool { return strings.TrimSpace(f.host) == "" }
+
+// server reads the fields. A blank port is the usual one.
+func (f serverFields) server(p protocol) (config.Server, error) {
+	s := config.Server{Host: strings.TrimSpace(f.host), Security: securities[f.security]}
+	port := strings.TrimSpace(f.port)
+	if port == "" {
+		port = p.port(f.security)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return s, errors.New(p.name + " 端口要填 1 到 65535 之间的数字。")
+	}
+	s.Port = n
+	return s, nil
+}
+
+// serverInputs shows the fields of a server. The keys of IMAP's have no
+// prefix, as scripts that drive the add-account dialog know them.
+func serverInputs(c *ui.Context, p protocol, f *serverFields, placeholder string, busy bool) {
+	key := ""
+	if p != imapProtocol {
+		key = strings.ToLower(p.name) + "-"
+	}
+	ui.Row(c).Gap(8).Children(func() {
+		ui.Field(c, p.name+" 服务器", func() {
+			ui.TextInput(c.Key(key+"host"), &f.host).Placeholder(placeholder).Disabled(busy)
+		}).Grow(1)
+		ui.Field(c, "端口", func() { ui.TextInput(c.Key(key+"port"), &f.port).Width(64).Disabled(busy) })
+		ui.Field(c, "加密", func() {
+			if ui.Select(c.Key(key+"security"), &f.security, securityNames).Width(120).Disabled(busy).Changed() {
+				f.port = p.port(f.security)
+			}
+		})
+	})
+}
+
+// testServers signs in to an account's servers; smtp may be blank.
+func testServers(ctx context.Context, imap, smtp config.Server, username, password string) error {
+	if err := imapsync.Test(ctx, imap, username, password); err != nil {
+		if errors.Is(err, backend.ErrAuth) {
+			return errors.New("IMAP 服务器拒绝了用户名或密码。有的邮箱要用专门的应用密码登录。")
+		}
+		return errors.New("连不上 " + discover.Label(imap) + "：" + errorText(err))
+	}
+	if smtp.Host == "" {
+		return nil
+	}
+	if err := mailout.Test(ctx, smtp, username, password); err != nil {
+		if errors.Is(err, mailout.ErrAuth) {
+			return errors.New("SMTP 服务器拒绝了用户名或密码。")
+		}
+		return errors.New("连不上发信服务器 " + discover.Label(smtp) + "：" + errorText(err))
+	}
+	return nil
+}
+
 // accountForm is the dialog that adds an account.
 type accountForm struct {
 	open                  bool
 	email, password, name string
-	host, port, security  string
+	imap, smtp            serverFields
 	username              string
 	server                bool // the server's fields show
 	busy                  bool
@@ -35,7 +135,7 @@ type accountForm struct {
 }
 
 func (f *accountForm) start() {
-	*f = accountForm{open: true, port: "993", security: securityNames[0]}
+	*f = accountForm{open: true, imap: newServerFields(config.Server{}, imapProtocol), smtp: newServerFields(config.Server{}, smtpProtocol)}
 }
 
 func (a *App) accountDialog(c *ui.Context) {
@@ -71,22 +171,8 @@ func (a *App) accountDialog(c *ui.Context) {
 				})
 				ui.Collapsible(c, "服务器设置", &f.server, func() {
 					ui.Column(c).Gap(12).Padding(8, 0, 0).Children(func() {
-						ui.Field(c, "IMAP 服务器", func() {
-							ui.TextInput(c.Key("host"), &f.host).Placeholder("自动查找").Disabled(f.busy)
-						})
-						ui.Row(c).Gap(12).Children(func() {
-							ui.Field(c, "端口", func() { ui.TextInput(c.Key("port"), &f.port).Width(90).Disabled(f.busy) })
-							ui.Field(c, "加密", func() {
-								if ui.Select(c.Key("security"), &f.security, securityNames).Disabled(f.busy).Changed() {
-									switch f.security {
-									case "SSL/TLS":
-										f.port = "993"
-									default:
-										f.port = "143"
-									}
-								}
-							}).Grow(1)
-						})
+						serverInputs(c, imapProtocol, &f.imap, "自动查找", f.busy)
+						serverInputs(c, smtpProtocol, &f.smtp, "自动查找", f.busy)
 						ui.Field(c, "用户名", func() {
 							ui.TextInput(c.Key("username"), &f.username).Placeholder("与邮箱地址相同").Disabled(f.busy)
 						})
@@ -116,12 +202,22 @@ func (a *App) accountDialog(c *ui.Context) {
 	})
 }
 
-// addAccount finds the server when the form leaves it blank, signs in to
-// check what the form says, and keeps the account.
+// addAccount finds the IMAP server when the form leaves it blank, signs in
+// to check what the form says, and keeps the account. A blank SMTP server
+// is looked for after.
 func (a *App) addAccount() {
 	f := &a.form
+	server, err := f.imap.server(imapProtocol)
+	var smtp config.Server
+	if err == nil && !f.smtp.blank() {
+		smtp, err = f.smtp.server(smtpProtocol)
+	}
+	if err != nil {
+		f.err = err.Error()
+		return
+	}
 	f.busy, f.err, f.step = true, "", "正在登录"
-	if strings.TrimSpace(f.host) == "" {
+	if server.Host == "" {
 		f.step = "正在查找服务器"
 	}
 	form := *f
@@ -129,8 +225,6 @@ func (a *App) addAccount() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		email := strings.TrimSpace(form.email)
-		server := config.Server{Host: strings.TrimSpace(form.host), Security: securities[form.security]}
-		server.Port, _ = strconv.Atoi(strings.TrimSpace(form.port))
 		if server.Host == "" {
 			found, err := discover.IMAP(ctx, email, a.http)
 			if err != nil {
@@ -142,34 +236,23 @@ func (a *App) addAccount() {
 			}
 			server = found
 			a.update(func() {
-				f.host, f.port, f.step = server.Host, strconv.Itoa(server.Port), "正在登录"
-				for name, s := range securities {
-					if s == server.Security {
-						f.security = name
-					}
-				}
+				f.imap.set(server, imapProtocol)
+				f.step = "正在登录"
 			})
-		}
-		if server.Port == 0 {
-			server.Port = 993
 		}
 		username := strings.TrimSpace(form.username)
 		if username == "" {
 			username = email
 		}
-		err := imapsync.Test(ctx, server, username, form.password)
+		err := testServers(ctx, server, smtp, username, form.password)
 		a.update(func() {
 			f.busy = false
 			if err != nil {
 				f.server = true
-				if errors.Is(err, backend.ErrAuth) {
-					f.err = "服务器拒绝了用户名或密码。有的邮箱要用专门的应用密码登录。"
-				} else {
-					f.err = "连不上 " + discover.Label(server) + "：" + errorText(err)
-				}
+				f.err = err.Error()
 				return
 			}
-			acc := a.accounts.Add(config.Account{Name: strings.TrimSpace(form.name), Email: email, Username: username, IMAP: server})
+			acc := a.accounts.Add(config.Account{Name: strings.TrimSpace(form.name), Email: email, Username: username, IMAP: server, SMTP: smtp})
 			if err := mygo.Secrets.Set(acc.SecretKey(), []byte(form.password)); err != nil {
 				a.accounts.Remove(acc.ID)
 				f.err = "密码没能存进凭据管理器：" + err.Error()
@@ -183,9 +266,147 @@ func (a *App) addAccount() {
 			}
 			f.open = false
 			a.startEngine(acc)
-			a.findSMTP(acc)
+			if smtp.Host == "" {
+				a.findSMTP(acc)
+			}
 			a.nav = ""
 			a.reload()
+		})
+	}()
+}
+
+// serverForm is the dialog that changes where an IMAP account connects and
+// how it signs in.
+type serverForm struct {
+	open               bool
+	account, label     string
+	imap, smtp         serverFields
+	username, password string // a blank password keeps the one kept
+	busy               bool
+	err                string
+}
+
+func (a *App) editServers(acc config.Account) {
+	a.servers = serverForm{open: true, account: acc.ID, label: acc.Label(), username: acc.Username,
+		imap: newServerFields(acc.IMAP, imapProtocol), smtp: newServerFields(acc.SMTP, smtpProtocol)}
+}
+
+func (a *App) serverDialog(c *ui.Context) {
+	f := &a.servers
+	if !f.open {
+		return
+	}
+	t := c.Theme()
+	ui.Modal(c, &f.open, func() {
+		ui.Column(c).Width(440).Gap(16).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "服务器设置").FontSize(20).FontWeight(600)
+				kit.Muted(c, f.label)
+			})
+			ui.Column(c).Gap(12).Children(func() {
+				serverInputs(c, imapProtocol, &f.imap, "imap.example.com", f.busy)
+				serverInputs(c, smtpProtocol, &f.smtp, "自动查找", f.busy)
+				ui.Field(c, "用户名", func() {
+					ui.TextInput(c.Key("username"), &f.username).Placeholder("与邮箱地址相同").Disabled(f.busy)
+				})
+				ui.Field(c, "密码", func() {
+					ui.TextInput(c.Key("password"), &f.password).Password().Placeholder("不改就留空").Disabled(f.busy)
+				}).Description("收信和发信都用这个用户名和密码。")
+			})
+			if f.err != "" {
+				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				if f.busy {
+					ui.Spinner(c)
+				}
+				if ui.Button(c, "取消").Clicked() {
+					f.open = false
+				}
+				if ui.PrimaryButton(c, "保存").Disabled(f.busy || f.imap.blank()).Clicked() {
+					a.saveServers()
+				}
+			})
+		})
+	})
+}
+
+// saveServers signs in to the servers the dialog names, keeps them, and
+// starts the account's engine again when how it connects changed.
+func (a *App) saveServers() {
+	f := &a.servers
+	acc, ok := a.account(f.account)
+	if !ok {
+		f.open = false
+		return
+	}
+	imap, err := f.imap.server(imapProtocol)
+	var smtp config.Server
+	if err == nil && !f.smtp.blank() {
+		smtp, err = f.smtp.server(smtpProtocol)
+	}
+	if err != nil {
+		f.err = err.Error()
+		return
+	}
+	username := strings.TrimSpace(f.username)
+	if username == "" {
+		username = acc.Email
+	}
+	password := f.password
+	f.busy, f.err = true, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		pw := password
+		var err error
+		if pw == "" {
+			var b []byte
+			if b, err = mygo.Secrets.Get(acc.SecretKey()); err != nil {
+				err = errors.New("没能从凭据管理器读出密码，请重新填写：" + err.Error())
+			}
+			pw = string(b)
+		}
+		if err == nil {
+			err = testServers(ctx, imap, smtp, username, pw)
+		}
+		a.update(func() {
+			f.busy = false
+			if err != nil {
+				f.err = err.Error()
+				return
+			}
+			i := slices.IndexFunc(a.accounts.List, func(x config.Account) bool { return x.ID == acc.ID })
+			if i < 0 {
+				f.open = false
+				return
+			}
+			old := a.accounts.List[i]
+			a.accounts.List[i].IMAP, a.accounts.List[i].SMTP, a.accounts.List[i].Username = imap, smtp, username
+			if err := a.accounts.Save(); err != nil {
+				a.accounts.List[i] = old
+				f.err = "没能保存：" + err.Error()
+				return
+			}
+			if password != "" {
+				if err := mygo.Secrets.Set(acc.SecretKey(), []byte(password)); err != nil {
+					f.err = "密码没能存进凭据管理器：" + err.Error()
+					return
+				}
+			}
+			f.open = false
+			cur := a.accounts.List[i]
+			if cur.IMAP != old.IMAP || cur.Username != old.Username || password != "" {
+				if r, ok := a.engines[cur.ID]; ok {
+					r.cancel()
+				}
+				a.startEngine(cur)
+			}
+			if smtp.Host == "" {
+				a.findSMTP(cur)
+			} else {
+				a.kickSender()
+			}
 		})
 	}()
 }

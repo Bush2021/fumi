@@ -77,8 +77,8 @@ func (a *App) settingsPage(c *ui.Context) {
 					}
 					switch {
 					case acc.Kind == config.KindIMAP:
-						if ui.Button(c.Key("smtp"), "发信服务器…").Clicked() {
-							a.editSMTP(acc)
+						if ui.Button(c.Key("servers"), "服务器设置…").Clicked() {
+							a.editServers(acc)
 						}
 					case failed || a.signing == id:
 						if ui.Button(c.Key("signin"), "重新登录").Disabled(a.signing != "").Clicked() {

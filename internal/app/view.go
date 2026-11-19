@@ -22,7 +22,7 @@ func (a *App) view(c *ui.Context) {
 	kit.Shell(c, func() { a.sidebar(c) }, func() { a.page(c) })
 	a.accountDialog(c)
 	a.confirmDialog(c)
-	a.smtpDialog(c)
+	a.serverDialog(c)
 	a.signatureDialog(c)
 	a.identityDialog(c)
 	a.unsubscribeDialog(c)

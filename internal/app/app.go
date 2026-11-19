@@ -68,7 +68,7 @@ type App struct {
 	unsent    map[string]*composer
 	inline    *composer // the reply below the thread it answers
 	draftsDir string
-	smtpForm  smtpForm
+	servers   serverForm
 	sigForm   signatureForm
 	idForm    identityForm
 	unsub     unsubscription
