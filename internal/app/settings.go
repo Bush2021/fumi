@@ -42,7 +42,7 @@ func (a *App) settingsPage(c *ui.Context) {
 					a.saveSettings()
 				}
 			})
-			kit.SettingRow(c.Key("login"), "开机启动", "登录 Windows 时在托盘里启动，不打开窗口。", func() {
+			kit.SettingRow(c.Key("login"), "开机启动", "在托盘里启动，不打开窗口。", func() {
 				on := a.openAtLogin
 				if ui.Switch(c, &on).Label("开机启动").Changed() {
 					a.setOpenAtLogin(on)
@@ -88,7 +88,7 @@ func (a *App) settingsPage(c *ui.Context) {
 					ui.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
 				})
 			}
-			kit.SettingRow(c.Key("add"), "添加账户", "Gmail、Outlook 和 Microsoft 365 在浏览器里登录；其他邮箱用 IMAP。", func() {
+			kit.SettingRow(c.Key("add"), "添加账户", "", func() {
 				if ui.Button(c, "添加…").Clicked() {
 					a.form.start()
 				}
@@ -121,13 +121,15 @@ func (a *App) identityDialog(c *ui.Context) {
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(520).Gap(14).Children(func() {
-			ui.Text(c, "发件身份").FontSize(20).FontWeight(600)
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "发件身份").FontSize(20).FontWeight(600)
+				kit.Muted(c, f.email)
+			})
 			ui.Field(c, "显示名称", func() {
 				ui.TextInput(c.Key("name"), &f.name).AutoFocus().Placeholder("收件人看到的名字").Label("显示名称")
 			})
-			kit.Muted(c, f.email+" 以这个名字发信。")
 			ui.Text(c, "别名").FontWeight(600)
-			kit.Muted(c, "用这个账户发信的其他地址，要先在邮件服务商那里设置好，比如 Gmail 的“用这个地址发送邮件”。")
+			kit.Muted(c, "要先在邮件服务商那里设置好，比如 Gmail 的“用这个地址发送邮件”。")
 			for i := range f.aliases {
 				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c.Key("alias-name"), &f.aliases[i].Name).Placeholder("名字").Label("别名的名字").Width(150)
@@ -215,8 +217,10 @@ func (a *App) signatureDialog(c *ui.Context) {
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(560).Gap(12).Children(func() {
-			ui.Text(c, "签名").FontSize(20).FontWeight(600)
-			kit.Muted(c, f.label+" 写新邮件、回复和转发时，放在正文下面。")
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "签名").FontSize(20).FontWeight(600)
+				kit.Muted(c, f.label)
+			})
 			formatToolbar(c, f.doc, &f.bar, &f.body, nil)
 			editorFrame(c).FillWidth().Height(180).Children(func() {
 				richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{

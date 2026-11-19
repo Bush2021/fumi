@@ -204,7 +204,7 @@ func (a *App) page(c *ui.Context) {
 	case len(a.accounts.List) == 0:
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).Children(func() { kit.Title(c, "Fumi") })
-			kit.Empty(c, iconMail, "还没有邮箱账户", "添加一个 IMAP 账户，开始收信。", func() {
+			kit.Empty(c, iconMail, "还没有邮箱账户", "", func() {
 				if ui.PrimaryButton(c, "添加账户").Clicked() {
 					a.form.start()
 				}
@@ -271,9 +271,9 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	if len(l.threads) == 0 {
 		switch {
 		case l.query != "":
-			kit.Empty(c, iconSearch, "没有找到邮件", "换个词再试试，或者用 from:、subject:、is:unread 缩小范围。", func() { a.serverSearchRow(c) })
+			kit.Empty(c, iconSearch, "没有找到邮件", "", func() { a.serverSearchRow(c) })
 		case hasBox && a.syncing(b.Account):
-			kit.Empty(c, iconInbox, "正在同步", "邮件会在下载后出现在这里。", nil)
+			kit.Empty(c, iconInbox, "正在同步", "", nil)
 		default:
 			kit.Empty(c, iconInbox, "这里没有邮件", "", nil)
 		}

@@ -124,7 +124,7 @@ func (a *App) readerPane(c *ui.Context) {
 		return
 	}
 	if len(r.msgs) == 0 {
-		kit.Empty(c, iconMailOpen, "这封邮件已经不在了", "它可能在别的设备上被移走或删除了。", nil)
+		kit.Empty(c, iconMailOpen, "这封邮件已经不在了", "", nil)
 		return
 	}
 	ui.Scroll(c.Key(r.thread)).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
@@ -172,7 +172,7 @@ func (a *App) readerPane(c *ui.Context) {
 
 // pickedPane shows, for several threads chosen, what can be done to them.
 func (a *App) pickedPane(c *ui.Context, n int) {
-	kit.Empty(c, iconMail, fmt.Sprintf("已选择 %d 个会话", n), "按住 Ctrl 或 Shift 点击来增减，Esc 取消选择。", func() {
+	kit.Empty(c, iconMail, fmt.Sprintf("已选择 %d 个会话", n), "", func() {
 		a.actionButtons(c)
 	})
 }
@@ -346,7 +346,7 @@ func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 	if doc.Remote > 0 && !remote {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(t.Radius).Background(t.Surface).Children(func() {
 			ui.Icon(c, iconImage).TextColor(t.TextMuted)
-			kit.Muted(c, "远程图片没有显示：打开它们会让发件人知道你读了这封信。").Grow(1)
+			kit.Muted(c, "远程图片没有显示：打开会让发件人知道你读了这封信。").Grow(1)
 			if ui.Button(c, "显示图片").Clicked() {
 				r.remote[m.ID] = true
 			}

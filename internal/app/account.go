@@ -158,14 +158,13 @@ func (a *App) accountDialog(c *ui.Context) {
 					}
 				}
 			})
-			kit.Muted(c, "其他邮箱用 IMAP：")
 			ui.Column(c).Gap(12).Children(func() {
 				ui.Field(c, "邮箱地址", func() {
 					ui.TextInput(c.Key("email"), &f.email).AutoFocus().Placeholder("you@example.com").Disabled(f.busy)
 				})
 				ui.Field(c, "密码", func() {
 					ui.TextInput(c.Key("password"), &f.password).Password().Disabled(f.busy)
-				}).Description("存在 Windows 凭据管理器里，不会写进文件。")
+				})
 				ui.Field(c, "你的名字", func() {
 					ui.TextInput(c.Key("name"), &f.name).Placeholder("发信时显示").Disabled(f.busy)
 				})
@@ -311,7 +310,7 @@ func (a *App) serverDialog(c *ui.Context) {
 				})
 				ui.Field(c, "密码", func() {
 					ui.TextInput(c.Key("password"), &f.password).Password().Placeholder("不改就留空").Disabled(f.busy)
-				}).Description("收信和发信都用这个用户名和密码。")
+				})
 			})
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()

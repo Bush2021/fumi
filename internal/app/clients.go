@@ -17,7 +17,7 @@ func (a *App) clientSettings(c *ui.Context) {
 			secret             bool
 		}{
 			{"google-id", "Google 客户端 ID", "Google Cloud 里「桌面应用」类型的 OAuth 客户端。", &s.GoogleClientID, false},
-			{"google-secret", "Google 客户端密钥", "和客户端 ID 一起生成。", &s.GoogleClientSecret, true},
+			{"google-secret", "Google 客户端密钥", "", &s.GoogleClientSecret, true},
 			{"microsoft-id", "Microsoft 客户端 ID", "Microsoft Entra 里注册的应用的「应用程序(客户端) ID」。", &s.MicrosoftClientID, false},
 		} {
 			kit.SettingRow(c.Key(f.key), f.label, f.detail, func() {
@@ -31,5 +31,5 @@ func (a *App) clientSettings(c *ui.Context) {
 			})
 		}
 	})
-	kit.Muted(c, "改了这里，已经登录的账户不受影响：它们记着登录时用的客户端。")
+	kit.Muted(c, "改了这里，已经登录的账户不受影响。")
 }
