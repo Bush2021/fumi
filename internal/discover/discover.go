@@ -4,7 +4,10 @@
 package discover
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/xml"
 	"errors"
 	"net"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/emersion/go-smtp"
 )
 
 // ErrNotFound is an address whose server none of the ways found.
@@ -40,10 +44,9 @@ func IMAP(ctx context.Context, email string, client *http.Client) (config.Server
 		return s, nil
 	}
 	for _, host := range []string{"imap." + domain, "mail." + domain, domain} {
-		d := net.Dialer{Timeout: 4 * time.Second}
-		if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, "993")); err == nil {
-			c.Close()
-			return config.Server{Host: host, Port: 993, Security: config.TLS}, nil
+		s := config.Server{Host: host, Port: 993, Security: config.TLS}
+		if probe(ctx, s, "* OK", "* PREAUTH") {
+			return s, nil
 		}
 	}
 	return config.Server{}, ErrNotFound
@@ -75,18 +78,58 @@ func SMTP(ctx context.Context, email string, imap config.Server, client *http.Cl
 		hosts = append([]string{imap.Host}, hosts...)
 	}
 	for _, host := range hosts {
-		for _, p := range []struct {
-			port     int
-			security config.Security
-		}{{465, config.TLS}, {587, config.StartTLS}} {
-			d := net.Dialer{Timeout: 4 * time.Second}
-			if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(p.port))); err == nil {
-				c.Close()
-				return config.Server{Host: host, Port: p.port, Security: p.security}, nil
+		for _, s := range []config.Server{{Host: host, Port: 465, Security: config.TLS}, {Host: host, Port: 587, Security: config.StartTLS}} {
+			if probe(ctx, s, "220") {
+				return s, nil
 			}
 		}
 	}
 	return config.Server{}, ErrNotFound
+}
+
+// roots verifies the servers' certificates; nil is the system's roots.
+var roots *x509.CertPool
+
+// probe tells whether a guessed server speaks TLS with a certificate valid
+// for its name and greets with one of greetings. A port that merely
+// accepts the connection is not enough: the name may lead to some other
+// service, or to the mail server under a name its certificate does not
+// cover, and signing in there would fail. A STARTTLS server is taken to be
+// SMTP, the only protocol Fumi guesses one for.
+func probe(ctx context.Context, s config.Server, greetings ...string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	d := net.Dialer{Timeout: 4 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", Label(s))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	cfg := &tls.Config{ServerName: s.Host, RootCAs: roots}
+	if s.Security == config.StartTLS {
+		c, err := smtp.NewClientStartTLS(conn, cfg)
+		if err != nil {
+			return false
+		}
+		c.Close()
+		return true
+	}
+	tc := tls.Client(conn, cfg)
+	if err := tc.HandshakeContext(ctx); err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(tc).ReadString('\n')
+	if err != nil {
+		return false
+	}
+	for _, g := range greetings {
+		if strings.HasPrefix(line, g) {
+			return true
+		}
+	}
+	return false
 }
 
 type server struct {
