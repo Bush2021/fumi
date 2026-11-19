@@ -402,8 +402,8 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			}
 		}
 		if len(senders) > 1 {
-			ui.Field(c, "发件人", func() {
-				if ui.Select(c.Key("from"), &from, labels).Changed() {
+			headerRow(c, "发件人", func() {
+				if ui.Select(c.Key("from"), &from, labels).Grow(1).Changed() {
 					s := senders[slices.Index(labels, from)]
 					changed := s.account != cm.account
 					cm.account, cm.from = s.account, strings.ToLower(s.Email)
@@ -413,22 +413,22 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 				}
 			})
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		headerRow(c, "收件人", func() {
 			a.addressField(c, cm, 0, "收件人", &cm.to).Grow(1).Bind(&cm.first)
-			if !cm.showCc && ui.Button(c.Key("show-cc"), "抄送").Clicked() {
+			if !cm.showCc && textButton(c, "show-cc", "抄送").Clicked() {
 				cm.showCc = true
 			}
-			if !cm.showBcc && ui.Button(c.Key("show-bcc"), "密送").Clicked() {
+			if !cm.showBcc && textButton(c, "show-bcc", "密送").Clicked() {
 				cm.showBcc = true
 			}
 		})
 		if cm.showCc {
-			a.addressField(c, cm, 1, "抄送", &cm.cc)
+			headerRow(c, "抄送", func() { a.addressField(c, cm, 1, "抄送", &cm.cc).Grow(1) })
 		}
 		if cm.showBcc {
-			a.addressField(c, cm, 2, "密送", &cm.bcc)
+			headerRow(c, "密送", func() { a.addressField(c, cm, 2, "密送", &cm.bcc).Grow(1) })
 		}
-		ui.TextInput(c.Key("subject"), &cm.subject).Placeholder("主题").Label("主题").FillWidth()
+		headerRow(c, "主题", func() { ui.TextInput(c.Key("subject"), &cm.subject).Label("主题").Grow(1) })
 		formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
 		svc := c.Services()
 		frame := editorFrame(c).FillWidth()
@@ -537,6 +537,26 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 	})
 }
 
+// headerRow is a row of the composer's header: label in a column of its
+// own before the field, as mail clients set To, Cc and Subject.
+func headerRow(c *ui.Context, label string, field func()) {
+	ui.Row(c.Key("row-"+label)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Width(48).Height(34).AlignItems(ui.Center).Children(func() { kit.Muted(c, label) })
+		field()
+	})
+}
+
+// textButton is a button of muted text with no face until the pointer is
+// over it, for actions beside a field.
+func textButton(c *ui.Context, key, label string) ui.Element {
+	t := c.Theme()
+	b := ui.Button(c.Key(key), label).Padding(7, 8).Background(ui.Transparent).Border(1, ui.Transparent).TextColor(t.TextMuted)
+	if b.Hovered() {
+		b.Background(t.SurfaceHover).TextColor(t.Text)
+	}
+	return b
+}
+
 // addressField is a field of addresses, which suggests those the account
 // knows as they are typed.
 func (a *App) addressField(c *ui.Context, cm *composer, i int, label string, list *[]string) ui.Element {
@@ -544,7 +564,7 @@ func (a *App) addressField(c *ui.Context, cm *composer, i int, label string, lis
 	if cm.active != i {
 		suggestions = nil
 	}
-	f := ui.TokenField(c.Key(fmt.Sprint("addr", i)), list, suggestions).Label(label).Placeholder(label).Query(&cm.queries[i])
+	f := ui.TokenField(c.Key(fmt.Sprint("addr", i)), list, suggestions).Label(label).Query(&cm.queries[i])
 	if f.Changed() {
 		cm.active, cm.typedAt = i, time.Now()
 	}
