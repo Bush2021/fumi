@@ -1,6 +1,6 @@
 // Package config keeps the accounts Fumi reads, in accounts.json in the
 // user data directory. Their passwords are in the system's credential
-// store, not here.
+// store, or in secrets.json of a profile folder (SecretFile).
 package config
 
 import (

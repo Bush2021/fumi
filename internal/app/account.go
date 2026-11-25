@@ -9,7 +9,6 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -252,14 +251,14 @@ func (a *App) addAccount() {
 				return
 			}
 			acc := a.accounts.Add(config.Account{Name: strings.TrimSpace(form.name), Email: email, Username: username, IMAP: server, SMTP: smtp})
-			if err := mygo.Secrets.Set(acc.SecretKey(), []byte(form.password)); err != nil {
+			if err := a.secrets.Set(acc.SecretKey(), []byte(form.password)); err != nil {
 				a.accounts.Remove(acc.ID)
-				f.err = "密码没能存进凭据管理器：" + err.Error()
+				f.err = "密码没能保存：" + err.Error()
 				return
 			}
 			if err := a.accounts.Save(); err != nil {
 				a.accounts.Remove(acc.ID)
-				mygo.Secrets.Delete(acc.SecretKey())
+				a.secrets.Delete(acc.SecretKey())
 				f.err = "账户没能保存：" + err.Error()
 				return
 			}
@@ -361,8 +360,8 @@ func (a *App) saveServers() {
 		var err error
 		if pw == "" {
 			var b []byte
-			if b, err = mygo.Secrets.Get(acc.SecretKey()); err != nil {
-				err = errors.New("没能从凭据管理器读出密码，请重新填写：" + err.Error())
+			if b, err = a.secrets.Get(acc.SecretKey()); err != nil {
+				err = errors.New("没能读出保存的密码，请重新填写：" + err.Error())
 			}
 			pw = string(b)
 		}
@@ -388,8 +387,8 @@ func (a *App) saveServers() {
 				return
 			}
 			if password != "" {
-				if err := mygo.Secrets.Set(acc.SecretKey(), []byte(password)); err != nil {
-					f.err = "密码没能存进凭据管理器：" + err.Error()
+				if err := a.secrets.Set(acc.SecretKey(), []byte(password)); err != nil {
+					f.err = "密码没能保存：" + err.Error()
 					return
 				}
 			}
@@ -429,7 +428,7 @@ func (a *App) removeAccount(id string) {
 		return
 	}
 	if key != "" {
-		mygo.Secrets.Delete(key)
+		a.secrets.Delete(key)
 	}
 	delete(a.boxes, id)
 	if a.list.account == id {

@@ -37,7 +37,7 @@ func providerOf(kind string, google, microsoft client) oauth.Provider {
 	return oauth.Microsoft(strings.TrimSpace(microsoft.ID))
 }
 
-// kept is what the credential store holds of an OAuth account: its token,
+// kept is what a.secrets holds of an OAuth account: its token,
 // and the client it was given to, which alone can refresh it, whatever
 // Settings says now.
 type kept struct {
@@ -75,7 +75,7 @@ func (a *App) newEngine(acc config.Account, r *running) backend.Engine {
 	return imapsync.New(imapsync.Config{
 		Account: acc,
 		Password: func() (string, error) {
-			b, err := mygo.Secrets.Get(acc.SecretKey())
+			b, err := a.secrets.Get(acc.SecretKey())
 			return string(b), err
 		},
 		SMTP: func() config.Server {
@@ -89,9 +89,9 @@ func (a *App) newEngine(acc config.Account, r *running) backend.Engine {
 }
 
 // tokens gives an OAuth account's access tokens, keeping each new one in
-// the credential store.
+// a.secrets.
 func (a *App) tokens(acc config.Account) oauth2.TokenSource {
-	b, err := mygo.Secrets.Get(acc.SecretKey())
+	b, err := a.secrets.Get(acc.SecretKey())
 	var k kept
 	if err == nil {
 		err = json.Unmarshal(b, &k)
@@ -101,10 +101,10 @@ func (a *App) tokens(acc config.Account) oauth2.TokenSource {
 	}
 	c := client{k.ClientID, k.ClientSecret}
 	p := providerOf(acc.Kind, c, c)
-	return oauth.NewSource(p, k.Token, a.http, func(t *oauth2.Token) error { return saveToken(acc, p, t) })
+	return oauth.NewSource(p, k.Token, a.http, func(t *oauth2.Token) error { return a.saveToken(acc, p, t) })
 }
 
-func saveToken(acc config.Account, p oauth.Provider, t *oauth2.Token) error {
+func (a *App) saveToken(acc config.Account, p oauth.Provider, t *oauth2.Token) error {
 	// Credential Manager keeps at most 2560 bytes, which a Microsoft access
 	// token and refresh token can pass together. The refresh token is
 	// enough: it gets a new access token at start.
@@ -113,7 +113,7 @@ func saveToken(acc config.Account, p oauth.Provider, t *oauth2.Token) error {
 	if err != nil {
 		return err
 	}
-	return mygo.Secrets.Set(acc.SecretKey(), b)
+	return a.secrets.Set(acc.SecretKey(), b)
 }
 
 // failing is a token source that fails, for an account whose sign-in is
@@ -190,13 +190,13 @@ func (a *App) addSignedIn(kind string, prof graph.Profile, p oauth.Provider, tok
 		return errors.New(prof.Email + " 已经添加过了。")
 	}
 	acc := a.accounts.Add(config.Account{Kind: kind, Name: prof.Name, Email: prof.Email, Username: prof.Email})
-	if err := saveToken(acc, p, tok); err != nil {
+	if err := a.saveToken(acc, p, tok); err != nil {
 		a.accounts.Remove(acc.ID)
-		return fmt.Errorf("登录凭据没能存进凭据管理器：%w", err)
+		return fmt.Errorf("登录凭据没能保存：%w", err)
 	}
 	if err := a.accounts.Save(); err != nil {
 		a.accounts.Remove(acc.ID)
-		mygo.Secrets.Delete(acc.SecretKey())
+		a.secrets.Delete(acc.SecretKey())
 		return fmt.Errorf("账户没能保存：%w", err)
 	}
 	a.startEngine(acc)
@@ -215,7 +215,7 @@ func (a *App) signedInAgain(id, email string, p oauth.Provider, tok *oauth2.Toke
 	if !strings.EqualFold(email, acc.Email) {
 		return fmt.Errorf("登录的是 %s，不是 %s。", email, acc.Email)
 	}
-	if err := saveToken(acc, p, tok); err != nil {
+	if err := a.saveToken(acc, p, tok); err != nil {
 		return err
 	}
 	if r, ok := a.engines[id]; ok {

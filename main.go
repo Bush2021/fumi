@@ -18,9 +18,12 @@ import (
 )
 
 func main() {
-	profile := flag.String("profile", "", "keep the accounts, the cache and the logs in this folder")
+	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
 	flag.Parse()
 	mygo.App.SetName("Fumi")
+	if *profile == "" {
+		*profile = portableData()
+	}
 	if *profile != "" {
 		mygo.App.SetPath(mygo.PathUserData, *profile)
 		mygo.App.SetPath(mygo.PathCache, filepath.Join(*profile, "cache"))
@@ -33,7 +36,7 @@ func main() {
 	if dir, err := mygo.App.Path(mygo.PathLogs); err == nil {
 		startLog(dir)
 	}
-	a, err := app.New()
+	a, err := app.New(*profile != "")
 	if err != nil {
 		log.Print(err)
 		mygo.App.WhenReady(func() {

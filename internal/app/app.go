@@ -38,6 +38,7 @@ type App struct {
 	accounts *config.Accounts
 	settings *config.Settings
 	cacheDir string
+	secrets  config.Secrets
 	http     *http.Client
 
 	engines map[string]*running // by account ID
@@ -110,8 +111,9 @@ type running struct {
 	status backend.Status
 }
 
-// New opens the cache and reads the accounts.
-func New() (*App, error) {
+// New opens the cache and reads the accounts. A profile folder (-profile,
+// or the data folder of a portable copy) keeps the passwords too.
+func New(profile bool) (*App, error) {
 	data, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		return nil, err
@@ -142,12 +144,17 @@ func New() (*App, error) {
 	desk.ShowTheme(settings.Theme)
 	a := newApp(st, outbox, accounts, settings, cache)
 	a.draftsDir = filepath.Join(data, "drafts")
+	if profile {
+		if a.secrets, err = config.OpenSecretFile(data, mygo.Secrets); err != nil {
+			return nil, err
+		}
+	}
 	return a, nil
 }
 
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
-		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache,
+		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
