@@ -339,7 +339,7 @@ func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 		doc = mailmime.Prepare(b.HTML, mailmime.Options{
 			CIDBase: "cid/",
 			Remote:  remote,
-			Theme:   mailmime.Theme{Text: css(t.Text), Link: css(link), Quote: css(t.TextMuted.Alpha(.4))},
+			Theme:   mailmime.Theme{Text: css(t.Text), Link: css(link), Quote: css(t.TextMuted.Alpha(.4)), Page: css(t.Background), Dark: t.Dark},
 		})
 		r.docs[key] = doc
 	}
@@ -366,11 +366,7 @@ func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 		return
 	}
 	slot.show(doc.HTML, fmt.Sprintf("fumi://localhost/m%d/", m.ID))
-	el := ui.WebView(c, slot.view).AlignSelf(ui.Stretch).Height(max(slot.height, 48))
-	if doc.Styled {
-		// The sender's colors, on the white they chose them for.
-		el.Background(ui.Hex("#ffffff")).Radius(kit.PanelRadius).Padding(12)
-	}
+	ui.WebView(c, slot.view).AlignSelf(ui.Stretch).Height(max(slot.height, 48))
 }
 
 func (a *App) attachments(c *ui.Context, m store.Message) {

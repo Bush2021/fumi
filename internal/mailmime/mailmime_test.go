@@ -21,8 +21,8 @@ func TestPrepareRemovesWhatRuns(t *testing.T) {
 			t.Errorf("lost %q in %s", good, d.HTML)
 		}
 	}
-	if d.Remote != 1 || !d.Styled {
-		t.Errorf("Remote %d, Styled %v", d.Remote, d.Styled)
+	if d.Remote != 1 {
+		t.Errorf("Remote %d", d.Remote)
 	}
 	if d := Prepare(src, Options{Remote: true}); !strings.Contains(d.HTML, "t.example/p.gif") {
 		t.Error("remote images stay out with Remote")
@@ -31,8 +31,8 @@ func TestPrepareRemovesWhatRuns(t *testing.T) {
 
 func TestPrepareUnstyledTakesTheTheme(t *testing.T) {
 	d := Prepare("<div>plain <b>words</b></div>", Options{Theme: Theme{Text: "#fff", Link: "#9cf", Quote: "#555"}})
-	if d.Styled || !strings.Contains(d.HTML, "color:#fff") {
-		t.Errorf("Styled %v: %s", d.Styled, d.HTML)
+	if !strings.Contains(d.HTML, "color:#fff") {
+		t.Error(d.HTML)
 	}
 }
 

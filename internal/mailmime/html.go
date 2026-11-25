@@ -50,6 +50,11 @@ func HTMLText(src string) string {
 // app's colors, over the reader's layer.
 type Theme struct {
 	Text, Link, Quote string // CSS colors
+	// Page is the color behind the message, which light backgrounds of a
+	// message take in the dark theme.
+	Page string
+	// Dark adapts the colors a message sets to a dark page.
+	Dark bool
 }
 
 // Options say how Prepare shows an HTML message.
@@ -69,9 +74,6 @@ type Document struct {
 	// Remote counts the images of other sites, shown only with
 	// Options.Remote.
 	Remote int
-	// Styled tells a message that sets colors of its own, which shows on a
-	// white page as its sender saw it, from one that takes the app's.
-	Styled bool
 }
 
 // unsafeTags are dropped with what they hold.
@@ -93,6 +95,11 @@ func Prepare(src string, o Options) Document {
 		root, _ = html.Parse(strings.NewReader(html.EscapeString(src)))
 	}
 	var d Document
+	// A message with rules of its own for dark keeps its colors.
+	var ad *adapter
+	if !hasDarkScheme(src) {
+		ad = newAdapter(o.Theme)
+	}
 	var styles []*html.Node
 	var body *html.Node
 	var walk func(n *html.Node)
@@ -105,7 +112,12 @@ func Prepare(src string, o Options) Document {
 			case html.ElementNode:
 				switch {
 				case c.DataAtom == atom.Style:
-					d.Styled = d.Styled || colorful(textOf(c))
+					if t := c.FirstChild; t != nil && t.Type == html.TextNode {
+						t.Data = media(t.Data, o.Theme.Dark)
+						if ad != nil {
+							t.Data = ad.decls(t.Data)
+						}
+					}
 					n.RemoveChild(c)
 					styles = append(styles, c)
 				case unsafeTags[c.DataAtom] || c.Namespace != "":
@@ -120,7 +132,7 @@ func Prepare(src string, o Options) Document {
 					if c.DataAtom == atom.Body {
 						body = c
 					}
-					clean(c, o, &d)
+					clean(c, o, &d, ad)
 					walk(c)
 				}
 			}
@@ -141,12 +153,8 @@ func Prepare(src string, o Options) Document {
 		"; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'\">")
 	b.WriteString("<base target=\"_blank\"><style>")
 	b.WriteString(baseCSS)
-	if !d.Styled {
-		b.WriteString("body{color:" + o.Theme.Text + ";background:transparent}a{color:" + o.Theme.Link +
-			"}blockquote{border-left-color:" + o.Theme.Quote + "}")
-	} else {
-		b.WriteString("html{background:#fff;color:#000}")
-	}
+	b.WriteString("body{color:" + o.Theme.Text + ";background:transparent}a{color:" + o.Theme.Link +
+		"}blockquote{border-left-color:" + o.Theme.Quote + "}")
 	b.WriteString("</style>")
 	for _, s := range styles {
 		html.Render(&b, s)
@@ -178,8 +186,8 @@ const baseCSS = "html,body{margin:0;padding:0}html{overflow:hidden}body{display:
 	"blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc}"
 
 // clean removes what an element must not do: handlers, scripts in URLs,
-// and loads from other sites, and notes the colors it sets.
-func clean(n *html.Node, o Options, d *Document) {
+// and loads from other sites, and adapts its colors when ad is set.
+func clean(n *html.Node, o Options, d *Document, ad *adapter) {
 	attrs := n.Attr[:0]
 	for _, a := range n.Attr {
 		key := strings.ToLower(a.Key)
@@ -206,21 +214,20 @@ func clean(n *html.Node, o Options, d *Document) {
 					continue
 				}
 			}
-		case key == "bgcolor" || key == "text" || (key == "color" && n.DataAtom == atom.Font):
-			d.Styled = true
+		case ad == nil:
 		case key == "style":
-			d.Styled = d.Styled || colorful(lower)
+			a.Val = ad.decls(a.Val)
+		case key == "bgcolor" || key == "text" || key == "link" || key == "vlink" || key == "alink" || (key == "color" && n.DataAtom == atom.Font):
+			v, keep := ad.attr(key, a.Val)
+			if !keep {
+				continue
+			}
+			a.Val = v
 		}
 		a.Key = key
 		attrs = append(attrs, a)
 	}
 	n.Attr = attrs
-}
-
-// colorful tells CSS that sets a color or a background.
-func colorful(css string) bool {
-	css = strings.ToLower(css)
-	return strings.Contains(css, "color") || strings.Contains(css, "background")
 }
 
 func cidPath(id string) string {
@@ -229,16 +236,6 @@ func cidPath(id string) string {
 		id = u
 	}
 	return url.PathEscape(id)
-}
-
-func textOf(n *html.Node) string {
-	var b strings.Builder
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.TextNode {
-			b.WriteString(c.Data)
-		}
-	}
-	return b.String()
 }
 
 // unwrap moves c's children in its place, before removing it.
