@@ -404,7 +404,7 @@ func (a *App) attachments(c *ui.Context, m store.Message) {
 			if btn.Clicked() {
 				a.openAttachment(m, p, key, name)
 			}
-			if kit.IconButton(c.Key(key+"/save"), "save", iconDownload, "另存为 "+name, "另存为…").Disabled(r.getting[key]).Clicked() {
+			if kit.IconButton(c, key+"/save", iconDownload, "另存为 "+name, "另存为…").Disabled(r.getting[key]).Clicked() {
 				a.saveAttachment(m, p, key, name)
 			}
 		}

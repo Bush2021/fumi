@@ -98,7 +98,10 @@ func seed(t *testing.T, st *store.Store) {
 	}
 	msgs[3].Kind = store.KindAutomated
 	msgs[5].Kind = store.KindBulk
-	msgs[4].Structure.Attachments = []mailmime.Part{{Path: []int{2}, Type: "application/pdf", Name: "invoice-2026-11.pdf", Size: 48213}}
+	msgs[4].Structure.Attachments = []mailmime.Part{
+		{Path: []int{2}, Type: "application/pdf", Name: "invoice-2026-11.pdf", Size: 48213},
+		{Path: []int{3}, Type: "application/pdf", Name: "receipt-2026-11.pdf", Size: 20480},
+	}
 	if err := st.AddMessages(msgs); err != nil {
 		t.Fatal(err)
 	}
