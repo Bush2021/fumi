@@ -82,12 +82,30 @@ func TestPrepareDark(t *testing.T) {
 	}
 }
 
-func TestPrepareKeepsOwnDarkScheme(t *testing.T) {
-	src := "<style>body{background:#fff}@media (prefers-color-scheme: dark){body{background:#000}}@media (prefers-color-scheme: light){p{color:red}}</style><p>x</p>"
+// A message's rules for dark often recolor only its text (a JetBlue
+// offer: p and span go light, its white tables and navy headings stay), so
+// what they leave is adapted as any message's.
+func TestPrepareOwnDarkScheme(t *testing.T) {
+	src := "<style>body{background:#fff}@media (prefers-color-scheme: dark){p{color:#f6f6f6 !important}.card{background:#fff !important}}@media (prefers-color-scheme: light){p{color:red}}</style>" +
+		"<table bgcolor=\"#E7E7E7\"><tr><td><h1 style=\"color:#000064\">Eyeing</h1><p>x</p></td></tr></table>"
 	d := Prepare(src, Options{Theme: darkTheme})
-	for _, want := range []string{"body{background:#fff}", "@media (min-width:0px){body{background:#000}}", "@media (max-width:0px){p{color:red}}"} {
+	for _, want := range []string{
+		"body{background:rgba(255,255,255,0)}",
+		"@media (min-width:0px){p{color:#f6f6f6 !important}.card{background:#fff !important}}",
+		"@media (max-width:0px){p{color:red}}",
+	} {
 		if !strings.Contains(d.HTML, want) {
 			t.Errorf("missing %q in %s", want, d.HTML)
 		}
+	}
+	if strings.Contains(d.HTML, "#E7E7E7") || strings.Contains(d.HTML, "#000064") {
+		t.Errorf("colors outside the dark rules left as they were: %s", d.HTML)
+	}
+}
+
+func TestBlockEnd(t *testing.T) {
+	css := "a{b{c}/* } */d{}}rest"
+	if got := css[blockEnd(css, 2):]; got != "rest" {
+		t.Errorf("blockEnd left %q", got)
 	}
 }

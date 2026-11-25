@@ -144,14 +144,51 @@ func media(css string, dark bool) string {
 	})
 }
 
-// hasDarkScheme tells a style sheet with rules of its own for dark.
-func hasDarkScheme(css string) bool {
-	for _, m := range schemeRE.FindAllStringSubmatch(css, -1) {
-		if strings.EqualFold(m[1], "dark") {
-			return true
+var darkMediaRE = regexp.MustCompile(`(?i)@media[^{]*prefers-color-scheme\s*:\s*dark[^{]*\{`)
+
+// sheet rewrites the colors of a style sheet, but for its rules for dark:
+// the message wrote those for a dark page. They win where they reach, as
+// the message made them win over its other rules; the rest is adapted.
+func (a *adapter) sheet(css string) string {
+	var b strings.Builder
+	for {
+		loc := darkMediaRE.FindStringIndex(css)
+		if loc == nil {
+			break
+		}
+		end := blockEnd(css, loc[1])
+		b.WriteString(a.decls(css[:loc[0]]))
+		b.WriteString(css[loc[0]:end])
+		css = css[end:]
+	}
+	b.WriteString(a.decls(css))
+	return b.String()
+}
+
+// blockEnd returns the index past the brace that closes the block opened
+// just before i.
+func blockEnd(css string, i int) int {
+	depth := 1
+	for ; i < len(css); i++ {
+		switch css[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		case '/':
+			if strings.HasPrefix(css[i:], "/*") {
+				e := strings.Index(css[i+2:], "*/")
+				if e < 0 {
+					return len(css)
+				}
+				i += e + 3
+			}
 		}
 	}
-	return false
+	return len(css)
 }
 
 type rgba struct{ r, g, b, a float64 } // 0..1

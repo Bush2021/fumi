@@ -95,11 +95,7 @@ func Prepare(src string, o Options) Document {
 		root, _ = html.Parse(strings.NewReader(html.EscapeString(src)))
 	}
 	var d Document
-	// A message with rules of its own for dark keeps its colors.
-	var ad *adapter
-	if !hasDarkScheme(src) {
-		ad = newAdapter(o.Theme)
-	}
+	ad := newAdapter(o.Theme)
 	var styles []*html.Node
 	var body *html.Node
 	var walk func(n *html.Node)
@@ -113,10 +109,7 @@ func Prepare(src string, o Options) Document {
 				switch {
 				case c.DataAtom == atom.Style:
 					if t := c.FirstChild; t != nil && t.Type == html.TextNode {
-						t.Data = media(t.Data, o.Theme.Dark)
-						if ad != nil {
-							t.Data = ad.decls(t.Data)
-						}
+						t.Data = media(ad.sheet(t.Data), o.Theme.Dark)
 					}
 					n.RemoveChild(c)
 					styles = append(styles, c)
@@ -186,7 +179,7 @@ const baseCSS = "html,body{margin:0;padding:0}html{overflow:hidden}body{display:
 	"blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc}"
 
 // clean removes what an element must not do: handlers, scripts in URLs,
-// and loads from other sites, and adapts its colors when ad is set.
+// and loads from other sites, and adapts its colors.
 func clean(n *html.Node, o Options, d *Document, ad *adapter) {
 	attrs := n.Attr[:0]
 	for _, a := range n.Attr {
@@ -214,7 +207,6 @@ func clean(n *html.Node, o Options, d *Document, ad *adapter) {
 					continue
 				}
 			}
-		case ad == nil:
 		case key == "style":
 			a.Val = ad.decls(a.Val)
 		case key == "bgcolor" || key == "text" || key == "link" || key == "vlink" || key == "alink" || (key == "color" && n.DataAtom == atom.Font):
