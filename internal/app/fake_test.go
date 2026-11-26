@@ -14,6 +14,7 @@ import (
 type fakeEngine struct {
 	mu    sync.Mutex
 	parts map[string][]byte // by part name
+	raw   map[int64][]byte  // whole messages, by ID
 	sent  [][]byte
 	kicks int
 	boxes []string      // what it was asked to do to mailboxes
@@ -25,7 +26,7 @@ type fakeEngine struct {
 var _ backend.Engine = (*fakeEngine)(nil)
 
 func (h *harness) fake() *fakeEngine {
-	f := &fakeEngine{parts: map[string][]byte{}}
+	f := &fakeEngine{parts: map[string][]byte{}, raw: map[int64][]byte{}}
 	h.engines["a"] = &running{engine: f, cancel: func() {}}
 	return f
 }
@@ -42,6 +43,11 @@ func (f *fakeEngine) FetchPart(_ context.Context, _ store.Message, p mailmime.Pa
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.parts[p.Name], nil
+}
+func (f *fakeEngine) FetchRaw(_ context.Context, m store.Message) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.raw[m.ID], nil
 }
 func (f *fakeEngine) SaveDraft(_ context.Context, id string, _ []byte) error {
 	return f.did("save draft " + id)

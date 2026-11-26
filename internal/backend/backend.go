@@ -56,6 +56,8 @@ type Engine interface {
 	FetchBody(ctx context.Context, m store.Message) error
 	// FetchPart fetches one part of a message, decoded.
 	FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error)
+	// FetchRaw fetches a whole message as the server keeps it.
+	FetchRaw(ctx context.Context, m store.Message) ([]byte, error)
 	// SaveDraft keeps a draft on the server, replacing its earlier copies,
 	// found by its Message-ID (without angle brackets).
 	SaveDraft(ctx context.Context, messageID string, raw []byte) error

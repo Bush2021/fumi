@@ -66,6 +66,9 @@ type Options struct {
 	// message was read and from where.
 	Remote bool
 	Theme  Theme
+	// Header, HTML, shows above the message on a page of its own, as one
+	// printed, which scrolls rather than being measured.
+	Header string
 }
 
 // Document is an HTML message made safe to show in a web view.
@@ -148,11 +151,14 @@ func Prepare(src string, o Options) Document {
 	b.WriteString(baseCSS)
 	b.WriteString("body{color:" + o.Theme.Text + ";background:transparent}a{color:" + o.Theme.Link +
 		"}blockquote{border-left-color:" + o.Theme.Quote + "}")
+	if o.Header != "" {
+		b.WriteString(pageCSS)
+	}
 	b.WriteString("</style>")
 	for _, s := range styles {
 		html.Render(&b, s)
 	}
-	b.WriteString("</head><body><div id=\"fumi-mail\"")
+	b.WriteString("</head><body>" + o.Header + "<div id=\"fumi-mail\"")
 	if body != nil {
 		// The body's own look goes to a box of ours, as the page's body
 		// keeps our styles.
@@ -177,6 +183,13 @@ const baseCSS = "html,body{margin:0;padding:0}html{overflow:hidden}body{display:
 	"body{font:14px/1.5 'Segoe UI Variable Text','Segoe UI','Microsoft YaHei UI',sans-serif;overflow-wrap:break-word}" +
 	"img{max-width:100%;height:auto}pre{white-space:pre-wrap}" +
 	"blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc}"
+
+// pageCSS styles a message on a page of its own, below its Header.
+// A page without margins prints without the browser's header and footer,
+// which show the page's address.
+const pageCSS = "html{overflow:visible}body{margin:32px}@page{margin:0}@media print{body{margin:16mm}}" +
+	"#fumi-head{margin-bottom:20px;padding-bottom:12px;border-bottom:1px solid #ccc}" +
+	"#fumi-head h1{font-size:20px;font-weight:600;margin:0 0 8px}#fumi-head p{margin:2px 0;color:#555}"
 
 // clean removes what an element must not do: handlers, scripts in URLs,
 // and loads from other sites, and adapts its colors.

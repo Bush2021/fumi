@@ -197,6 +197,14 @@ func TestEngineSyncs(t *testing.T) {
 	if typ, data, ok := st.InlinePart(msgs[1].ID, "logo@x"); !ok || typ != "image/png" || !bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G'}) {
 		t.Errorf("inline %v %q %q", ok, typ, data)
 	}
+	if raw, err := e.FetchRaw(context.Background(), msgs[1]); err != nil || string(raw) != reply {
+		t.Errorf("raw %q, %v", raw, err)
+	}
+	if rel := msgs[1].Structure.Related; len(rel) != 1 {
+		t.Errorf("related %+v", rel)
+	} else if data, err := e.FetchPart(context.Background(), msgs[1], rel[0]); err != nil || !bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G'}) {
+		t.Errorf("part %q, %v", data, err)
+	}
 
 	// News comes to the inbox while the engine waits.
 	srv.add(t, "INBOX", later)

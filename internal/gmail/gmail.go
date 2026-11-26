@@ -638,6 +638,8 @@ func (e *Engine) FetchBody(ctx context.Context, m store.Message) error {
 	return backend.SaveRaw(e.cfg.Store, m, raw)
 }
 
+func (e *Engine) FetchRaw(ctx context.Context, m store.Message) ([]byte, error) { return e.raw(ctx, m) }
+
 func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error) {
 	raw, err := e.raw(ctx, m)
 	if err != nil {

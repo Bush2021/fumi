@@ -464,6 +464,8 @@ func (e *Engine) fetchBody(ctx context.Context, m store.Message) error {
 
 func (e *Engine) FetchBody(ctx context.Context, m store.Message) error { return e.fetchBody(ctx, m) }
 
+func (e *Engine) FetchRaw(ctx context.Context, m store.Message) ([]byte, error) { return e.raw(ctx, m) }
+
 func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error) {
 	raw, err := e.raw(ctx, m)
 	if err != nil {

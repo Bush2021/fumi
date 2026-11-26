@@ -90,20 +90,26 @@ func (a *App) makeWebView() {
 		}
 		s := &webSlot{view: v, seen: -10}
 		page := v.Page()
-		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-			e.PreventDefault()
-			if e.UserInitiated {
-				openLink(e.URL)
-			}
-		})
-		page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-			if req.UserInitiated {
-				openLink(req.URL)
-			}
-			return nil
-		})
+		keepPage(page)
 		page.OnDidFinishLoad(func() { a.measure(s) })
 		a.web.slots = append(a.web.slots, s)
+	})
+}
+
+// keepPage keeps a page that shows a message where it is: its links open
+// in the browser.
+func keepPage(page *mygo.Page) {
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		e.PreventDefault()
+		if e.UserInitiated {
+			openLink(e.URL)
+		}
+	})
+	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if req.UserInitiated {
+			openLink(req.URL)
+		}
+		return nil
 	})
 }
 

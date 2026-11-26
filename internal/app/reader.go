@@ -182,35 +182,41 @@ func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
 	t := c.Theme()
 	open := r.open[m.ID] || len(r.msgs) == 1
 	ui.Column(c.Key(m.ID)).FillWidth().Padding(12, 0).Gap(12).Children(func() {
-		head := ui.Row(c).Gap(12).AlignItems(ui.Start)
-		if len(r.msgs) > 1 {
-			head.Cursor(ui.CursorPointer).Focusable().Label(m.From.Label())
-		}
-		head.Children(func() {
-			ui.Avatar(c, m.From.Label(), nil).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, m.From.Label()).FontWeight(600).SingleLine().Shrink(0).MaxWidth(320)
-					if m.From.Name != "" {
-						kit.Muted(c, m.From.Addr).SingleLine().MinWidth(0)
+		// The menu button is beside the header rather than in it: a header
+		// that opens the message is one control, which hides what it holds.
+		ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
+			head := ui.Row(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Start)
+			if len(r.msgs) > 1 {
+				head.Cursor(ui.CursorPointer).Focusable().Label(m.From.Label())
+			}
+			head.Children(func() {
+				ui.Avatar(c, m.From.Label(), nil).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
+						ui.Text(c, m.From.Label()).FontWeight(600).SingleLine().Shrink(0).MaxWidth(320)
+						if m.From.Name != "" {
+							kit.Muted(c, m.From.Addr).SingleLine().MinWidth(0)
+						}
+						a.unsubscribeButton(c, m)
+					})
+					if open {
+						line := "发给 " + addressList(m.Recipients.To)
+						if len(m.Recipients.Cc) > 0 {
+							line += "，抄送 " + addressList(m.Recipients.Cc)
+						}
+						kit.Muted(c, line).MaxLines(2)
+					} else {
+						kit.Muted(c, m.Snippet+" ").SingleLine()
 					}
-					a.unsubscribeButton(c, m)
 				})
-				if open {
-					line := "发给 " + addressList(m.Recipients.To)
-					if len(m.Recipients.Cc) > 0 {
-						line += "，抄送 " + addressList(m.Recipients.Cc)
-					}
-					kit.Muted(c, line).MaxLines(2)
-				} else {
-					kit.Muted(c, m.Snippet+" ").SingleLine()
-				}
+				kit.Figure(kit.Muted(c, longDate(m.Date))).Shrink(0)
 			})
-			kit.Figure(kit.Muted(c, longDate(m.Date))).Shrink(0)
+			head.ContextMenu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
+			if len(r.msgs) > 1 && (head.Clicked() || head.Shortcut(0, ui.KeyEnter)) {
+				r.open[m.ID] = !r.open[m.ID]
+			}
+			kit.IconButton(c, "more", iconMore, "更多操作", "").Margin(-6, -6, -6, 0).Menu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
 		})
-		if len(r.msgs) > 1 && (head.Clicked() || head.Shortcut(0, ui.KeyEnter)) {
-			r.open[m.ID] = !r.open[m.ID]
-		}
 		if open {
 			ui.Column(c).FillWidth().PaddingStart(44).Gap(12).Children(func() {
 				a.inviteCard(c, m)

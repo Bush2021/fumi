@@ -542,6 +542,19 @@ func (e *Engine) FetchBody(ctx context.Context, m store.Message) error {
 // FetchPart fetches one part of a message, as an attachment the user
 // opens, decoded.
 func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part) ([]byte, error) {
+	data, err := e.section(ctx, m, &imap.FetchItemBodySection{Part: p.Path, Peek: true})
+	if err != nil {
+		return nil, err
+	}
+	return mailmime.Bytes(p, data), nil
+}
+
+func (e *Engine) FetchRaw(ctx context.Context, m store.Message) ([]byte, error) {
+	return e.section(ctx, m, &imap.FetchItemBodySection{Peek: true})
+}
+
+// section fetches a section of a message on the fetch connection.
+func (e *Engine) section(ctx context.Context, m store.Message, section *imap.FetchItemBodySection) ([]byte, error) {
 	e.fetchMu.Lock()
 	defer e.fetchMu.Unlock()
 	boxes, err := e.cfg.Store.Mailboxes(e.cfg.Account.ID)
@@ -554,7 +567,7 @@ func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part
 	}
 	var data []byte
 	for attempt := 0; ; attempt++ {
-		data, err = e.partOn(ctx, b.Name, m.UID, p)
+		data, err = e.sectionOn(ctx, b.Name, m.UID, section)
 		if err == nil || attempt == 1 || errors.Is(err, backend.ErrAuth) || ctx.Err() != nil {
 			return data, err
 		}
@@ -562,11 +575,10 @@ func (e *Engine) FetchPart(ctx context.Context, m store.Message, p mailmime.Part
 	}
 }
 
-func (e *Engine) partOn(ctx context.Context, mailbox string, uid uint32, p mailmime.Part) ([]byte, error) {
+func (e *Engine) sectionOn(ctx context.Context, mailbox string, uid uint32, section *imap.FetchItemBodySection) ([]byte, error) {
 	if err := e.selectFetch(ctx, mailbox); err != nil {
 		return nil, err
 	}
-	section := &imap.FetchItemBodySection{Part: p.Path, Peek: true}
 	bufs, err := e.fetchConn.Fetch(imap.UIDSetNum(imap.UID(uid)), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{section}}).Collect()
 	if err != nil {
 		return nil, err
@@ -574,7 +586,7 @@ func (e *Engine) partOn(ctx context.Context, mailbox string, uid uint32, p mailm
 	if len(bufs) == 0 {
 		return nil, errors.New("the message is gone from the server")
 	}
-	return mailmime.Bytes(p, bufs[0].FindBodySection(section)), nil
+	return bufs[0].FindBodySection(section), nil
 }
 
 func find2(boxes []store.Mailbox, id int64) (store.Mailbox, bool) {
