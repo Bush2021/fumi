@@ -44,6 +44,7 @@ func newHarness(t *testing.T, dark bool) *harness {
 	}
 	h.App = newApp(st, outbox, accounts, settings, dir)
 	h.draftsDir = filepath.Join(dir, "drafts")
+	h.templates, _ = config.LoadTemplates(dir)
 	h.post = func(fn func()) { h.queue <- fn }
 	seed(t, st)
 	st.OnChange(func(store.Change) { h.changed() })

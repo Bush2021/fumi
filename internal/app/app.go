@@ -34,13 +34,14 @@ import (
 
 // App is the state of Fumi's window. Its fields belong to the main thread.
 type App struct {
-	win      *mygo.Window
-	store    *store.Store
-	accounts *config.Accounts
-	settings *config.Settings
-	cacheDir string
-	secrets  config.Secrets
-	http     *http.Client
+	win       *mygo.Window
+	store     *store.Store
+	accounts  *config.Accounts
+	settings  *config.Settings
+	templates *config.Templates
+	cacheDir  string
+	secrets   config.Secrets
+	http      *http.Client
 
 	engines map[string]*running // by account ID
 	boxes   map[string][]store.Mailbox
@@ -151,6 +152,9 @@ func New(profile bool) (*App, error) {
 	desk.ShowTheme(settings.Theme)
 	a := newApp(st, outbox, accounts, settings, cache)
 	a.draftsDir = filepath.Join(data, "drafts")
+	if a.templates, err = config.LoadTemplates(data); err != nil {
+		log.Printf("templates: %v", err)
+	}
 	if profile {
 		if a.secrets, err = config.OpenSecretFile(data, mygo.Secrets); err != nil {
 			return nil, err

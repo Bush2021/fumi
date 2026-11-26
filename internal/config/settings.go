@@ -56,17 +56,4 @@ func LoadSettings(dir string) (*Settings, error) {
 	return s, json.Unmarshal(b, s)
 }
 
-func (s *Settings) Save() error {
-	b, err := json.MarshalIndent(s, "", "\t")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
-}
+func (s *Settings) Save() error { return writeJSON(s.path, s) }

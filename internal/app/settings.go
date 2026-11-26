@@ -101,6 +101,7 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 			})
 		})
+		a.templateSettings(c)
 		a.blockedSettings(c)
 		a.clientSettings(c)
 	})

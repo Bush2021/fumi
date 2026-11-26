@@ -132,20 +132,7 @@ func Load(dir string) (*Accounts, error) {
 }
 
 // Save writes the accounts, replacing the file whole.
-func (a *Accounts) Save() error {
-	b, err := json.MarshalIndent(a.List, "", "\t")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
-		return err
-	}
-	tmp := a.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, a.path)
-}
+func (a *Accounts) Save() error { return writeJSON(a.path, a.List) }
 
 // Add adds an account, giving it an ID.
 func (a *Accounts) Add(acc Account) Account {

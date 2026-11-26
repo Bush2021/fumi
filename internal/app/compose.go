@@ -67,6 +67,9 @@ type composer struct {
 	first, body ui.Handle // the field the composer starts in, and the editor
 	bar         formatBar
 	sig         string // the signature at the end of the text, as put there
+	// naming shows the dialog that names a template.
+	naming                    bool
+	templateName, templateErr string
 	// discarding closes once the copies of the draft on the servers are
 	// deleted, which a message taken back from the outbox waits for
 	// before it saves the draft there again.
@@ -384,6 +387,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		a.insertFiles(cm, files)
 	}
 	a.scheduleDialog(c, cm)
+	a.templateDialog(c, cm)
 	root.Children(func() {
 		type sender struct {
 			account string
@@ -494,6 +498,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			if kit.IconButton(c, "attach", iconPaperclip, "添加附件", "添加附件").Clicked() {
 				a.pickFiles(cm)
 			}
+			a.templateButton(c, cm)
 			ui.Spacer(c)
 			if inline && kit.IconButton(c, "pop-out", iconPopOut, "在新窗口中写", "在新窗口中写").Clicked() {
 				a.openComposer(cm)
