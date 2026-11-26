@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -196,7 +195,7 @@ func fullAddress(ad store.Address) string {
 // printMessage opens a message in a window of its own and asks the system
 // to print it.
 func (a *App) printMessage(m store.Message) {
-	remote := a.reader.remote[m.ID] || slices.Contains(a.settings.RemoteFrom, m.From.Addr)
+	remote := a.showsRemote(m)
 	e := a.engine(m.Account)
 	go func() {
 		b, ok, err := a.store.Body(m.ID)

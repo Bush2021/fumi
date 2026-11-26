@@ -43,6 +43,13 @@ func (a *App) settingsPage(c *ui.Context) {
 					a.saveSettings()
 				}
 			})
+			kit.SettingRow(c.Key("remote"), "自动显示远程图片", "图片从发件人的服务器取，对方会知道你读了信。", func() {
+				on := !a.settings.AskRemote
+				if ui.Switch(c, &on).Label("自动显示远程图片").Changed() {
+					a.settings.AskRemote = !on
+					a.saveSettings()
+				}
+			})
 			kit.SettingRow(c.Key("login"), "开机启动", "在托盘里启动，不打开窗口。", func() {
 				on := a.openAtLogin
 				if ui.Switch(c, &on).Label("开机启动").Changed() {

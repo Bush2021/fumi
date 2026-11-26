@@ -334,7 +334,7 @@ func (a *App) fetchBody(m store.Message) {
 func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 	r := &a.reader
 	t := c.Theme()
-	remote := r.remote[m.ID] || slices.Contains(a.settings.RemoteFrom, m.From.Addr)
+	remote := a.showsRemote(m)
 	key := docKey{m.ID, t.Dark, remote}
 	doc, ok := r.docs[key]
 	if !ok {
@@ -373,6 +373,11 @@ func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 	}
 	slot.show(doc.HTML, fmt.Sprintf("fumi://localhost/m%d/", m.ID))
 	ui.WebView(c, slot.view).AlignSelf(ui.Stretch).Height(max(slot.height, 48))
+}
+
+// showsRemote tells a message whose remote images load.
+func (a *App) showsRemote(m store.Message) bool {
+	return !a.settings.AskRemote || a.reader.remote[m.ID] || slices.Contains(a.settings.RemoteFrom, m.From.Addr)
 }
 
 func (a *App) attachments(c *ui.Context, m store.Message) {

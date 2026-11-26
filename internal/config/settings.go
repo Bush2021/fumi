@@ -16,7 +16,9 @@ type Settings struct {
 	Theme string
 	// ListWidth is the width of the list of threads beside the reader.
 	ListWidth float32
-	// RemoteFrom are the senders whose remote images load without asking.
+	// AskRemote asks before a message loads its remote images, which tells
+	// the sender it was read; RemoteFrom are the senders it does not ask for.
+	AskRemote  bool `json:",omitempty"`
 	RemoteFrom []string
 	// The OAuth clients the user registered for signing in to Gmail and to
 	// Microsoft accounts. Google's "Desktop app" secret is not secret: an
