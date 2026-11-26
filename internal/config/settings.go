@@ -32,6 +32,8 @@ type Settings struct {
 	Categories map[string]string
 	// Unsubscribed are the senders whose lists the user left, by address.
 	Unsubscribed []string `json:",omitempty"`
+	// Blocked are the senders whose mail goes to the junk, by address.
+	Blocked []string `json:",omitempty"`
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

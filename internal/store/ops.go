@@ -184,6 +184,23 @@ type Target struct {
 	Date    time.Time
 }
 
+// FromSenders returns, by account, the messages after the message ID after
+// whose sender is one of addrs (lower case), outside the trash, the junk,
+// Sent and Drafts.
+func (s *Store) FromSenders(after int64, addrs []string) (map[string][]int64, error) {
+	out := map[string][]int64{}
+	if len(addrs) == 0 {
+		return out, nil
+	}
+	err := s.r.query("SELECT m.id, m.account FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE m.id > ? AND "+visible+
+		" AND x.role NOT IN ('trash', 'junk', 'sent', 'drafts') AND lower(m.from_addr) IN ("+placeholders(len(addrs))+")",
+		append([]any{after}, anys(addrs)...), func(st *sqlite3.Stmt) {
+			account := st.ColumnText(1)
+			out[account] = append(out[account], st.ColumnInt64(0))
+		})
+	return out, err
+}
+
 // Targets returns the messages of threads that a view shows: those in
 // mailbox, or with mailbox 0, as for a search, those of every mailbox of
 // account but the trash and the junk. They come the earliest first.

@@ -29,6 +29,7 @@ func (a *App) messageMenu(m *ui.Menu, msg store.Message) {
 	if m.Item("打印…").Chosen() {
 		a.printMessage(msg)
 	}
+	a.blockMenu(m, msg)
 }
 
 // original is a message as the server keeps it, in a window of its own.

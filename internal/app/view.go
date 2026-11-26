@@ -26,6 +26,7 @@ func (a *App) view(c *ui.Context) {
 	a.signatureDialog(c)
 	a.identityDialog(c)
 	a.unsubscribeDialog(c)
+	a.blockDialog(c)
 	a.folderDialog(c)
 	a.folderDeletionDialog(c)
 	a.paletteView(c)

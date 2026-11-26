@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,12 @@ type App struct {
 	folder    folderForm
 	dropping  folderDeletion
 	signing   string // the account signing in again
+	blockQ    blocking
+	// passMu keeps one pass at a time of those that move mail by the
+	// user's rules, so that the next sees the messages the last hid.
+	passMu sync.Mutex
+	// blockedUpTo is the last message moveBlocked looked at.
+	blockedUpTo atomic.Int64
 
 	notifyKick chan struct{}
 	// notifyFrom is, by account, how old mail may be and still be told of:
@@ -290,6 +297,11 @@ func (a *App) reload() {
 	}
 	categories := a.categories()
 	thread, mailbox := a.reader.thread, a.reader.mailbox
+	blocked := slices.Clone(a.settings.Blocked)
+	engines := map[string]backend.Engine{}
+	for id, r := range a.engines {
+		engines[id] = r.engine
+	}
 	go func() {
 		boxes := map[string][]store.Mailbox{}
 		for _, id := range ids {
@@ -304,6 +316,7 @@ func (a *App) reload() {
 			}
 			boxes[id] = b
 		}
+		a.moveBlocked(blocked, boxes, engines)
 		var inboxes []store.Mailbox
 		for _, id := range ids {
 			for _, b := range boxes[id] {
