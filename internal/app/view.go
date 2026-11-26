@@ -254,7 +254,7 @@ func (a *App) listPane(c *ui.Context) {
 				c.After(searchDelay)
 			}
 		})
-		if l.inbox && l.query == "" {
+		if l.inbox && l.query == "" && !a.settings.OneInbox {
 			a.tabBar(c)
 		}
 		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {

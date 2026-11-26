@@ -36,9 +36,9 @@ func (a *App) categories() map[string]store.Category {
 	return out
 }
 
-// importantUnread counts the unread threads of an inbox's 重要 tab, which
-// its badge shows.
-func importantUnread(st *store.Store, account string, inbox int64, categories map[string]store.Category) int {
+// inboxUnread counts the unread threads an inbox's badge shows: those of
+// its 重要 tab, or every one when one is set and it has no tabs.
+func inboxUnread(st *store.Store, account string, inbox int64, categories map[string]store.Category, one bool) int {
 	threads, err := st.InboxThreads(account, inbox, true)
 	if err != nil {
 		log.Printf("unread: %v", err)
@@ -49,7 +49,7 @@ func importantUnread(st *store.Store, account string, inbox int64, categories ma
 		if !ok {
 			cat = t.Category()
 		}
-		if cat == store.Important {
+		if one || cat == store.Important {
 			n++
 		}
 	}
@@ -140,7 +140,7 @@ func (a *App) recategorize(threads []int64, cat store.Category) {
 
 // categoryMenu offers the tabs to move the senders of threads to.
 func (a *App) categoryMenu(m *ui.Menu, threads []int64, run *func()) {
-	if !a.list.inbox || a.list.query != "" || len(a.senders(threads)) == 0 {
+	if a.settings.OneInbox || !a.list.inbox || a.list.query != "" || len(a.senders(threads)) == 0 {
 		return
 	}
 	m.Submenu("归类到", func(m *ui.Menu) {

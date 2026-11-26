@@ -25,6 +25,8 @@ type Settings struct {
 	// installed app cannot keep it.
 	GoogleClientID, GoogleClientSecret string
 	MicrosoftClientID                  string
+	// OneInbox shows an inbox in one list, without the tabs of categories.
+	OneInbox bool `json:",omitempty"`
 	// Quiet turns off the notifications of new mail in 重要.
 	Quiet bool
 	// Answers are the user's answers to invitations, by account ID and the

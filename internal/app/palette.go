@@ -93,7 +93,7 @@ func (a *App) commands() []command {
 			out = append(out, command{label: "移动到…", words: "move yidong", key: "V", icon: iconFolderInput,
 				run: func() { a.openPalette(true) }})
 		}
-		if a.list.inbox && a.list.query == "" && len(a.senders(threads)) > 0 {
+		if !a.settings.OneInbox && a.list.inbox && a.list.query == "" && len(a.senders(threads)) > 0 {
 			for _, t := range tabs {
 				if t.cat != a.list.tab {
 					cat := t.cat

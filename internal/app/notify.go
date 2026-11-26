@@ -59,7 +59,7 @@ func (a *App) notify(arrived []store.Arrival) {
 		if !ok {
 			cat = m.Category()
 		}
-		if cat == store.Important && time.Since(m.Date) < notifyRecent && !m.Date.Before(a.notifyFrom[m.Account]) {
+		if (cat == store.Important || a.settings.OneInbox) && time.Since(m.Date) < notifyRecent && !m.Date.Before(a.notifyFrom[m.Account]) {
 			important = append(important, m)
 		}
 	}

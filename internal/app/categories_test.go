@@ -1,10 +1,48 @@
 package app
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/Bush2021/fumi/internal/store"
 )
+
+func TestOneInbox(t *testing.T) {
+	h := newHarness(t, false)
+	h.settings.Categories = nil
+	h.nav = navSettings
+	h.settle()
+	h.shot(t, "settings-tabs")
+	// The switch is at the end of the row its label starts.
+	r, ok := h.tt.Find("收件箱分类")
+	if !ok {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	h.tt.ClickAt(1214, r.Y+r.H)
+	h.settle()
+	if !h.settings.OneInbox || h.tt.HasText("只通知「重要」里的新邮件。") {
+		t.Fatalf("one inbox %v: %q", h.settings.OneInbox, h.tt.Texts())
+	}
+	h.choose("m" + itoa(h.box("INBOX").ID))
+	h.settle()
+	for _, s := range []string{"林晓, 我", "GitHub", "Golang Weekly", "Fastmail"} {
+		if !h.tt.HasText(s) {
+			t.Errorf("no %s: %q", s, h.tt.Texts())
+		}
+	}
+	if h.tt.HasText("订阅") {
+		t.Errorf("tabs show: %q", h.tt.Texts())
+	}
+	if n := h.box("INBOX").Unread; n != 2 {
+		t.Errorf("the badge counts %d, not every unread thread", n)
+	}
+	h.shot(t, "one-inbox")
+	h.tt.RightClick("Fastmail")
+	h.tt.Frame()
+	if menu := h.tt.Menu(); slices.Contains(menu, "归类到") {
+		t.Errorf("menu %q", menu)
+	}
+}
 
 func TestCategories(t *testing.T) {
 	h := newHarness(t, false)

@@ -40,8 +40,9 @@ type listed struct {
 
 // load reads the threads of the source; categories are the tabs the user
 // chose for senders, inboxes the inboxes of every account.
-// also are the messages the servers found for a search.
-func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64) (listed, error) {
+// also are the messages the servers found for a search; one shows an
+// inbox's threads in one list, whatever their tabs.
+func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64, one bool) (listed, error) {
 	out := listed{owners: map[int64]owner{}}
 	switch {
 	case s.query != "":
@@ -88,7 +89,7 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 			if t.Unread {
 				out.unread[cat]++
 			}
-			if cat == s.tab {
+			if one || cat == s.tab {
 				out.threads = append(out.threads, t.Thread)
 				out.from[t.Thread] = t.From
 			}

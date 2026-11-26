@@ -36,7 +36,19 @@ func (a *App) settingsPage(c *ui.Context) {
 			})
 		})
 		kit.Panel(c, func() {
-			kit.SettingRow(c.Key("notify"), "新邮件通知", "只通知「重要」里的新邮件。", func() {
+			kit.SettingRow(c.Key("tabs"), "收件箱分类", "按重要、通知、订阅、其他分成四栏。", func() {
+				on := !a.settings.OneInbox
+				if ui.Switch(c, &on).Label("收件箱分类").Changed() {
+					a.settings.OneInbox = !on
+					a.saveSettings()
+					a.reload()
+				}
+			})
+			notifyDetail := "只通知「重要」里的新邮件。"
+			if a.settings.OneInbox {
+				notifyDetail = ""
+			}
+			kit.SettingRow(c.Key("notify"), "新邮件通知", notifyDetail, func() {
 				on := !a.settings.Quiet
 				if ui.Switch(c, &on).Label("新邮件通知").Changed() {
 					a.settings.Quiet = !on

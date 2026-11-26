@@ -303,6 +303,7 @@ func (a *App) reload() {
 		also = a.found.ids
 	}
 	categories := a.categories()
+	one := a.settings.OneInbox
 	thread, mailbox := a.reader.thread, a.reader.mailbox
 	blocked := slices.Clone(a.settings.Blocked)
 	snoozed := slices.Clone(a.settings.Snoozed)
@@ -319,7 +320,7 @@ func (a *App) reload() {
 			}
 			for i := range b {
 				if b[i].Role == store.RoleInbox {
-					b[i].Unread = importantUnread(a.store, id, b[i].ID, categories)
+					b[i].Unread = inboxUnread(a.store, id, b[i].ID, categories, one)
 				}
 			}
 			boxes[id] = b
@@ -334,7 +335,7 @@ func (a *App) reload() {
 				}
 			}
 		}
-		threads, err := list.load(a.store, categories, inboxes, also)
+		threads, err := list.load(a.store, categories, inboxes, also, one)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
