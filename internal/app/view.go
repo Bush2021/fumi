@@ -27,6 +27,7 @@ func (a *App) view(c *ui.Context) {
 	a.identityDialog(c)
 	a.unsubscribeDialog(c)
 	a.blockDialog(c)
+	a.snoozeDialog(c)
 	a.folderDialog(c)
 	a.folderDeletionDialog(c)
 	a.paletteView(c)
@@ -63,8 +64,15 @@ func mailboxName(b store.Mailbox) string {
 // others by name, each after its parent.
 func sorted(boxes []store.Mailbox) []store.Mailbox {
 	out := slices.Clone(boxes)
+	// 稍后处理 comes after the inbox.
+	rank := func(b store.Mailbox) int {
+		if isSnooze(b) {
+			return 1
+		}
+		return 2 * roleOrder[b.Role]
+	}
 	slices.SortStableFunc(out, func(x, y store.Mailbox) int {
-		if d := roleOrder[x.Role] - roleOrder[y.Role]; d != 0 {
+		if d := rank(x) - rank(y); d != 0 {
 			return d
 		}
 		if x.Name < y.Name {
@@ -119,10 +127,7 @@ func (a *App) sidebar(c *ui.Context) {
 						continue
 					}
 					id := "m" + strconv.FormatInt(b.ID, 10)
-					icon := roleIcons[b.Role]
-					if icon == nil {
-						icon = iconFolder
-					}
+					icon := boxIcon(b)
 					var badge func()
 					if b.Unread > 0 && (b.Role == store.RoleInbox || b.Role == "" || b.Role == store.RoleArchive) {
 						badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(b.Unread))) }

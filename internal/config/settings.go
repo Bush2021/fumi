@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Settings are the user's choices that are not of an account, in
@@ -34,6 +35,16 @@ type Settings struct {
 	Unsubscribed []string `json:",omitempty"`
 	// Blocked are the senders whose mail goes to the junk, by address.
 	Blocked []string `json:",omitempty"`
+	// Snoozed are the threads put away until a time.
+	Snoozed []Snooze `json:",omitempty"`
+}
+
+// Snooze is a thread put away in an account's 稍后处理 mailbox, by the
+// Message-IDs of its messages, which go back to the inbox at Until.
+type Snooze struct {
+	Account    string
+	MessageIDs []string
+	Until      time.Time
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

@@ -30,4 +30,7 @@ func TestFromSenders(t *testing.T) {
 	if none, _ := s.FromSenders(0, nil); len(none) != 0 {
 		t.Errorf("no senders: %v", none)
 	}
+	if got, _ := s.WithMessageIDs(id["Work"], []string{"2", "1", "9"}); len(got) != 1 || got[0].MessageID != "2" || got[0].Thread == 0 {
+		t.Errorf("by Message-ID %+v", got)
+	}
 }

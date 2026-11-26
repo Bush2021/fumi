@@ -45,6 +45,9 @@ func boxIcon(b store.Mailbox) *ui.SVG {
 	if i := roleIcons[b.Role]; i != nil {
 		return i
 	}
+	if isSnooze(b) {
+		return iconClock
+	}
 	return iconFolder
 }
 

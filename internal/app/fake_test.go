@@ -21,6 +21,8 @@ type fakeEngine struct {
 	hold  chan struct{} // closed, lets DiscardDraft go on
 	found []int64       // what its search finds
 	asked []string      // the searches it was asked
+	// created, when set, is told of the mailboxes it makes.
+	created func(parent int64, name string)
 }
 
 var _ backend.Engine = (*fakeEngine)(nil)
@@ -66,6 +68,9 @@ func (f *fakeEngine) Send(_ context.Context, _ string, _ []string, raw, _ []byte
 }
 func (f *fakeEngine) KeepSent(context.Context, []byte) error { return nil }
 func (f *fakeEngine) CreateMailbox(_ context.Context, parent int64, name string) error {
+	if f.created != nil {
+		f.created(parent, name)
+	}
 	return f.did(fmt.Sprint("create ", parent, " ", name))
 }
 func (f *fakeEngine) RenameMailbox(_ context.Context, id int64, name string) error {

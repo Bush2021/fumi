@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
@@ -27,6 +28,7 @@ const (
 	verbMove
 	verbJunk
 	verbNotJunk
+	verbSnooze
 )
 
 // undoWindow is how long a move waits before the engine makes it: as long
@@ -156,6 +158,9 @@ func (a *App) canIn(v verb, account string, mailbox int64) bool {
 	case verbNotJunk:
 		_, ok := a.roleBox(account, store.RoleInbox)
 		return ok && cur.Role == store.RoleJunk
+	case verbSnooze:
+		_, ok := a.roleBox(account, store.RoleInbox)
+		return ok && !isSnooze(cur) && !slices.Contains([]string{store.RoleTrash, store.RoleJunk, store.RoleDrafts, store.RoleSent}, cur.Role)
 	case verbDelete:
 		if cur.Role == store.RoleTrash {
 			// Gmail empties its trash itself, and lets Fumi only move to it.
@@ -180,9 +185,10 @@ func (a *App) archiveBox(account string) (store.Mailbox, bool) {
 
 // act does v to threads of the list; dest is the mailbox verbMove moves
 // them to. A delete in the trash asks first, and deletes for good.
-func (a *App) act(v verb, threads []int64, dest int64) { a.do(v, threads, dest, false) }
+func (a *App) act(v verb, threads []int64, dest int64) { a.do(v, threads, dest, false, time.Time{}) }
 
-func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
+// do does v to threads; until is when verbSnooze brings them back.
+func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time.Time) {
 	groups := a.groups(threads)
 	if len(groups) == 0 {
 		return
@@ -220,6 +226,12 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 		case verbNotJunk:
 			b, _ := a.roleBox(g.account, store.RoleInbox)
 			j.dest = b.ID
+		case verbSnooze:
+			b, ok := a.snoozeBox(g.account)
+			if !ok {
+				return
+			}
+			j.dest = b.ID
 		case verbMove:
 			if dest == g.mailbox {
 				return
@@ -240,11 +252,15 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 	go func() {
 		var parts []undoPart
 		var errs []error
+		var snoozed []config.Snooze
 		for _, j := range jobs {
 			targets, err := a.store.Targets(j.account, j.mailbox, j.threads)
 			var ops []store.Op
 			if err == nil {
 				ops = opsFor(v, targets, j.mailbox, j.dest, j.expunge, now)
+			}
+			if v == verbSnooze {
+				snoozed = append(snoozed, snoozeOf(j.account, targets, ops, until)...)
 			}
 			var ids []int64
 			if err == nil && len(ops) > 0 {
@@ -264,13 +280,22 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool) {
 				log.Printf("act: %v", err)
 				a.notice = "没能完成：" + errorText(err)
 			}
+			if len(snoozed) > 0 {
+				a.settings.Snoozed = append(a.settings.Snoozed, snoozed...)
+				a.saveSettings()
+				a.scheduleWake()
+			}
 			if !moves || expunge || len(parts) == 0 {
 				return
 			}
 			undoID++
 			a.undo = undoable{undoID, parts}
 			u := a.undo
-			a.toasts = append(a.toasts, ui.Toast{ID: "moved", Title: movedText(v, len(threads), a.boxName(dest)),
+			to := a.boxName(dest)
+			if v == verbSnooze {
+				to = scheduleText(until, now)
+			}
+			a.toasts = append(a.toasts, ui.Toast{ID: "moved", Title: movedText(v, len(threads), to),
 				Timeout: undoWindow, Action: "撤销", OnAction: func() { a.takeBack(u) },
 				OnClose: func() {
 					// Its time is over, and so is the move's wait.
@@ -324,6 +349,7 @@ func opsFor(v verb, targets []store.Target, mailbox, dest int64, expunge bool, n
 			// A search archives what is in the inbox, and deletes what is
 			// anywhere but the trash.
 			case mailbox == 0 && v == verbArchive && t.Role != store.RoleInbox:
+			case v == verbSnooze && (t.Role == store.RoleSent || t.Role == store.RoleDrafts):
 			default:
 				ops = append(ops, store.Op{Message: t.ID, Kind: store.OpMove, Dest: dest, Due: due})
 			}
@@ -363,6 +389,8 @@ func movedText(v verb, n int, to string) string {
 		return "已将" + what + "标为垃圾邮件"
 	case verbNotJunk:
 		return "已将" + what + "移回收件箱"
+	case verbSnooze:
+		return strings.TrimSpace(what) + "会在" + to + " 回到收件箱"
 	}
 	if n > 1 {
 		what += " "
@@ -513,7 +541,7 @@ func (a *App) confirmDialog(c *ui.Context) {
 	case 1:
 		threads := f.threads
 		*f = confirmation{}
-		a.do(verbDelete, threads, 0, true)
+		a.do(verbDelete, threads, 0, true, time.Time{})
 	case 0, ui.AlertDismissed:
 		*f = confirmation{}
 	}
@@ -610,6 +638,9 @@ func (a *App) actionButtons(c *ui.Context) {
 		if kit.IconButton(c, "move", iconFolderInput, "移动到", "移动到（V）").Clicked() {
 			a.openPalette(true)
 		}
+		if a.can(verbSnooze) {
+			kit.IconButton(c, "snooze", iconClock, "稍后处理", "稍后处理").Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, nil) })
+		}
 	})
 }
 
@@ -653,6 +684,11 @@ func (a *App) rowMenu(m *ui.Menu, run *func()) {
 				dest := b.ID
 				*run = func() { a.act(verbMove, threads, dest) }
 			}
+		}
+	})
+	m.Submenu("稍后处理", func(m *ui.Menu) {
+		if a.can(verbSnooze) {
+			a.snoozeMenu(m, threads, run)
 		}
 	})
 	a.categoryMenu(m, threads, run)

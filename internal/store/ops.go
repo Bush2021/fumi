@@ -182,6 +182,9 @@ type Target struct {
 	Role    string // its mailbox's
 	Flags   Flags
 	Date    time.Time
+	// MessageID is the message's Message-ID, which its copies in other
+	// mailboxes share.
+	MessageID string
 }
 
 // FromSenders returns, by account, the messages after the message ID after
@@ -213,10 +216,29 @@ func (s *Store) Targets(account string, mailbox int64, threads []int64) ([]Targe
 	}
 	args = append(args, anys(threads)...)
 	var out []Target
-	err := s.r.query("SELECT m.id, m.thread, m.mailbox, x.role, m.flags, m.date FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+
+	err := s.r.query("SELECT "+targetColumns+" FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+
 		scope+" AND "+visible+" AND m.thread IN ("+placeholders(len(threads))+") ORDER BY m.date, m.id", args, func(st *sqlite3.Stmt) {
-		out = append(out, Target{ID: st.ColumnInt64(0), Thread: st.ColumnInt64(1), Mailbox: st.ColumnInt64(2), Role: st.ColumnText(3),
-			Flags: Flags(st.ColumnInt64(4)), Date: time.Unix(st.ColumnInt64(5), 0)})
+		out = append(out, targetOf(st))
 	})
 	return out, err
+}
+
+// WithMessageIDs returns the messages of a mailbox of some Message-IDs.
+func (s *Store) WithMessageIDs(mailbox int64, ids []string) ([]Target, error) {
+	var out []Target
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.r.query("SELECT "+targetColumns+" FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE m.mailbox = ? AND "+visible+
+		" AND m.message_id IN ("+placeholders(len(ids))+") ORDER BY m.date, m.id", append([]any{mailbox}, anys(ids)...), func(st *sqlite3.Stmt) {
+		out = append(out, targetOf(st))
+	})
+	return out, err
+}
+
+const targetColumns = "m.id, m.thread, m.mailbox, x.role, m.flags, m.date, m.message_id"
+
+func targetOf(st *sqlite3.Stmt) Target {
+	return Target{ID: st.ColumnInt64(0), Thread: st.ColumnInt64(1), Mailbox: st.ColumnInt64(2), Role: st.ColumnText(3),
+		Flags: Flags(st.ColumnInt64(4)), Date: time.Unix(st.ColumnInt64(5), 0), MessageID: st.ColumnText(6)}
 }

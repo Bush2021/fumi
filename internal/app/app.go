@@ -80,6 +80,8 @@ type App struct {
 	dropping  folderDeletion
 	signing   string // the account signing in again
 	blockQ    blocking
+	snoozeQ   snoozing
+	wakeTimer *time.Timer
 	// passMu keeps one pass at a time of those that move mail by the
 	// user's rules, so that the next sees the messages the last hid.
 	passMu sync.Mutex
@@ -225,6 +227,7 @@ func (a *App) Start() {
 		}
 	}
 	a.reload()
+	a.scheduleWake()
 	a.loadOutbox()
 	go a.runSender(context.Background())
 	a.pushDrafts()
@@ -302,6 +305,7 @@ func (a *App) reload() {
 	categories := a.categories()
 	thread, mailbox := a.reader.thread, a.reader.mailbox
 	blocked := slices.Clone(a.settings.Blocked)
+	snoozed := slices.Clone(a.settings.Snoozed)
 	engines := map[string]backend.Engine{}
 	for id, r := range a.engines {
 		engines[id] = r.engine
@@ -321,6 +325,7 @@ func (a *App) reload() {
 			boxes[id] = b
 		}
 		a.moveBlocked(blocked, boxes, engines)
+		a.wakeSnoozed(snoozed, boxes, engines)
 		var inboxes []store.Mailbox
 		for _, id := range ids {
 			for _, b := range boxes[id] {
