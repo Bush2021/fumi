@@ -52,6 +52,21 @@ type Account struct {
 	// server knows them: Gmail's "Send mail as", a domain's other
 	// addresses.
 	Aliases []Identity `json:",omitempty"`
+	// Color marks the account's threads in the unified inbox, as #rrggbb.
+	Color string `json:",omitempty"`
+}
+
+// Colors are those accounts take, in turn, until the user chooses another.
+var Colors = []string{"#3b82f6", "#f97316", "#10b981", "#a855f7", "#ef4444", "#eab308", "#06b6d4", "#ec4899"}
+
+// nextColor is the first of Colors no account has.
+func (a *Accounts) nextColor() string {
+	for _, c := range Colors {
+		if !slices.ContainsFunc(a.List, func(acc Account) bool { return strings.EqualFold(acc.Color, c) }) {
+			return c
+		}
+	}
+	return Colors[len(a.List)%len(Colors)]
 }
 
 // Identity is an address mail is sent from, with the name it shows.
@@ -108,6 +123,11 @@ func Load(dir string) (*Accounts, error) {
 	if err := json.Unmarshal(b, &a.List); err != nil {
 		return nil, err
 	}
+	for i := range a.List {
+		if a.List[i].Color == "" {
+			a.List[i].Color = a.nextColor()
+		}
+	}
 	return a, nil
 }
 
@@ -132,6 +152,7 @@ func (a *Accounts) Add(acc Account) Account {
 	var b [6]byte
 	rand.Read(b[:])
 	acc.ID = hex.EncodeToString(b[:])
+	acc.Color = a.nextColor()
 	a.List = append(a.List, acc)
 	return acc
 }

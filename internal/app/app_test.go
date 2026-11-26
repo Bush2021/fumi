@@ -32,7 +32,7 @@ func newHarness(t *testing.T, dark bool) *harness {
 	}
 	t.Cleanup(func() { st.Close() })
 	accounts, _ := config.Load(dir)
-	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
+	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", Color: config.Colors[0], IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
 	settings, _ := config.LoadSettings(dir)
 	// The tests of actions want every thread in one tab; TestCategories
 	// clears this.

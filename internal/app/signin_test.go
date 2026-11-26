@@ -16,7 +16,7 @@ import (
 
 func TestGmailAccount(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List = append(h.accounts.List, config.Account{ID: "g", Kind: config.KindGmail, Email: "me@gmail.com"})
+	h.accounts.List = append(h.accounts.List, config.Account{ID: "g", Kind: config.KindGmail, Email: "me@gmail.com", Color: config.Colors[1]})
 	boxes, err := h.store.SetMailboxes("g", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox, Remote: "INBOX"},
 		{Name: "[Gmail]/All Mail", Role: store.RoleAll}, {Name: "TRASH", Role: store.RoleTrash, Remote: "TRASH"}})
 	if err != nil {

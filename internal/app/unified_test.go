@@ -15,7 +15,7 @@ func TestUnifiedInbox(t *testing.T) {
 	if h.tt.HasText("所有收件箱") {
 		t.Fatal("one account shows the unified inbox")
 	}
-	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "kaede@work.example", Username: "kaede"})
+	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "kaede@work.example", Username: "kaede", Color: config.Colors[1]})
 	boxes, err := h.store.SetMailboxes("b", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox}, {Name: "Archive", Role: store.RoleArchive}})
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +36,18 @@ func TestUnifiedInbox(t *testing.T) {
 		t.Fatalf("unified %q", h.tt.Texts())
 	}
 	h.shot(t, "unified")
+	h.nav = navSettings
+	h.settle()
+	if _, ok := h.tt.Find("账户颜色"); !ok {
+		t.Errorf("no color in settings: %q", h.tt.Texts())
+	}
+	h.shot(t, "settings-colors")
+	h.setAccountColor("b", ui.Hex("#10b981"))
+	if acc, _ := h.account("b"); acc.Color != "#10b981" {
+		t.Errorf("color %q", acc.Color)
+	}
+	h.tt.Click("所有收件箱")
+	h.settle()
 	// Mio's thread is of b; GitHub's of a.
 	h.tt.Click("Mio")
 	h.settle()

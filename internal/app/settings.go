@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -69,6 +70,12 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 				id := acc.ID
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
+					if len(a.accounts.List) > 1 {
+						color := ui.Hex(acc.Color)
+						if ui.ColorWell(c.Key("color"), &color).Label("账户颜色").Tooltip("在「所有收件箱」里标出这个账户的邮件").Changed() {
+							a.setAccountColor(id, color)
+						}
+					}
 					if ui.Button(c.Key("identities"), "发件身份…").Clicked() {
 						a.editIdentities(acc)
 					}
@@ -96,6 +103,17 @@ func (a *App) settingsPage(c *ui.Context) {
 		})
 		a.clientSettings(c)
 	})
+}
+
+func (a *App) setAccountColor(id string, c ui.Color) {
+	for i := range a.accounts.List {
+		if a.accounts.List[i].ID == id {
+			a.accounts.List[i].Color = fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+		}
+	}
+	if err := a.accounts.Save(); err != nil {
+		a.notice = "没能保存：" + err.Error()
+	}
 }
 
 // identityForm is the dialog that names an account's sender and lists its

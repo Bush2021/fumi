@@ -315,6 +315,11 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		line := ui.Row(rc).Padding(10, 12).Gap(8).AlignItems(ui.Start).Radius(t.Radius)
 		line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, &menuRun) })
 		line.Children(func() {
+			if l.unified {
+				if acc, ok := a.account(l.owners[id].account); ok && acc.Color != "" {
+					ui.Box(rc).Absolute().Left(2).Top(12).Bottom(12).Width(3).Radius(2).Background(ui.Hex(acc.Color))
+				}
+			}
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
