@@ -416,7 +416,7 @@ func google(err error) error {
 		return err
 	}
 	switch t := strings.ToLower(se.Text); {
-	case strings.Contains(t, "scope"):
+	case strings.Contains(t, "scope"), strings.Contains(t, "insufficientpermissions"):
 		return ErrScope
 	case strings.Contains(t, "service_disabled"), strings.Contains(t, "has not been used"), strings.Contains(t, "is disabled"):
 		return ErrDisabled

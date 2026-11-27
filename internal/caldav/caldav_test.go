@@ -251,6 +251,15 @@ func TestWrongPassword(t *testing.T) {
 	}
 }
 
+// Google answers a token without the calendar scope with a GData error
+// that does not say "scope".
+func TestGoogleInsufficientPermissions(t *testing.T) {
+	body := `<?xml version="1.0" encoding="UTF-8"?> <errors xmlns="http://schemas.google.com/g/2005"> <error><domain>GData</domain><code>insufficientPermissions</code><internalReason>InsufficientPermission</internalReason> </error> </errors>`
+	if err := google(&StatusError{Code: http.StatusForbidden, Text: body}); err != ErrScope {
+		t.Errorf("error %v", err)
+	}
+}
+
 // A server with sync tokens: the changes since the last token, and a full
 // sync again when the server no longer takes it.
 func TestSyncCollection(t *testing.T) {
