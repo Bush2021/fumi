@@ -98,6 +98,19 @@ func Parse(cal *ical.Calendar) ([]*Event, error) {
 	return out, errors.Join(errs...)
 }
 
+// ParseEvent reads one VEVENT of a calendar object on its own, as an
+// invitation carries it.
+func ParseEvent(cal *ical.Calendar, comp *ical.Component) (*Event, error) {
+	ev, recurrenceID, err := zonesOf(cal).event(comp)
+	if err != nil {
+		return nil, err
+	}
+	if !recurrenceID.IsZero() {
+		ev.Recurs = true
+	}
+	return ev, nil
+}
+
 // Between returns the occurrences of the event that overlap the time from
 // from to to, in order.
 func (e *Event) Between(from, to time.Time) []Occurrence {

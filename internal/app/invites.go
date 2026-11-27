@@ -176,13 +176,18 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	id, att, _ := invitee(inv, acc)
 	me := invite.Person{Name: cmp.Or(id.Name, att.Name), Addr: id.Email}
 	name := cmp.Or(me.Name, id.Email)
+	reply, err := inv.Reply(me, status, time.Now())
+	if err != nil {
+		a.notice = "回复没能生成：" + err.Error()
+		return
+	}
 	refs := append(store.MessageIDs(m.References), m.MessageID)
 	msg := mailout.Message{
 		From:     &mail.Address{Name: id.Name, Address: id.Email},
 		To:       []*mail.Address{{Name: inv.Organizer.Name, Address: inv.Organizer.Addr}},
 		Subject:  subject + inv.Summary,
 		Text:     name + " " + done + "：" + inv.Summary,
-		Calendar: inv.Reply(me, status, time.Now()), CalendarMethod: invite.Reply,
+		Calendar: reply, CalendarMethod: invite.Reply,
 		InReplyTo: m.MessageID, References: refs,
 	}
 	msg.HTML = "<p>" + html.EscapeString(msg.Text) + "</p>"
@@ -257,7 +262,7 @@ func eventTime(inv *invite.Invite, now time.Time) string {
 		return day(inv.Start) + " – " + day(last) + " · 全天"
 	}
 	s := inv.Start.Local()
-	if inv.End.IsZero() {
+	if !inv.End.After(inv.Start) {
 		return day(s) + " " + s.Format("15:04")
 	}
 	e := inv.End.Local()

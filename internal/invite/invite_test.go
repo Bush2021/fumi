@@ -59,13 +59,19 @@ func TestParse(t *testing.T) {
 
 func TestReply(t *testing.T) {
 	inv, _ := Parse(outlook)
-	out := inv.Reply(Person{Name: "Kaede", Addr: "me@kaede.dev"}, Accepted, time.Date(2026, 11, 18, 1, 2, 3, 0, time.UTC))
+	out, err := inv.Reply(Person{Name: "Kaede", Addr: "me@kaede.dev"}, Accepted, time.Date(2026, 11, 18, 1, 2, 3, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"METHOD:REPLY", "UID:040000008200E00074C5B7101A82E008", "SEQUENCE:2", "DTSTAMP:20261118T010203Z",
 		"DTSTART;TZID=China Standard Time:20261120T140000", "ORGANIZER;CN=Mio:mailto:mio@work.example", "TZID:China Standard Time",
 		"PARTSTAT=ACCEPTED", "mailto:me@kaede.dev", "\r\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
+	}
+	if _, err := inv.Reply(Person{Name: `Kaede "K"`, Addr: "me@kaede.dev"}, Declined, time.Now()); err != nil {
+		t.Errorf("a name with quotes: %v", err)
 	}
 	if strings.Contains(out, "lin@example.com") {
 		t.Errorf("another attendee in the reply:\n%s", out)

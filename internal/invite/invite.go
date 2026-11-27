@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
-	ics "github.com/arran4/golang-ical"
+	"github.com/emersion/go-ical"
+
+	"github.com/Bush2021/fumi/internal/calendar"
 )
 
 // Methods of iTIP messages.
@@ -21,10 +23,10 @@ const (
 
 // Answers to an invitation, as PARTSTAT says them.
 const (
-	Accepted    = string(ics.ParticipationStatusAccepted)
-	Tentative   = string(ics.ParticipationStatusTentative)
-	Declined    = string(ics.ParticipationStatusDeclined)
-	NeedsAction = string(ics.ParticipationStatusNeedsAction)
+	Accepted    = "ACCEPTED"
+	Tentative   = "TENTATIVE"
+	Declined    = "DECLINED"
+	NeedsAction = "NEEDS-ACTION"
 )
 
 // Person is an event's organizer or one of its attendees.
@@ -41,15 +43,15 @@ type Invite struct {
 	Summary   string
 	Location  string
 	Start     time.Time
-	End       time.Time // zero when the event gives none
+	End       time.Time // Start when the event gives no end
 	AllDay    bool      // Start and End are dates, End the day after the last
 	Recurs    bool
 	Cancelled bool
 	Organizer Person
 	Attendees []Person
 
-	cal   *ics.Calendar
-	event *ics.VEvent
+	cal   *ical.Calendar
+	event *ical.Component
 }
 
 // ErrNoEvent is a calendar without an event.
@@ -57,72 +59,38 @@ var ErrNoEvent = errors.New("invite: no event")
 
 // Parse reads an iCalendar object.
 func Parse(data string) (*Invite, error) {
-	zones := map[string]*time.Location{}
-	cal, err := ics.ParseCalendarWithOptions(strings.NewReader(data), ics.WithTimezoneMapper(func(tzid string) *time.Location {
-		if loc := ics.WindowsTimezoneToIANA(tzid); loc != nil {
-			return loc
-		}
-		if _, err := time.LoadLocation(tzid); err == nil {
-			return nil
-		}
-		// A name Outlook made up, as "Customized Time Zone": the offset its
-		// VTIMEZONE gives standard time.
-		return zones[tzid]
-	}))
+	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range cal.Components {
-		if tz, ok := c.(*ics.VTimezone); ok {
-			if id := tz.GetProperty(ics.ComponentPropertyTzid); id != nil {
-				zones[id.Value] = standardOffset(tz, id.Value)
-			}
+	var comp *ical.Component
+	for _, c := range cal.Children {
+		if c.Name == ical.CompEvent {
+			comp = c
+			break
 		}
 	}
-	events := cal.Events()
-	if len(events) == 0 {
+	if comp == nil {
 		return nil, ErrNoEvent
 	}
-	ev := events[0]
-	inv := &Invite{cal: cal, event: ev, Method: strings.ToUpper(calendarProp(cal, ics.PropertyMethod))}
-	get := func(p ics.ComponentProperty) string {
-		if v := ev.GetProperty(p); v != nil {
-			return v.Value
-		}
-		return ""
-	}
-	inv.UID = get(ics.ComponentPropertyUniqueId)
-	inv.Sequence, _ = strconv.Atoi(get(ics.ComponentPropertySequence))
-	inv.Summary = get(ics.ComponentPropertySummary)
-	inv.Location = get(ics.ComponentPropertyLocation)
-	inv.Recurs = get(ics.ComponentPropertyRrule) != ""
-	inv.Cancelled = inv.Method == Cancel || strings.EqualFold(get(ics.ComponentPropertyStatus), "CANCELLED")
-	if p := ev.GetProperty(ics.ComponentPropertyDtStart); p != nil {
-		inv.AllDay = len(p.Value) == 8 || strings.EqualFold(first(p.ICalParameters["VALUE"]), "DATE")
-	}
-	if inv.AllDay {
-		inv.Start, err = ev.GetAllDayStartAt()
-		if err == nil {
-			inv.End, _ = ev.GetAllDayEndAt()
-		}
-	} else {
-		inv.Start, err = ev.GetStartAt()
-		if err == nil {
-			inv.End, _ = ev.GetEndAt()
-		}
-	}
+	ev, err := calendar.ParseEvent(cal, comp)
 	if err != nil {
 		return nil, err
 	}
-	if inv.End.IsZero() && inv.AllDay {
-		inv.End = inv.Start.AddDate(0, 0, 1)
+	method, _ := cal.Props.Text(ical.PropMethod)
+	inv := &Invite{Method: strings.ToUpper(method), UID: ev.UID, Summary: ev.Summary, Location: ev.Location,
+		Start: ev.Start, End: ev.End, AllDay: ev.AllDay, Recurs: comp.Props.Get(ical.PropRecurrenceRule) != nil,
+		cal: cal, event: comp}
+	inv.Cancelled = inv.Method == Cancel || ev.Cancelled
+	if p := comp.Props.Get(ical.PropSequence); p != nil {
+		inv.Sequence, _ = strconv.Atoi(p.Value)
 	}
-	if o := ev.GetProperty(ics.ComponentPropertyOrganizer); o != nil {
-		inv.Organizer = Person{Name: first(o.ICalParameters[string(ics.ParameterCn)]), Addr: mailto(o.Value)}
+	if o := comp.Props.Get(ical.PropOrganizer); o != nil {
+		inv.Organizer = Person{Name: o.Params.Get(ical.ParamCommonName), Addr: mailto(o.Value)}
 	}
-	for _, a := range ev.Attendees() {
-		inv.Attendees = append(inv.Attendees, Person{Name: first(a.ICalParameters[string(ics.ParameterCn)]),
-			Addr: mailto(a.Value), Status: strings.ToUpper(string(a.ParticipationStatus()))})
+	for _, a := range comp.Props.Values(ical.PropAttendee) {
+		inv.Attendees = append(inv.Attendees, Person{Name: a.Params.Get(ical.ParamCommonName), Addr: mailto(a.Value),
+			Status: strings.ToUpper(a.Params.Get(ical.ParamParticipationStatus))})
 	}
 	return inv, nil
 }
@@ -137,79 +105,47 @@ func (inv *Invite) Attendee(addr string) (Person, bool) {
 	return Person{}, false
 }
 
+// paramSafe keeps out of a parameter what iCalendar cannot carry in one.
+var paramSafe = strings.NewReplacer("\"", "'", "\r", " ", "\n", " ")
+
 // Reply writes the iTIP REPLY of me to the invitation: the event as the
 // organizer knows it, with me alone among its attendees, answering
 // status.
-func (inv *Invite) Reply(me Person, status string, now time.Time) string {
-	cal := ics.NewCalendarFor("Fumi")
-	cal.SetMethod(ics.MethodReply)
+func (inv *Invite) Reply(me Person, status string, now time.Time) (string, error) {
+	cal := ical.NewCalendar()
+	cal.Props.SetText(ical.PropVersion, "2.0")
+	cal.Props.SetText(ical.PropProductID, "-//Fumi//Fumi//EN")
+	cal.Props.SetText(ical.PropMethod, Reply)
 	// The times of the event are in the zones the invitation defined.
-	for _, c := range inv.cal.Components {
-		if tz, ok := c.(*ics.VTimezone); ok {
-			cal.Components = append(cal.Components, tz)
+	for _, c := range inv.cal.Children {
+		if c.Name == ical.CompTimezone {
+			cal.Children = append(cal.Children, c)
 		}
 	}
-	ev := cal.AddEvent(inv.UID)
-	for _, p := range []ics.ComponentProperty{ics.ComponentPropertyDtStart, ics.ComponentPropertyDtEnd, ics.ComponentPropertyRecurrenceId,
-		ics.ComponentPropertyOrganizer, ics.ComponentPropertySummary, ics.ComponentPropertyLocation} {
-		if v := inv.event.GetProperty(p); v != nil {
-			ev.Properties = append(ev.Properties, *v)
+	ev := ical.NewComponent(ical.CompEvent)
+	for _, name := range []string{ical.PropUID, ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceID,
+		ical.PropOrganizer, ical.PropSummary, ical.PropLocation} {
+		if p := inv.event.Props.Get(name); p != nil {
+			ev.Props.Set(p)
 		}
 	}
-	ev.SetSequence(inv.Sequence)
-	ev.SetDtStampTime(now)
-	params := []ics.PropertyParameter{&ics.KeyValues{Key: string(ics.ParameterParticipationStatus), Value: []string{status}}}
+	seq := ical.NewProp(ical.PropSequence)
+	seq.Value = strconv.Itoa(inv.Sequence)
+	ev.Props.Set(seq)
+	ev.Props.SetDateTime(ical.PropDateTimeStamp, now.UTC())
+	att := ical.NewProp(ical.PropAttendee)
+	att.Value = "mailto:" + paramSafe.Replace(me.Addr)
+	att.Params.Set(ical.ParamParticipationStatus, status)
 	if me.Name != "" {
-		params = append(params, ics.WithCN(me.Name))
+		att.Params.Set(ical.ParamCommonName, paramSafe.Replace(me.Name))
 	}
-	ev.AddAttendee("mailto:"+me.Addr, params...)
-	return cal.Serialize(ics.WithNewLineWindows)
-}
-
-// standardOffset is the zone of a VTIMEZONE's standard time, without its
-// daylight saving time.
-func standardOffset(tz *ics.VTimezone, name string) *time.Location {
-	for _, c := range tz.Components {
-		if s, ok := c.(*ics.Standard); ok {
-			if p := s.GetProperty(ics.ComponentProperty(ics.PropertyTzoffsetto)); p != nil {
-				if off, ok := parseOffset(p.Value); ok {
-					return time.FixedZone(name, off)
-				}
-			}
-		}
+	ev.Props.Set(att)
+	cal.Children = append(cal.Children, ev)
+	var b strings.Builder
+	if err := ical.NewEncoder(&b).Encode(cal); err != nil {
+		return "", err
 	}
-	return nil
-}
-
-// parseOffset reads a UTC offset as "+0800" or "-053000", in seconds.
-func parseOffset(s string) (int, bool) {
-	if len(s) != 5 && len(s) != 7 || (s[0] != '+' && s[0] != '-') {
-		return 0, false
-	}
-	n := 0
-	for i, unit := range []int{3600, 60, 1} {
-		if 1+2*i >= len(s) {
-			break
-		}
-		v, err := strconv.Atoi(s[1+2*i : 3+2*i])
-		if err != nil {
-			return 0, false
-		}
-		n += v * unit
-	}
-	if s[0] == '-' {
-		n = -n
-	}
-	return n, true
-}
-
-func calendarProp(cal *ics.Calendar, p ics.Property) string {
-	for _, cp := range cal.CalendarProperties {
-		if cp.IANAToken == string(p) {
-			return cp.Value
-		}
-	}
-	return ""
+	return b.String(), nil
 }
 
 func mailto(v string) string {
@@ -217,11 +153,4 @@ func mailto(v string) string {
 		return strings.ToLower(v[7:])
 	}
 	return strings.ToLower(v)
-}
-
-func first(v []string) string {
-	if len(v) == 0 {
-		return ""
-	}
-	return v[0]
 }
