@@ -22,7 +22,7 @@ func (a *App) outboxPage(c *ui.Context) {
 		kit.Panel(c, func() {
 			for _, it := range a.outgoing {
 				state := "正在发送"
-				later := !it.Sent && time.Until(it.Due) > undoSend
+				later := !it.Sent && time.Until(it.Due) > a.undoSend()
 				switch {
 				case later:
 					state = "定时：" + scheduleText(it.Due, time.Now())

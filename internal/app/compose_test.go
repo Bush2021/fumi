@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
 
@@ -182,6 +184,44 @@ func TestSendKeepsComposerUntilQueued(t *testing.T) {
 	}
 }
 
+// TestSendFails tells of a message that did not go, as the toast said it
+// was sent, and once only.
+func TestSendFails(t *testing.T) {
+	h := newHarness(t, false)
+	f := h.fake()
+	f.refuse = errors.New("connection reset")
+	var shown []mygo.NotificationOptions
+	h.showNotification = func(o mygo.NotificationOptions) { shown = append(shown, o) }
+	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@kaede.dev", Rcpt: []string{"lin@example.com"}, Subject: "周报"}, []byte("raw"), []byte("raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		done := make(chan error, 1)
+		go func() { done <- h.sendItem(t.Context(), it) }()
+		for len(done) == 0 {
+			h.settle()
+		}
+		if <-done == nil {
+			t.Fatal("sent")
+		}
+		h.settle()
+		items, _ := h.outbox.List()
+		it = items[0]
+	}
+	if !h.tt.HasText("邮件没能发出") || !h.tt.HasText("connection reset 稍后会自动重试。") {
+		t.Errorf("%q", h.tt.Texts())
+	}
+	h.shot(t, "send-failed")
+	if len(shown) != 1 || shown[0].Body != "周报" {
+		t.Errorf("notifications %+v", shown)
+	}
+	h.OpenNotification(shown[0].ID)
+	if h.nav != navOutbox {
+		t.Errorf("nav %q", h.nav)
+	}
+}
+
 func TestUndoSend(t *testing.T) {
 	h := newHarness(t, false)
 	f := h.fake()
@@ -196,12 +236,16 @@ func TestUndoSend(t *testing.T) {
 	h.tt.Key(ui.Ctrl, ui.KeyEnter)
 	h.settle()
 	items, _ := h.outbox.List()
-	if len(items) != 1 || items[0].MessageID != id || time.Until(items[0].Due) < undoSend/2 {
+	if len(items) != 1 || items[0].MessageID != id || time.Until(items[0].Due) < h.undoSend()/2 {
 		t.Fatalf("outbox %+v", items)
 	}
 	if _, err := os.Stat(filepath.Join(h.draftDir(id), "draft.json")); err != nil {
 		t.Fatalf("no draft to take back: %v", err)
 	}
+	if !h.tt.HasText("邮件已发送") {
+		t.Errorf("no 邮件已发送: %q", h.tt.Texts())
+	}
+	h.shot(t, "sent")
 	if err := h.tt.Click("撤销"); err != nil {
 		t.Fatalf("%v: %q", err, h.tt.Texts())
 	}

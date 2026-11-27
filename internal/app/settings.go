@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/Bush2021/mygo-kit/desk"
@@ -59,6 +60,13 @@ func (a *App) settingsPage(c *ui.Context) {
 				on := !a.settings.AskRemote
 				if ui.Switch(c, &on).Label("自动显示远程图片").Changed() {
 					a.settings.AskRemote = !on
+					a.saveSettings()
+				}
+			})
+			undo := max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0)
+			kit.SettingRow(c.Key("undo"), "撤销发送时间", "", func() {
+				if kit.Segmented(c, "undo", &undo, "5 秒", "10 秒", "20 秒", "30 秒").Changed() {
+					a.settings.UndoSend = undoChoices[undo]
 					a.saveSettings()
 				}
 			})

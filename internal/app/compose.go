@@ -728,7 +728,7 @@ func (a *App) send(cm *composer, at time.Time) {
 	}
 	scheduled := !at.IsZero()
 	if !scheduled {
-		at = time.Now().Add(undoSend)
+		at = time.Now().Add(a.undoSend())
 	}
 	item := mailout.Item{Account: acc.ID, From: id.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
 		Due: at, MessageID: cm.messageID}
@@ -758,7 +758,7 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		a.unsent[it.ID] = cm
 		a.dropServerDraft(cm)
 		a.closeComposer(cm)
-		title, timeout := "正在发送…", undoSend
+		title, timeout := "邮件已发送", a.undoSend()
 		if scheduled {
 			title, timeout = "将在"+scheduleText(at, time.Now())+"发送", 8*time.Second
 		}
@@ -820,6 +820,3 @@ func laterTimes(now time.Time) []time.Time {
 	return []time.Time{at(1, 8), at(1, 13), at(monday, 8)}
 }
 
-func toastSent(it mailout.Item) ui.Toast {
-	return ui.Toast{ID: "sending", Title: "邮件已发出", Type: "success"}
-}

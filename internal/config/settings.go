@@ -29,6 +29,9 @@ type Settings struct {
 	OneInbox bool `json:",omitempty"`
 	// Quiet turns off the notifications of new mail in 重要.
 	Quiet bool
+	// UndoSend is how many seconds a message sent waits in the outbox, for
+	// the user to take it back: 5, 10, 20 or 30, 0 for 10.
+	UndoSend int `json:",omitempty"`
 	// Answers are the user's answers to invitations, by account ID and the
 	// event's UID.
 	Answers map[string]Answer

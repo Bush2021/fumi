@@ -21,6 +21,7 @@ type fakeEngine struct {
 	hold  chan struct{} // closed, lets DiscardDraft go on
 	found []int64       // what its search finds
 	asked []string      // the searches it was asked
+	refuse error        // what Send returns
 	// created, when set, is told of the mailboxes it makes.
 	created func(parent int64, name string)
 }
@@ -62,8 +63,11 @@ func (f *fakeEngine) DiscardDraft(_ context.Context, id string) error {
 }
 func (f *fakeEngine) Send(_ context.Context, _ string, _ []string, raw, _ []byte) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refuse != nil {
+		return f.refuse
+	}
 	f.sent = append(f.sent, raw)
-	f.mu.Unlock()
 	return nil
 }
 func (f *fakeEngine) KeepSent(context.Context, []byte) error { return nil }

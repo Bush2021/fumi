@@ -8,6 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailout"
@@ -100,6 +103,10 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		return found{acc, ok, a.engine(it.Account)}
 	})
 	fail := func(err error, stuck bool) error {
+		// The toast said 邮件已发送, so the first failure to send says so.
+		if !it.Sent && it.Err == "" {
+			a.update(func() { a.sendFailed(it, errorText(err), stuck) })
+		}
 		it.Err, it.Stuck = errorText(err), stuck
 		if err := a.outbox.Save(it); err != nil {
 			log.Printf("outbox: %v", err)
@@ -142,7 +149,6 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 				log.Printf("answered: %v", err)
 			}
 		}
-		a.update(func() { a.toasts = append(a.toasts, toastSent(it)) })
 	}
 	copy, err := a.outbox.Copy(it.ID)
 	if err == nil {
@@ -158,9 +164,34 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 	return a.outbox.Remove(it.ID)
 }
 
-// undoSend is how long a message waits in the outbox before it is sent,
-// for the user to take it back.
-const undoSend = 10 * time.Second
+// undoChoices are the seconds Settings offers a message sent to wait in
+// the outbox, for the user to take it back.
+var undoChoices = []int{5, 10, 20, 30}
+
+// undoSend is how long a message waits in the outbox before it is sent.
+func (a *App) undoSend() time.Duration {
+	if !slices.Contains(undoChoices, a.settings.UndoSend) {
+		return 10 * time.Second
+	}
+	return time.Duration(a.settings.UndoSend) * time.Second
+}
+
+// sendFailed tells that a message did not go: in a toast that stays, and
+// in a notification when the window is not in front.
+func (a *App) sendFailed(it mailout.Item, why string, stuck bool) {
+	if !stuck {
+		why += " 稍后会自动重试。"
+	}
+	a.toasts = append(a.toasts, ui.Toast{ID: "failed/" + it.ID, Title: "邮件没能发出", Description: why, Type: "error",
+		Timeout: -1, Action: "查看", OnAction: func() { a.nav = navOutbox }})
+	if a.win == nil || !a.win.IsFocused() {
+		title := it.Subject
+		if title == "" {
+			title = "（无主题）"
+		}
+		a.showNotification(mygo.NotificationOptions{ID: navOutbox, Title: "邮件没能发出", Body: title})
+	}
+}
 
 // unsend takes a message back from the outbox before it is sent, and opens
 // it again in a composer, as a draft.

@@ -101,6 +101,10 @@ func notificationID(m store.Arrival) string {
 
 // OpenNotification opens the thread of a notification clicked.
 func (a *App) OpenNotification(id string) {
+	if id == navOutbox {
+		a.nav = navOutbox
+		return
+	}
 	parts := strings.Split(id, "/")
 	if len(parts) != 3 || parts[0] != "thread" {
 		return
