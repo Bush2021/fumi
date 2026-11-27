@@ -21,6 +21,9 @@ func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
 	flag.Parse()
 	mygo.App.SetName("Fumi")
+	// Fumi is written in Chinese: MyGo's own controls, as the calendar's
+	// month and the menus of text fields, say their words in it too.
+	mygo.App.SetLanguages("zh-Hans")
 	if *profile == "" {
 		*profile = portableData()
 	}
