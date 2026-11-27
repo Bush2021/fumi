@@ -111,8 +111,8 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 func (a *App) readerPane(c *ui.Context) {
 	r := &a.reader
 	t := c.Theme()
-	if n := a.list.picks.Len(); n > 1 {
-		a.pickedPane(c, n)
+	if a.list.checked() {
+		a.pickedPane(c, a.list.picks.Len())
 		return
 	}
 	if r.thread == 0 {

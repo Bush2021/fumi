@@ -124,8 +124,73 @@ type threadList struct {
 	state   ui.ListState
 	chosen  int
 	picks   ui.Selection[int64] // the threads chosen, when several are
+	// checking is set while the threads in picks were checked with the
+	// boxes, which choose even one without opening it; seen is what the
+	// list held then, which a click on a row changes.
+	checking bool
+	seen     choice
 	opened  int64               // the thread the reader shows
 	want    int64               // a thread to choose when the threads come
+}
+
+type choice struct {
+	chosen int64
+	picks  []int64
+}
+
+func (l *threadList) choice() choice {
+	ch := choice{picks: slices.Sorted(l.picks.All())}
+	if l.chosen >= 0 && l.chosen < len(l.threads) {
+		ch.chosen = l.threads[l.chosen]
+	}
+	return ch
+}
+
+// checked tells whether the threads in picks are a choice of several to
+// act on, rather than the one open.
+func (l *threadList) checked() bool {
+	return l.picks.Len() > 1 || l.checking && l.picks.Len() > 0
+}
+
+// check checks or unchecks a thread's box. The first box checked leaves
+// the thread open out.
+func (l *threadList) check(id int64, on bool) {
+	if !l.checked() {
+		l.picks.Clear()
+	}
+	if on {
+		l.picks.Add(id)
+	} else {
+		l.picks.Remove(id)
+	}
+	l.checking = l.picks.Len() > 0
+	l.seen = l.choice()
+}
+
+// checkAll checks every thread listed, or none.
+func (l *threadList) checkAll(on bool) {
+	l.picks.Clear()
+	if on {
+		for _, id := range l.threads {
+			l.picks.Add(id)
+		}
+	}
+	l.checking = on && len(l.threads) > 0
+	l.seen = l.choice()
+}
+
+// clicked ends the checking once the list's choice changed by a click or
+// a key, unless that left several threads chosen.
+func (l *threadList) clicked() {
+	if !l.checking {
+		return
+	}
+	now := l.choice()
+	if now.chosen == l.seen.chosen && slices.Equal(now.picks, l.seen.picks) {
+		return
+	}
+	l.checking = l.picks.Len() > 1
+	l.seen = now
 }
 
 func (l *threadList) source() listSource {
@@ -142,6 +207,7 @@ func (l *threadList) show(s listSource) {
 // follows its thread as rows come and go only while the selection holds it.
 func (l *threadList) choose(i int) {
 	l.picks.Clear()
+	l.checking = false
 	if i >= 0 && i < len(l.threads) {
 		l.picks.Add(l.threads[i])
 	}

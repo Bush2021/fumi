@@ -113,7 +113,7 @@ func (a *App) roleBox(account, role string) (store.Mailbox, bool) {
 // open.
 func (a *App) picked() []int64 {
 	l := &a.list
-	if l.picks.Len() > 1 {
+	if l.checked() {
 		var out []int64
 		for _, t := range l.threads {
 			if l.picks.Has(t) {
@@ -609,7 +609,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	case c.Shortcut(0, ui.KeySlash):
 		a.searchField.Focus(c)
 	case c.Shortcut(0, ui.KeyEscape):
-		l.picks.Clear()
+		l.checkAll(false)
 	}
 }
 

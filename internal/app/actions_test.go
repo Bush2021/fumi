@@ -222,6 +222,50 @@ func TestPickSeveral(t *testing.T) {
 	}
 }
 
+// TestCheckBoxes checks threads with their boxes, which opens none, and a
+// click on a row opens it again.
+func TestCheckBoxes(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	if err := h.tt.Click("选择 Your November invoice"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.tt.HasText("已选择 1 个会话") || len(h.picked()) != 1 || h.picked()[0] == h.reader.thread {
+		t.Fatalf("one checked: %q %v", h.tt.Texts(), h.picked())
+	}
+	if box, _ := h.tt.AccessByRole(ui.RoleCheckBox, "选择 [Bush2021/fumi] Add the reader (#12)"); box.Checked {
+		t.Error("the thread open is checked")
+	}
+	h.tt.Click("选择 [Bush2021/fumi] Add the reader (#12)")
+	h.settle()
+	if !h.tt.HasText("已选择 2 个会话") {
+		t.Fatalf("two checked: %q", h.tt.Texts())
+	}
+	h.shot(t, "checked")
+	if all, _ := h.tt.AccessByRole(ui.RoleCheckBox, "全选"); !all.Mixed {
+		t.Errorf("全选 %+v", all)
+	}
+	h.tt.Click("全选")
+	h.settle()
+	if n := len(h.picked()); n != len(h.list.threads) {
+		t.Errorf("全选 checked %d of %d", n, len(h.list.threads))
+	}
+	h.tt.Click("全选")
+	h.settle()
+	if h.list.checked() {
+		t.Errorf("全选 again left %v", h.picked())
+	}
+	h.tt.Click("选择 Your November invoice")
+	h.settle()
+	h.tt.Click("GitHub")
+	h.settle()
+	if h.list.checked() || h.reader.thread != h.list.threads[0] {
+		t.Errorf("a click on the row: checked %v, open %d", h.picked(), h.reader.thread)
+	}
+}
+
 // moves returns the moves waiting for the engine.
 func (h *harness) moves() []store.Op {
 	due, _ := h.store.DueOps("a", time.Now().Add(time.Hour))

@@ -67,7 +67,7 @@ func (a *App) commands() []command {
 		return out
 	}
 	out = append(out, command{label: "写邮件", words: "compose new write xie", key: "C", icon: iconPen, run: a.compose})
-	if len(a.reader.msgs) > 0 && a.list.picks.Len() <= 1 {
+	if len(a.reader.msgs) > 0 && !a.list.checked() {
 		for _, r := range []struct {
 			label, words, key string
 			icon              *ui.SVG

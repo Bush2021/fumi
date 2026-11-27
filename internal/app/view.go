@@ -241,6 +241,17 @@ func (a *App) listPane(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.Title(c, title).Grow(1)
+			if len(l.threads) > 0 {
+				all := ui.CheckOff
+				switch n := l.picks.Len(); {
+				case !l.checked():
+				case n == len(l.threads):
+					all = ui.CheckOn
+				default:
+					all = ui.CheckMixed
+				}
+				ui.CheckboxState(c.Key("check-all"), &all, "").Label("全选").Tooltip("全选").OnClick(func() { l.checkAll(all == ui.CheckOn) })
+			}
 			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, "全部标为已读", "全部标为已读").Clicked() {
 				a.markAllRead()
 			}
@@ -331,6 +342,8 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 					ui.Box(rc).Absolute().Left(2).Top(12).Bottom(12).Width(3).Radius(2).Background(ui.Hex(acc.Color))
 				}
 			}
+			on := l.checked() && l.picks.Has(id)
+			ui.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on) })
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
@@ -358,11 +371,12 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		})
 	})
 	c.SetTheme(t)
+	l.clicked()
 	if l.query != "" {
 		a.serverSearchRow(c)
 	}
 	// Choosing several threads opens none of them, which would mark it read.
-	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && l.picks.Len() <= 1 {
+	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && !l.checked() {
 		l.opened = l.threads[l.chosen]
 		account, mailbox := a.scopeOf(l.opened)
 		a.openThread(account, l.opened, mailbox)
