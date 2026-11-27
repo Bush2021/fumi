@@ -17,9 +17,9 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 7
+const version = 8
 
-const schema = `
+var schema = `
 PRAGMA journal_mode = WAL;
 CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 INSERT INTO meta VALUES ('thread', 0);
@@ -66,7 +66,22 @@ CREATE TABLE messages (
 );
 CREATE INDEX messages_by_remote ON messages (account, remote) WHERE remote != '';
 CREATE INDEX messages_by_date ON messages (mailbox, date);
-CREATE INDEX messages_by_thread ON messages (thread);
+CREATE INDEX messages_by_thread ON messages (thread, mailbox, date);
+-- The mailboxes' unread counts read only the unread messages.
+CREATE INDEX messages_unread ON messages (mailbox) WHERE flags & 1 = 0 AND hidden = 0 AND flags & 16 = 0;
+-- A row for each thread with visible messages in a mailbox, which the lists
+-- read instead of grouping the messages: the latest one's date, sender and
+-- kind, and how many are unread. The triggers below keep it.
+CREATE TABLE mailbox_threads (
+	mailbox INTEGER NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+	thread INTEGER NOT NULL,
+	date INTEGER NOT NULL,
+	from_addr TEXT NOT NULL,
+	kind INTEGER NOT NULL,
+	unread INTEGER NOT NULL,
+	PRIMARY KEY (mailbox, thread)
+) WITHOUT ROWID;
+CREATE INDEX mailbox_threads_by_date ON mailbox_threads (mailbox, date);
 CREATE TABLE thread_ids (
 	account TEXT NOT NULL,
 	message_id TEXT NOT NULL,
@@ -111,7 +126,45 @@ CREATE VIRTUAL TABLE search USING fts5(subject, sender, recipient, cc, body, con
 CREATE TRIGGER messages_unindex AFTER DELETE ON messages BEGIN
 	DELETE FROM search WHERE rowid = old.id;
 END;
+CREATE TRIGGER messages_summary_insert AFTER INSERT ON messages BEGIN
+` + summaryAdd("new") + `
+END;
+CREATE TRIGGER messages_summary_delete AFTER DELETE ON messages BEGIN
+` + summaryRemove("old") + `
+END;
+CREATE TRIGGER messages_summary_update AFTER UPDATE OF mailbox, thread, date, from_addr, kind, flags, hidden ON messages BEGIN
+` + summaryRemove("old") + summaryAdd("new") + `
+END;
 `
+
+// summaryAdd is what a message row r, visible, adds to its thread's row of
+// mailbox_threads. Each step is an index lookup: a thread can hold
+// thousands of messages, which counting again on every change would read.
+func summaryAdd(r string) string {
+	return `	INSERT INTO mailbox_threads (mailbox, thread, date, from_addr, kind, unread)
+		SELECT ` + r + `.mailbox, ` + r + `.thread, ` + r + `.date, ` + r + `.from_addr, ` + r + `.kind, ` + r + `.flags & 1 = 0
+		WHERE ` + r + `.hidden = 0 AND ` + r + `.flags & 16 = 0
+		ON CONFLICT (mailbox, thread) DO UPDATE SET unread = unread + excluded.unread,
+			date = iif(excluded.date >= date, excluded.date, date),
+			from_addr = iif(excluded.date >= date, excluded.from_addr, from_addr),
+			kind = iif(excluded.date >= date, excluded.kind, kind);
+`
+}
+
+// summaryRemove takes a message row r, visible, out of its thread's row:
+// the row goes with the thread's last visible message, and takes the next
+// latest when r was the latest.
+func summaryRemove(r string) string {
+	in := `mailbox = ` + r + `.mailbox AND thread = ` + r + `.thread`
+	was := r + `.hidden = 0 AND ` + r + `.flags & 16 = 0`
+	return `	UPDATE mailbox_threads SET unread = unread - (` + r + `.flags & 1 = 0) WHERE ` + in + ` AND ` + was + `;
+	DELETE FROM mailbox_threads WHERE ` + in + ` AND ` + was + `
+		AND NOT EXISTS (SELECT 1 FROM messages WHERE ` + in + ` AND hidden = 0 AND flags & 16 = 0);
+	UPDATE mailbox_threads SET (date, from_addr, kind) = (
+		SELECT date, from_addr, kind FROM messages WHERE ` + in + ` AND hidden = 0 AND flags & 16 = 0 ORDER BY date DESC, id DESC LIMIT 1)
+		WHERE ` + in + ` AND ` + was + ` AND date <= ` + r + `.date;
+`
+}
 
 // Store is the cache. Its methods are safe from any goroutine.
 type Store struct {

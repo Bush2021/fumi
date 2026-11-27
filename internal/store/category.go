@@ -115,24 +115,29 @@ func (s *Store) Arrivals(after int64, limit int) ([]Arrival, error) {
 // first, with what decides their tab; only those with unread messages
 // there when unread is true.
 func (s *Store) InboxThreads(account string, mailbox int64, unread bool) ([]InboxThread, error) {
-	var out []InboxThread
-	only := ""
-	args := []any{mailbox, account, mailbox}
-	if unread {
-		only = " AND m.thread IN (SELECT m.thread FROM messages m WHERE m.mailbox = ? AND m.flags & 1 = 0 AND " + visible + ")"
-		args = []any{mailbox, mailbox, account, mailbox}
+	// Read once rather than looked up for each of thousands of threads.
+	wrote := map[string]bool{}
+	err := s.r.query("SELECT addr FROM correspondents WHERE account = ?", []any{account}, func(st *sqlite3.Stmt) { wrote[st.ColumnText(0)] = true })
+	if err != nil {
+		return nil, err
 	}
-	// SQLite takes the bare columns of the row max() chose.
-	err := s.r.query(`WITH latest AS (
-			SELECT m.thread, max(m.date) AS d, m.from_addr AS f, m.kind AS k FROM messages m
-			WHERE m.mailbox = ? AND `+visible+only+` GROUP BY m.thread)
-		SELECT l.thread, l.f, l.k, l.d,
-			EXISTS (SELECT 1 FROM correspondents c WHERE c.account = ? AND c.addr = l.f)
-			OR EXISTS (SELECT 1 FROM messages s JOIN mailboxes x ON x.id = s.mailbox WHERE s.thread = l.thread AND x.role = 'sent'),
-			EXISTS (SELECT 1 FROM messages m WHERE m.thread = l.thread AND m.mailbox = ? AND m.flags & 1 = 0 AND `+visible+`)
-		FROM latest l ORDER BY l.d DESC`, args, func(st *sqlite3.Stmt) {
-		out = append(out, InboxThread{Thread: st.ColumnInt64(0), From: st.ColumnText(1), Kind: Kind(st.ColumnInt(2)),
-			Date: time.Unix(st.ColumnInt64(3), 0), Known: st.ColumnBool(4), Unread: st.ColumnBool(5)})
-	})
+	replied := map[int64]bool{}
+	err = s.r.query("SELECT t.thread FROM mailbox_threads t JOIN mailboxes x ON x.id = t.mailbox WHERE x.account = ? AND x.role = 'sent'",
+		[]any{account}, func(st *sqlite3.Stmt) { replied[st.ColumnInt64(0)] = true })
+	if err != nil {
+		return nil, err
+	}
+	only := ""
+	if unread {
+		only = " AND unread > 0"
+	}
+	var out []InboxThread
+	err = s.r.query("SELECT thread, from_addr, kind, date, unread > 0 FROM mailbox_threads WHERE mailbox = ?"+only+" ORDER BY date DESC",
+		[]any{mailbox}, func(st *sqlite3.Stmt) {
+			t := InboxThread{Thread: st.ColumnInt64(0), From: st.ColumnText(1), Kind: Kind(st.ColumnInt(2)),
+				Date: time.Unix(st.ColumnInt64(3), 0), Unread: st.ColumnBool(4)}
+			t.Known = wrote[t.From] || replied[t.Thread]
+			out = append(out, t)
+		})
 	return out, err
 }

@@ -11,7 +11,7 @@ import (
 // Threads returns the threads with messages in a mailbox, the latest first.
 func (s *Store) Threads(mailbox int64) ([]int64, error) {
 	var ids []int64
-	err := s.r.query("SELECT m.thread, max(m.date) AS d FROM messages m WHERE m.mailbox = ? AND "+visible+" GROUP BY m.thread ORDER BY d DESC",
+	err := s.r.query("SELECT thread FROM mailbox_threads WHERE mailbox = ? ORDER BY date DESC",
 		[]any{mailbox}, func(st *sqlite3.Stmt) { ids = append(ids, st.ColumnInt64(0)) })
 	return ids, err
 }
