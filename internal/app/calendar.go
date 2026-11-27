@@ -73,7 +73,7 @@ func (a *App) startCalendar(acc config.Account) {
 	}
 	cfg := caldav.Config{Account: acc, HTTP: a.http, Cache: a.calendarCache(acc.ID)}
 	if acc.Kind == config.KindGmail {
-		cfg.URL = caldav.GoogleURL(acc.Email)
+		cfg.URL = caldav.GoogleURL
 		tokens := a.tokens(acc)
 		cfg.Auth = func(req *http.Request) error {
 			t, err := tokens.Token()

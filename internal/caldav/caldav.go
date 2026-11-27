@@ -44,10 +44,10 @@ var (
 	ErrDisabled = errors.New("caldav: the CalDAV API is not enabled in the Google Cloud project")
 )
 
-// GoogleURL is the principal of a Google account's calendars.
-func GoogleURL(email string) string {
-	return "https://apidata.googleusercontent.com/caldav/v2/" + url.PathEscape(email) + "/user"
-}
+// GoogleURL is Google's CalDAV server. Discovery starts at its root: the
+// principal (/caldav/v2/<address>/user) does not answer
+// current-user-principal, and the root names it for the signed-in account.
+const GoogleURL = "https://apidata.googleusercontent.com/caldav/v2/"
 
 // Config is what an engine needs.
 type Config struct {
