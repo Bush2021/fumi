@@ -163,9 +163,9 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	}
 	cm.subject = mailout.ReplySubject(m.Subject)
 	cm.inReplyTo = m.MessageID
-	cm.refs = append(slices.Clone(m.References), m.MessageID)
-	if m.MessageID == "" {
-		cm.refs = slices.Clone(m.References)
+	cm.refs = store.MessageIDs(m.References)
+	if m.MessageID != "" {
+		cm.refs = append(cm.refs, m.MessageID)
 	}
 	cm.answers = m.ID
 	seen := maps.Clone(own)

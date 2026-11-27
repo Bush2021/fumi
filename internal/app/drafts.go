@@ -452,7 +452,7 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 		cm.bcc = append(cm.bcc, addressToken(ad))
 	}
 	cm.showCc, cm.showBcc = len(cm.cc) > 0, len(cm.bcc) > 0
-	cm.inReplyTo, cm.refs = m.InReplyTo, m.References
+	cm.inReplyTo, cm.refs = m.InReplyTo, store.MessageIDs(m.References)
 	imgs := map[string]*inlineImage{}
 	if e != nil {
 		for _, p := range m.Structure.Related {

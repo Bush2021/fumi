@@ -338,7 +338,7 @@ func (e *Engine) convert(b store.Mailbox, m message) store.Message {
 	// Graph does not give In-Reply-To and References in a delta, but the
 	// conversation, which threads the messages as well.
 	if m.ConversationID != "" {
-		out.References = []string{"graph-conversation:" + m.ConversationID}
+		out.References = []string{store.GraphConversation + m.ConversationID}
 	}
 	out.Kind = store.KindOf(out.From.Addr, "", "", "", "")
 	// Focused Inbox puts what is not from people in "other".

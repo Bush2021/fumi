@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -358,6 +359,36 @@ func scanMessage(st *sqlite3.Stmt) Message {
 	json.Unmarshal(st.ColumnRawText(10), &m.Recipients)
 	json.Unmarshal(st.ColumnRawText(15), &m.Structure)
 	return m
+}
+
+// Keys a backend adds to a message's References to thread it as its
+// server does. They are not Message-IDs: headers Fumi writes leave them out.
+const (
+	GmailThread       = "gmail-thread:"
+	GraphConversation = "graph-conversation:"
+)
+
+// MessageIDs returns refs without the servers' thread keys.
+func MessageIDs(refs []string) []string {
+	return slices.DeleteFunc(slices.Clone(refs), func(id string) bool {
+		return strings.HasPrefix(id, GmailThread) || strings.HasPrefix(id, GraphConversation)
+	})
+}
+
+// Reference returns the last reference starting with prefix of an
+// account's message with a Message-ID, or "" when there is none.
+func (s *Store) Reference(account, messageID, prefix string) (string, error) {
+	var refs string
+	err := s.r.query(`SELECT refs FROM messages WHERE thread = (SELECT thread FROM thread_ids WHERE account = ? AND message_id = ?)
+		AND account = ? AND message_id = ? LIMIT 1`, []any{account, messageID, account, messageID},
+		func(st *sqlite3.Stmt) { refs = st.ColumnText(0) })
+	ids := strings.Fields(refs)
+	for _, id := range slices.Backward(ids) {
+		if strings.HasPrefix(id, prefix) {
+			return id, err
+		}
+	}
+	return "", err
 }
 
 // Message returns a message by its ID.

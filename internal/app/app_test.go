@@ -92,7 +92,7 @@ func seed(t *testing.T, st *store.Store) {
 	msgs := []store.Message{
 		msg("INBOX", 1, "w1", "本周周报", "林晓", "lin@example.com", "这周完成了同步引擎和缓存，下周开始做界面。", 50*time.Hour, store.Seen),
 		msg("Sent", 1, "w2", "Re: 本周周报", "Kaede", "me@kaede.dev", "收到，界面部分我来看。", 49*time.Hour, store.Seen, "w1"),
-		msg("INBOX", 2, "w3", "Re: 本周周报", "林晓", "lin@example.com", "好的，那我先把搜索的中文分词做完。", 3*time.Hour, 0, "w1", "w2"),
+		msg("INBOX", 2, "w3", "Re: 本周周报", "林晓", "lin@example.com", "好的，那我先把搜索的中文分词做完。", 3*time.Hour, 0, "w1", "w2", store.GmailThread+"t1"),
 		msg("INBOX", 3, "g1", "[Bush2021/fumi] Add the reader (#12)", "GitHub", "notifications@github.com", "@kaede requested your review on this pull request.", 30*time.Minute, 0),
 		msg("INBOX", 4, "n1", "Your November invoice", "Fastmail", "billing@fastmail.com", "Thanks for using Fastmail. Your invoice for November is attached.", 26*time.Hour, store.Seen|store.Flagged),
 		msg("INBOX", 5, "n2", "Weekly digest: Go 1.27.4 released", "Golang Weekly", "peter@golangweekly.com", "Go 1.27.4 fixes security issues in net/http and crypto/tls.", 8*24*time.Hour, store.Seen),

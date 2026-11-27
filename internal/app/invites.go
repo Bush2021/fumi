@@ -176,7 +176,7 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	id, att, _ := invitee(inv, acc)
 	me := invite.Person{Name: cmp.Or(id.Name, att.Name), Addr: id.Email}
 	name := cmp.Or(me.Name, id.Email)
-	refs := append(append([]string(nil), m.References...), m.MessageID)
+	refs := append(store.MessageIDs(m.References), m.MessageID)
 	msg := mailout.Message{
 		From:     &mail.Address{Name: id.Name, Address: id.Email},
 		To:       []*mail.Address{{Name: inv.Organizer.Name, Address: inv.Organizer.Addr}},

@@ -7,6 +7,7 @@
 package gmail
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -401,7 +402,7 @@ func (e *Engine) convert(m metadata) store.Message {
 		out.InReplyTo = irt[0]
 	}
 	// Gmail's thread joins what the headers do not, as replies by subject.
-	out.References = append(ids(h["references"]), "gmail-thread:"+m.ThreadID)
+	out.References = append(ids(h["references"]), store.GmailThread+m.ThreadID)
 	typ, _, _ := mime.ParseMediaType(h["content-type"])
 	out.Attached = strings.EqualFold(typ, "multipart/mixed")
 	out.Kind = store.KindOf(out.From.Addr, out.ListUnsubscribe, h["list-id"], h["precedence"], h["auto-submitted"])
@@ -733,8 +734,7 @@ func (e *Engine) op(ctx context.Context, op store.Op, boxes map[int64]store.Mail
 // Send sends a message; Gmail keeps it in the sent mail.
 func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte) error {
 	// Gmail sends to the To, Cc and Bcc headers, so the copy with Bcc.
-	err := e.call(ctx, costSend, backend.Request{Method: "POST", Path: "/messages/send",
-		Body: map[string]string{"raw": base64.URLEncoding.EncodeToString(copy)}}, nil)
+	err := e.call(ctx, costSend, backend.Request{Method: "POST", Path: "/messages/send", Body: e.message(copy)}, nil)
 	if s := backend.StatusOf(err); s >= 400 && s < 500 && s != http.StatusTooManyRequests {
 		return fmt.Errorf("%w: %v", backend.ErrPermanent, err)
 	}
@@ -745,6 +745,29 @@ func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte)
 }
 
 func (e *Engine) KeepSent(context.Context, []byte) error { return nil }
+
+// message is the API's message of raw, in the thread of the message it
+// answers: Gmail files a message sent or saved through the API into a
+// thread only when given its ID, whatever its headers say.
+func (e *Engine) message(raw []byte) map[string]string {
+	out := map[string]string{"raw": base64.URLEncoding.EncodeToString(raw)}
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return out
+	}
+	irt := ids(m.Header.Get("In-Reply-To"))
+	if len(irt) == 0 {
+		return out
+	}
+	key, err := e.cfg.Store.Reference(e.account(), irt[0], store.GmailThread)
+	if err != nil {
+		log.Printf("gmail: thread of %s: %v", irt[0], err)
+	}
+	if key != "" {
+		out["threadId"] = strings.TrimPrefix(key, store.GmailThread)
+	}
+	return out
+}
 
 // drafts returns the IDs of the drafts of a Message-ID.
 func (e *Engine) drafts(ctx context.Context, messageID string) ([]string, error) {
@@ -767,7 +790,7 @@ func (e *Engine) SaveDraft(ctx context.Context, messageID string, raw []byte) er
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"message": map[string]string{"raw": base64.URLEncoding.EncodeToString(raw)}}
+	body := map[string]any{"message": e.message(raw)}
 	if len(old) == 0 {
 		err = e.call(ctx, costDraft, backend.Request{Method: "POST", Path: "/drafts", Body: body}, nil)
 	} else {

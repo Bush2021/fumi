@@ -49,6 +49,7 @@ type fake struct {
 	next    int
 	drafts  map[string]string // draft ID -> message ID
 	sent    []string
+	threads []string // the threadId of each message sent or draft saved
 	units   int
 	bare    bool              // history records without the messages' labels
 	labels  map[string]string // the user's, by ID
@@ -124,9 +125,11 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		Add     []string `json:"addLabelIds"`
 		Remove  []string `json:"removeLabelIds"`
 		Raw     string   `json:"raw"`
+		Thread  string   `json:"threadId"`
 		Name    string   `json:"name"`
 		Message struct {
-			Raw string `json:"raw"`
+			Raw    string `json:"raw"`
+			Thread string `json:"threadId"`
 		} `json:"message"`
 	}
 	if r.Body != nil {
@@ -233,6 +236,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/messages/send":
 		raw, _ := base64.URLEncoding.DecodeString(body.Raw)
 		f.sent = append(f.sent, string(raw))
+		f.threads = append(f.threads, body.Thread)
 		id := f.add("t-sent", "me@gmail.com", "sent", 0, "SENT")
 		f.json(w, map[string]string{"id": id})
 	case r.Method == "GET" && path == "/drafts":
@@ -257,6 +261,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			id = parts[1]
 		}
 		f.drafts[id] = mid
+		f.threads = append(f.threads, body.Message.Thread)
 		f.json(w, map[string]string{"id": id})
 	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "drafts":
 		delete(f.drafts, parts[1])
@@ -534,5 +539,28 @@ func TestSearch(t *testing.T) {
 	// Each copy: Contract is in its label and in All Mail.
 	if !slices.Equal(got, []string{"Contract", "Contract", "周报", "周报"}) {
 		t.Errorf("found %v", got)
+	}
+}
+
+func TestReplyStaysInThread(t *testing.T) {
+	f := newFake(t)
+	f.add("t-1", "bo@x", "周报", time.Hour, "INBOX")
+	e, _ := newEngine(t, f)
+	sync1(t, e)
+	ctx := context.Background()
+	reply := []byte("From: me@gmail.com\r\nTo: bo@x\r\nSubject: Re: 周报\r\nMessage-ID: <r1@x>\r\nIn-Reply-To: <g1@mail.gmail.com>\r\n" +
+		"References: <g1@mail.gmail.com>\r\n\r\nok\r\n")
+	if err := e.Send(ctx, "me@gmail.com", nil, nil, reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SaveDraft(ctx, "r1@x", reply); err != nil {
+		t.Fatal(err)
+	}
+	other := []byte("From: me@gmail.com\r\nTo: bo@x\r\nSubject: new\r\n\r\nhi\r\n")
+	if err := e.Send(ctx, "me@gmail.com", nil, nil, other); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"t-1", "t-1", ""}; !slices.Equal(f.threads, want) {
+		t.Errorf("threads %q, want %q", f.threads, want)
 	}
 }
