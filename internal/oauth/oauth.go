@@ -32,15 +32,15 @@ type Provider struct {
 // Configured tells a provider Fumi has a client ID for.
 func (p Provider) Configured() bool { return p.Config.ClientID != "" }
 
-// Google is Gmail's sign-in, for the Gmail API, with the client the user
-// registered.
+// Google is Gmail's sign-in, for the Gmail API and Google Calendar's
+// CalDAV, with the client the user registered.
 func Google(clientID, secret string) Provider {
 	return Provider{
 		Config: oauth2.Config{
 			ClientID: clientID, ClientSecret: secret,
 			Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token",
 				AuthStyle: oauth2.AuthStyleInParams},
-			Scopes: []string{"https://www.googleapis.com/auth/gmail.modify"},
+			Scopes: []string{"https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/calendar"},
 		},
 		Host: "127.0.0.1",
 		// A refresh token comes only with offline access, and again only

@@ -99,6 +99,9 @@ func (a *App) sidebar(c *ui.Context) {
 	nav := a.nav
 	var menuRun func()
 	side := ui.Sidebar(c, &nav, func() {
+		if slices.ContainsFunc(a.accounts.List, hasCalendars) {
+			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, "日历", a.nav == navCalendar, nil)
+		}
 		if len(a.accounts.List) > 1 {
 			n := 0
 			for _, acc := range a.accounts.List {
@@ -207,6 +210,8 @@ func (a *App) page(c *ui.Context) {
 		a.settingsPage(c)
 	case a.nav == navOutbox:
 		a.outboxPage(c)
+	case a.nav == navCalendar:
+		a.calendarPage(c)
 	case len(a.accounts.List) == 0:
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).Children(func() { kit.Title(c, "Fumi") })

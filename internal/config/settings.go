@@ -41,6 +41,9 @@ type Settings struct {
 	Blocked []string `json:",omitempty"`
 	// Snoozed are the threads put away until a time.
 	Snoozed []Snooze `json:",omitempty"`
+	// HiddenCalendars are the calendars the 日历 page leaves out, as the
+	// account's ID and the calendar's path, a space between.
+	HiddenCalendars []string `json:",omitempty"`
 }
 
 // Snooze is a thread put away in an account's 稍后处理 mailbox, by the

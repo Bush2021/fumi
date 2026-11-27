@@ -43,7 +43,9 @@ type App struct {
 	secrets   config.Secrets
 	http      *http.Client
 
-	engines map[string]*running // by account ID
+	engines   map[string]*running // by account ID
+	calendars map[string]*calRunning
+	cal       calendarPage
 	boxes   map[string][]store.Mailbox
 	nav     string           // the sidebar's choice: "m<mailbox ID>", or navSettings
 	open    map[string]*bool // the sidebar's sections, by account ID
@@ -169,7 +171,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 	a := &App{
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
-		unsent: map[string]*composer{}, engines: map[string]*running{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
+		unsent: map[string]*composer{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
@@ -183,6 +185,9 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 func (a *App) Close() {
 	a.keepDrafts()
 	for _, r := range a.engines {
+		r.cancel()
+	}
+	for _, r := range a.calendars {
 		r.cancel()
 	}
 	a.store.Close()
@@ -215,9 +220,14 @@ func (a *App) Start() {
 	go a.runNotifier(last)
 	mygo.Network.OnChanged(func(s mygo.NetworkStatus) {
 		if s.Online {
-			for _, r := range a.engines {
-				r.engine.Wake()
-			}
+			a.post(func() {
+				for _, r := range a.engines {
+					r.engine.Wake()
+				}
+				for _, r := range a.calendars {
+					r.engine.Wake()
+				}
+			})
 		}
 	})
 	for _, acc := range a.accounts.List {
@@ -266,6 +276,7 @@ func (a *App) startEngine(acc config.Account) {
 	// A sender's clock may run a little behind.
 	a.notifyFrom[acc.ID] = time.Now().Add(-10 * time.Minute)
 	go r.engine.Run(ctx)
+	a.startCalendar(acc)
 }
 
 // update runs fn on the main thread and draws the window again.
@@ -366,7 +377,7 @@ func (a *App) reload() {
 // ensureNav chooses the first account's inbox when the sidebar's choice is
 // gone or was never made.
 func (a *App) ensureNav() {
-	if a.nav == navSettings || (a.nav == navOutbox && len(a.outgoing) > 0) || (a.nav == navUnified && len(a.accounts.List) > 1) {
+	if a.nav == navSettings || a.nav == navCalendar || (a.nav == navOutbox && len(a.outgoing) > 0) || (a.nav == navUnified && len(a.accounts.List) > 1) {
 		return
 	}
 	if _, ok := a.mailbox(a.nav); ok {

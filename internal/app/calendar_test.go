@@ -1,0 +1,135 @@
+package app
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/emersion/go-ical"
+
+	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/caldav"
+	"github.com/Bush2021/fumi/internal/calendar"
+)
+
+func events(t *testing.T, body string) []*calendar.Event {
+	t.Helper()
+	cal, err := ical.NewDecoder(strings.NewReader("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n" + body + "END:VCALENDAR\r\n")).Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := calendar.Parse(cal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+func vevent(uid, summary, start, end string, more ...string) string {
+	return "BEGIN:VEVENT\r\nUID:" + uid + "\r\nDTSTAMP:20261101T000000Z\r\nSUMMARY:" + summary + "\r\nDTSTART" + start + "\r\nDTEND" + end + "\r\n" +
+		strings.Join(more, "") + "END:VEVENT\r\n"
+}
+
+// calendarHarness is the app on the 日历 page, on the week of 2026-11-23,
+// with two calendars of the account.
+func calendarHarness(t *testing.T, dark bool) *harness {
+	h := newHarness(t, dark)
+	h.tt.SetLocale("zh-Hans")
+	h.tt.SetRegion(i18n.RegionFor("zh-CN"))
+	work := events(t, vevent("review", "设计评审", ":20261125T140000", ":20261125T150000",
+		"LOCATION:3 楼会议室\r\n", "ORGANIZER;CN=林晓:mailto:lin@example.com\r\n", "DESCRIPTION:看一下日历页的设计稿。\\n会议链接在邀请里。\r\n")+
+		vevent("one", "1:1", ":20261125T143000", ":20261125T150000")+
+		vevent("weekly", "周会", ":20261102T100000", ":20261102T110000", "RRULE:FREQ=WEEKLY;BYDAY=MO\r\n")+
+		vevent("holiday", "感恩节", ";VALUE=DATE:20261126", ";VALUE=DATE:20261127")+
+		vevent("trip", "出差", ";VALUE=DATE:20261127", ";VALUE=DATE:20261130"))
+	personal := events(t, vevent("dinner", "晚餐", ":20261127T190000", ":20261127T210000"))
+	h.calendars["a"] = &calRunning{cancel: func() {}, status: backend.Status{State: backend.Ready}, cals: []caldav.Calendar{
+		{Path: "/cal/work/", Name: "工作", Events: work},
+		{Path: "/cal/personal/", Name: "个人", Color: "#10b981", Events: personal},
+	}}
+	h.cal.day = time.Date(2026, 11, 25, 0, 0, 0, 0, time.Local)
+	h.settle()
+	if err := h.tt.Click("日历"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	return h
+}
+
+func TestCalendarWeek(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		h := calendarHarness(t, dark)
+		for _, s := range []string{"2026年11月23日 – 29日", "设计评审", "1:1", "周会", "感恩节", "出差", "晚餐", "工作", "个人"} {
+			if !h.tt.HasText(s) {
+				t.Fatalf("no %q in %q", s, h.tt.Texts())
+			}
+		}
+		suffix := "-light"
+		if dark {
+			suffix = "-dark"
+		}
+		h.shot(t, "calendar-week"+suffix)
+		if err := h.tt.Click("设计评审"); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+		for _, s := range []string{"11月25日 周三 14:00 – 15:00", "3 楼会议室", "林晓", "看一下日历页的设计稿。"} {
+			if !h.tt.HasText(s) {
+				t.Errorf("details lack %q: %q", s, h.tt.Texts())
+			}
+		}
+		h.shot(t, "calendar-details"+suffix)
+	}
+}
+
+func TestCalendarMonth(t *testing.T) {
+	h := calendarHarness(t, false)
+	h.cal.mode = 1
+	h.settle()
+	if !h.tt.HasText("2026年11月") || !h.tt.HasText("晚餐") {
+		t.Fatalf("month: %q", h.tt.Texts())
+	}
+	h.shot(t, "calendar-month")
+	if err := h.tt.Click("下个月"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.tt.HasText("2026年12月") || h.tt.HasText("设计评审") {
+		t.Errorf("next month: %q", h.tt.Texts())
+	}
+}
+
+func TestCalendarHide(t *testing.T) {
+	h := calendarHarness(t, false)
+	if err := h.tt.Click("个人"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.tt.HasText("晚餐") || !h.tt.HasText("设计评审") {
+		t.Errorf("after hiding 个人: %q", h.tt.Texts())
+	}
+	if len(h.settings.HiddenCalendars) != 1 || h.settings.HiddenCalendars[0] != "a /cal/personal/" {
+		t.Errorf("hidden %q", h.settings.HiddenCalendars)
+	}
+}
+
+func TestCalendarNoServer(t *testing.T) {
+	h := calendarHarness(t, false)
+	h.calendars["a"].cals = nil
+	h.calendars["a"].status = backend.Status{State: backend.Failed, Err: caldav.ErrNoServer}
+	h.cal.version++
+	h.settle()
+	if !h.tt.HasText("没有找到这个账户的日历服务器。") || h.tt.HasText("设计评审") {
+		t.Errorf("%q", h.tt.Texts())
+	}
+	h.shot(t, "calendar-no-server")
+	if err := h.tt.Click("服务器设置…"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.tt.HasText("日历服务器") {
+		t.Errorf("the dialog has no 日历服务器: %q", h.tt.Texts())
+	}
+	h.shot(t, "calendar-servers")
+}

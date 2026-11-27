@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,12 +281,13 @@ type serverForm struct {
 	account, label     string
 	imap, smtp         serverFields
 	username, password string // a blank password keeps the one kept
+	caldav             string
 	busy               bool
 	err                string
 }
 
 func (a *App) editServers(acc config.Account) {
-	a.servers = serverForm{open: true, account: acc.ID, label: acc.Label(), username: acc.Username,
+	a.servers = serverForm{open: true, account: acc.ID, label: acc.Label(), username: acc.Username, caldav: acc.CalDAV,
 		imap: newServerFields(acc.IMAP, imapProtocol), smtp: newServerFields(acc.SMTP, smtpProtocol)}
 }
 
@@ -304,6 +306,9 @@ func (a *App) serverDialog(c *ui.Context) {
 			ui.Column(c).Gap(12).Children(func() {
 				serverInputs(c, imapProtocol, &f.imap, "imap.example.com", f.busy)
 				serverInputs(c, smtpProtocol, &f.smtp, "自动查找", f.busy)
+				ui.Field(c, "日历服务器", func() {
+					ui.TextInput(c.Key("caldav"), &f.caldav).Placeholder("自动查找").Disabled(f.busy)
+				})
 				ui.Field(c, "用户名", func() {
 					ui.TextInput(c.Key("username"), &f.username).Placeholder("与邮箱地址相同").Disabled(f.busy)
 				})
@@ -347,6 +352,11 @@ func (a *App) saveServers() {
 		f.err = err.Error()
 		return
 	}
+	caldav := strings.TrimSpace(f.caldav)
+	if u, err := url.Parse(caldav); caldav != "" && (err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http")) {
+		f.err = "日历服务器要填完整的地址，例如 https://dav.example.com/。"
+		return
+	}
 	username := strings.TrimSpace(f.username)
 	if username == "" {
 		username = acc.Email
@@ -381,6 +391,7 @@ func (a *App) saveServers() {
 			}
 			old := a.accounts.List[i]
 			a.accounts.List[i].IMAP, a.accounts.List[i].SMTP, a.accounts.List[i].Username = imap, smtp, username
+			a.accounts.List[i].CalDAV = caldav
 			if err := a.accounts.Save(); err != nil {
 				a.accounts.List[i] = old
 				f.err = "没能保存：" + err.Error()
@@ -399,6 +410,8 @@ func (a *App) saveServers() {
 					r.cancel()
 				}
 				a.startEngine(cur)
+			} else if cur.CalDAV != old.CalDAV {
+				a.startCalendar(cur)
 			}
 			if smtp.Host == "" {
 				a.findSMTP(cur)
@@ -430,6 +443,7 @@ func (a *App) removeAccount(id string) {
 	if key != "" {
 		a.secrets.Delete(key)
 	}
+	a.forgetCalendars(id)
 	delete(a.boxes, id)
 	if a.list.account == id {
 		a.list.show(listSource{})
