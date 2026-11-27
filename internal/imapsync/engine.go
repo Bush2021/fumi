@@ -350,6 +350,20 @@ func (e *Engine) syncMailbox(ctx context.Context, c *imapclient.Client, b store.
 			}
 		}
 	}
+	// With QRESYNC the server tells which cached messages went, along with
+	// the flags that changed.
+	flagsSynced := false
+	if c.Enabled().Has(imap.CapQResync) && b.ModSeq != 0 && len(local) > 0 {
+		gone, err := e.syncFlags(c, b, sel, local)
+		if err != nil {
+			return err
+		}
+		if err := e.cfg.Store.RemoveUIDs(account, b.ID, gone); err != nil {
+			return err
+		}
+		local = minus(local, gone)
+		flagsSynced = true
+	}
 	// Messages expunged, or left out by a sync that stopped half way, make
 	// the counts differ: the lists of UIDs tell which.
 	if int(sel.NumMessages) != len(local)+len(missing) {
@@ -367,8 +381,8 @@ func (e *Engine) syncMailbox(ctx context.Context, c *imapclient.Client, b store.
 	if err := e.fetchNew(ctx, c, b, missing); err != nil {
 		return err
 	}
-	if len(local) > 0 {
-		if err := e.syncFlags(c, b, sel, local); err != nil {
+	if len(local) > 0 && !flagsSynced {
+		if _, err := e.syncFlags(c, b, sel, local); err != nil {
 			return err
 		}
 	}
@@ -420,20 +434,27 @@ func (e *Engine) fetchNew(ctx context.Context, c *imapclient.Client, b store.Mai
 }
 
 // syncFlags reads the flags of the messages the cache has: those changed
-// since the last sync where the server tells (CONDSTORE), or else all.
-func (e *Engine) syncFlags(c *imapclient.Client, b store.Mailbox, sel *imap.SelectData, local []uint32) error {
+// since the last sync where the server tells (CONDSTORE), or else all. It
+// returns those of them the server says went since (QRESYNC).
+func (e *Engine) syncFlags(c *imapclient.Client, b store.Mailbox, sel *imap.SelectData, local []uint32) ([]uint32, error) {
 	opts := &imap.FetchOptions{UID: true, Flags: true}
 	if b.ModSeq != 0 && sel.HighestModSeq != 0 {
 		if sel.HighestModSeq == b.ModSeq {
-			return nil
+			return nil, nil
 		}
 		opts.ChangedSince = b.ModSeq
+		opts.Vanished = c.Enabled().Has(imap.CapQResync)
 	}
 	set := imap.UIDSet{}
 	set.AddRange(imap.UID(local[0]), imap.UID(local[len(local)-1]))
-	bufs, err := c.Fetch(set, opts).Collect()
+	cmd := c.Fetch(set, opts)
+	bufs, err := cmd.Collect()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	var gone []uint32
+	if vanished, ok := cmd.Vanished().Nums(); ok {
+		gone = intersect(local, uids(vanished))
 	}
 	changed := map[uint32]store.Flags{}
 	for _, buf := range bufs {
@@ -441,7 +462,10 @@ func (e *Engine) syncFlags(c *imapclient.Client, b store.Mailbox, sel *imap.Sele
 			changed[uint32(buf.UID)] = flags(buf.Flags)
 		}
 	}
-	return e.cfg.Store.SetFlags(e.cfg.Account.ID, b.ID, changed)
+	if err := e.cfg.Store.SetFlags(e.cfg.Account.ID, b.ID, changed); err != nil {
+		return nil, err
+	}
+	return gone, nil
 }
 
 // prefetch fetches the bodies of the recent messages of the mailboxes
@@ -641,7 +665,8 @@ func (e *Engine) idle(ctx context.Context, inbox string, changed chan<- struct{}
 		}
 	}
 	h := &imapclient.UnilateralDataHandler{
-		Expunge: func(uint32) { notify() },
+		Expunge:  func(uint32) { notify() },
+		Vanished: func(imap.UIDSet, bool) { notify() },
 		Mailbox: func(d *imapclient.UnilateralDataMailbox) {
 			if d.NumMessages != nil {
 				notify()
@@ -703,6 +728,11 @@ func uids(list []imap.UID) []uint32 {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// intersect returns the UIDs of a also in b, both sorted.
+func intersect(a, b []uint32) []uint32 {
+	return minus(a, minus(a, b))
 }
 
 // minus returns the UIDs of a not in b, both sorted.

@@ -34,3 +34,8 @@ require (
 )
 
 tool github.com/egoist/mygo/cmd/mygo
+
+// TEMP(emersion/go-imap#757): QRESYNC in imapclient, from the qresync
+// branch of github.com/Bush2021/go-imap. Remove the replace once a release
+// has it.
+replace github.com/emersion/go-imap/v2 => github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb

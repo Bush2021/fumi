@@ -61,6 +61,10 @@ func dial(ctx context.Context, s config.Server, username, password string, h *im
 				}
 			}
 		}
+		if err == nil && c.Caps().Has(imap.CapQResync) {
+			// Refused, the syncs list the UIDs to find what went instead.
+			_, _ = c.Enable(imap.CapQResync).Wait()
+		}
 		done <- result{c, err}
 	}()
 	select {
