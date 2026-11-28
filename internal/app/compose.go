@@ -545,7 +545,7 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 // headerRow is a row of the composer's header: label in a column of its
 // own before the field, as mail clients set To, Cc and Subject.
 func headerRow(c *ui.Context, label string, field func()) {
-	ui.Row(c.Key("row-"+label)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+	ui.Row(c.Key("row-" + label)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
 		ui.Row(c).Width(48).Height(34).AlignItems(ui.Center).Children(func() { kit.Muted(c, label) })
 		field()
 	})
@@ -819,4 +819,3 @@ func laterTimes(now time.Time) []time.Time {
 	}
 	return []time.Time{at(1, 8), at(1, 13), at(monday, 8)}
 }
-

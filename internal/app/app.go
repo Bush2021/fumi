@@ -46,9 +46,9 @@ type App struct {
 	engines   map[string]*running // by account ID
 	calendars map[string]*calRunning
 	cal       calendarPage
-	boxes   map[string][]store.Mailbox
-	nav     string           // the sidebar's choice: "m<mailbox ID>", or navSettings
-	open    map[string]*bool // the sidebar's sections, by account ID
+	boxes     map[string][]store.Mailbox
+	nav       string           // the sidebar's choice: "m<mailbox ID>", or navSettings
+	open      map[string]*bool // the sidebar's sections, by account ID
 
 	list    threadList
 	reader  reader

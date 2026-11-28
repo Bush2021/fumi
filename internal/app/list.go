@@ -129,8 +129,8 @@ type threadList struct {
 	// list held then, which a click on a row changes.
 	checking bool
 	seen     choice
-	opened  int64               // the thread the reader shows
-	want    int64               // a thread to choose when the threads come
+	opened   int64 // the thread the reader shows
+	want     int64 // a thread to choose when the threads come
 }
 
 type choice struct {
