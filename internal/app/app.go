@@ -100,6 +100,14 @@ type App struct {
 	revealing   *[2]int64
 	loginItem   *mygo.MenuItem // the tray's 开机启动
 	openAtLogin bool
+	// The tray's icons, plain and dotted, and the one it shows, and the
+	// count on the taskbar button; tests set the functions to see them
+	// change.
+	trayIcons     [2][]byte
+	trayDot       bool
+	setTrayIcon   func([]byte)
+	badge         int
+	setBadgeCount func(int)
 	// showNotification shows a desktop notification; tests keep them.
 	showNotification func(mygo.NotificationOptions)
 	// askSavePath asks where to save a file; tests answer themselves.
@@ -357,6 +365,7 @@ func (a *App) reload() {
 		}
 		a.update(func() {
 			a.boxes = boxes
+			a.showUnread()
 			if a.list.source() == list {
 				a.list.setThreads(threads)
 			}

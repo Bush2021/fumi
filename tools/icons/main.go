@@ -33,19 +33,27 @@ const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 </g></svg>`
 
 // The tray's: the dove's silhouette, black, for Windows to tint as its
-// own tray icons.
-const trayGlyph = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g transform="translate(.6 4) scale(.0298) translate(-140 -200)"><path d="M148 345C200 360 250 372 282 382L500 560L440 610C300 570 200 480 148 345Z"/><path d="M552 455C590 410 630 388 670 388C700 388 718 402 728 424L704 470C690 540 640 610 560 645C500 670 430 672 372 664L310 718C290 730 250 728 225 705C205 690 195 670 192 655L430 580Z"/><path d="M266 203C262 330 320 470 430 560C470 592 520 596 548 566C560 530 560 490 554 455C540 420 520 395 500 375C430 310 350 250 266 203Z"/><path d="M266 203C360 260 470 330 520 380C540 405 552 430 554 458C450 440 350 380 300 300C282 270 270 240 266 203Z"/><path d="M716 424L768 460L702 470Z"/><g transform="translate(10 -6) rotate(-44 806 497)"><rect x="737" y="438" width="140" height="118" rx="10"/></g></g></svg>`
+// own tray icons. While there is unread mail, a dot sits on its corner,
+// cut free of the silhouette.
+const (
+	trayGlyph  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g transform="translate(.6 4) scale(.0298) translate(-140 -200)"><path d="M148 345C200 360 250 372 282 382L500 560L440 610C300 570 200 480 148 345Z"/><path d="M552 455C590 410 630 388 670 388C700 388 718 402 728 424L704 470C690 540 640 610 560 645C500 670 430 672 372 664L310 718C290 730 250 728 225 705C205 690 195 670 192 655L430 580Z"/><path d="M266 203C262 330 320 470 430 560C470 592 520 596 548 566C560 530 560 490 554 455C540 420 520 395 500 375C430 310 350 250 266 203Z"/><path d="M266 203C360 260 470 330 520 380C540 405 552 430 554 458C450 440 350 380 300 300C282 270 270 240 266 203Z"/><path d="M716 424L768 460L702 470Z"/><g transform="translate(10 -6) rotate(-44 806 497)"><rect x="737" y="438" width="140" height="118" rx="10"/></g></g></svg>`
+	trayUnread = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><mask id="cut"><rect width="24" height="24" fill="#fff"/><circle cx="20.5" cy="3.5" r="5" fill="#000"/></mask></defs><g mask="url(#cut)"><g transform="translate(.6 4) scale(.0298) translate(-140 -200)"><path d="M148 345C200 360 250 372 282 382L500 560L440 610C300 570 200 480 148 345Z"/><path d="M552 455C590 410 630 388 670 388C700 388 718 402 728 424L704 470C690 540 640 610 560 645C500 670 430 672 372 664L310 718C290 730 250 728 225 705C205 690 195 670 192 655L430 580Z"/><path d="M266 203C262 330 320 470 430 560C470 592 520 596 548 566C560 530 560 490 554 455C540 420 520 395 500 375C430 310 350 250 266 203Z"/><path d="M266 203C360 260 470 330 520 380C540 405 552 430 554 458C450 440 350 380 300 300C282 270 270 240 266 203Z"/><path d="M716 424L768 460L702 470Z"/><g transform="translate(10 -6) rotate(-44 806 497)"><rect x="737" y="438" width="140" height="118" rx="10"/></g></g></g><circle cx="20.5" cy="3.5" r="3.5" fill="#000"/></svg>`
+)
 
-var iconSVG, traySVG = ui.MustParseSVG([]byte(icon)), ui.MustParseSVG([]byte(trayGlyph))
+var iconSVG = ui.MustParseSVG([]byte(icon))
+
+var traySVG, trayUnreadSVG = ui.MustParseSVG([]byte(trayGlyph)), ui.MustParseSVG([]byte(trayUnread))
 
 func app(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	ui.Image(c, iconSVG).Size(1024, 1024)
 }
 
-func tray(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
-	ui.Icon(c, traySVG).Size(16, 16)
+func tray(glyph *ui.SVG) func(c *ui.Context) {
+	return func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
+		ui.Icon(c, glyph).Size(16, 16)
+	}
 }
 
 // sheet draws the icon as mygo build ships it, scaled down from big, on
@@ -65,7 +73,9 @@ func sheet(big ui.ImageSource) func(c *ui.Context) {
 						for _, n := range []float32{64, 48, 32, 24, 16} {
 							ui.Image(c, big).Size(n, n)
 						}
-						ui.Icon(c, traySVG).Size(16, 16).TextColor(fg)
+						for _, g := range []*ui.SVG{traySVG, trayUnreadSVG} {
+							ui.Icon(c, g).Size(16, 16).TextColor(fg)
+						}
 					})
 				}
 			})
@@ -102,7 +112,7 @@ func main() {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Fatal(err)
 	}
-	for name, b := range map[string][]byte{"icon.png": big, "tray.png": encode(ui.Render(tray, 16, 16, 2))} {
+	for name, b := range map[string][]byte{"icon.png": big, "tray.png": encode(ui.Render(tray(traySVG), 16, 16, 2)), "tray-unread.png": encode(ui.Render(tray(trayUnreadSVG), 16, 16, 2))} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
 			log.Fatal(err)
 		}

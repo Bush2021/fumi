@@ -3,5 +3,5 @@
   "identifier": "io.github.bush2021.fumi",
   "version": "0.1.0",
   "out": "build",
-  "resourcesExclude": ["icon.png", "tray.png"]
+  "resourcesExclude": ["icon.png", "tray.png", "tray-unread.png"]
 }

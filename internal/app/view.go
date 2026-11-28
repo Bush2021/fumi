@@ -103,14 +103,7 @@ func (a *App) sidebar(c *ui.Context) {
 			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, "日历", a.nav == navCalendar, nil)
 		}
 		if len(a.accounts.List) > 1 {
-			n := 0
-			for _, acc := range a.accounts.List {
-				for _, b := range a.boxes[acc.ID] {
-					if b.Role == store.RoleInbox {
-						n += b.Unread
-					}
-				}
-			}
+			n := a.unread()
 			var badge func()
 			if n > 0 {
 				badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(n))) }
