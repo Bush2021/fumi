@@ -1,32 +1,21 @@
 package app
 
 import (
-	"bytes"
-	"image/color"
-	"image/png"
 	"log"
 
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
 )
 
-// trayIconSize is the size in pixels of the notification area's icons at
-// 200%; Windows scales the icon down for smaller scales.
-const trayIconSize = 32
-
 // AddTray adds Fumi's icon to the notification area, which keeps it
 // running, and telling of new mail, with its window closed. show shows the
-// window.
-func (a *App) AddTray(show func()) error {
-	var icon bytes.Buffer
-	if err := png.Encode(&icon, iconMail.Image(trayIconSize, trayIconSize, color.Black)); err != nil {
-		return err
-	}
+// window. icon is a PNG template: black shapes the system tints.
+func (a *App) AddTray(icon []byte, show func()) error {
 	a.loginItem = &mygo.MenuItem{Label: "开机启动", Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) { a.setOpenAtLogin(it.Checked) }}
 	_, err := desk.Tray(mygo.TrayOptions{
 		ID:             "fumi",
-		Icon:           icon.Bytes(),
+		Icon:           icon,
 		IconIsTemplate: true,
 		ToolTip:        "Fumi",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{

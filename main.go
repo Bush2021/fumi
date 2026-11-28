@@ -2,6 +2,7 @@
 package main
 
 import (
+	_ "embed"
 	"flag"
 	"io"
 	"log"
@@ -16,6 +17,12 @@ import (
 
 	"github.com/Bush2021/fumi/internal/app"
 )
+
+// trayIcon is drawn by tools/icons, at 200%: Windows scales it down for
+// smaller scales.
+//
+//go:embed resources/tray.png
+var trayIcon []byte
 
 func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
@@ -61,7 +68,7 @@ func main() {
 	mygo.App.OnQuit(a.Close)
 	mygo.App.WhenReady(func() {
 		a.Start()
-		if err := a.AddTray(win.Show); err != nil {
+		if err := a.AddTray(trayIcon, win.Show); err != nil {
 			log.Printf("tray: %v", err)
 		}
 		// At login it starts in the tray, to tell of new mail.
