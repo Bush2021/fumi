@@ -137,7 +137,7 @@ func (a *App) commands() []command {
 		}
 	}
 	out = append(out,
-		command{label: "设置", words: "settings shezhi", icon: iconSettings, run: func() { a.nav = navSettings }},
+		command{label: "设置", words: "settings shezhi", icon: iconSettings, run: a.openSettings},
 		command{label: "添加账户", words: "add account tianjia", icon: iconMail, run: func() { a.form.start() }},
 	)
 	return out
@@ -200,7 +200,8 @@ func (a *App) paletteView(c *ui.Context) {
 				return
 			}
 			p.list.Label = func(i int) string { return cmds[i].label }
-			ui.List(c.Key("commands"), &p.list, len(cmds)).Height(float32(min(len(cmds), 9)) * 38).Rows(func(row ui.ListRow) {
+			// Room on the right for the scroll bar, clear of the keys.
+			ui.List(c.Key("commands"), &p.list, len(cmds)).Height(float32(min(len(cmds), 9))*38).Padding(0, 14, 0, 0).Rows(func(row ui.ListRow) {
 				cmd := cmds[row.Index]
 				rc := row.Context
 				line := ui.Row(rc).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(t.Radius).Cursor(ui.CursorPointer)

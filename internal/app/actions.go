@@ -125,7 +125,36 @@ func (a *App) picked() []int64 {
 	if l.chosen >= 0 && l.chosen < len(l.threads) {
 		return []int64{l.threads[l.chosen]}
 	}
+	if a.reader.thread != 0 {
+		return []int64{a.reader.thread}
+	}
 	return nil
+}
+
+// menuThreads are the threads a row's context menu acts on: those
+// checked when it is one of them, else its own.
+func (a *App) menuThreads(id int64) []int64 {
+	if a.list.checked() && a.list.picks.Has(id) {
+		return a.picked()
+	}
+	return []int64{id}
+}
+
+// marks tells whether any of threads is unread, and any starred.
+func (a *App) marks(threads []int64) (unread, starred bool) {
+	r := &a.reader
+	for _, t := range threads {
+		if t == r.thread && r.loaded {
+			for _, m := range r.msgs {
+				unread = unread || m.Flags&store.Seen == 0
+				starred = starred || m.Flags&store.Flagged != 0
+			}
+			continue
+		}
+		row := a.list.rows[t]
+		unread, starred = unread || row.Unread, starred || row.Flagged
+	}
+	return unread, starred
 }
 
 // can tells whether v applies to the threads picked.
@@ -210,7 +239,9 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			b, _ := a.archiveBox(g.account)
 			j.dest = b.ID
 		case verbDelete:
-			if cur.Role == store.RoleTrash {
+			// Emptying the junk, which asked, deletes for good as the trash's
+			// delete does.
+			if cur.Role == store.RoleTrash || confirmed && cur.Role == store.RoleJunk {
 				if !confirmed {
 					a.confirm = confirmation{open: true, threads: threads}
 					return
@@ -414,6 +445,7 @@ func (a *App) takeBack(u undoable) {
 	if a.undo.id == u.id {
 		a.undo = undoable{}
 	}
+	a.closing = append(a.closing, "moved")
 	go func() {
 		var errs []error
 		short := false
@@ -447,19 +479,40 @@ func (a *App) advance(threads []int64) {
 		}
 	}
 	var next int64
-	for i := last + 1; i < len(l.threads) && next == 0; i++ {
-		if !gone[l.threads[i]] {
-			next = l.threads[i]
+	older := func() {
+		for i := last + 1; i < len(l.threads) && next == 0; i++ {
+			if !gone[l.threads[i]] {
+				next = l.threads[i]
+			}
 		}
 	}
-	for i := first - 1; i >= 0 && next == 0; i-- {
-		if !gone[l.threads[i]] {
-			next = l.threads[i]
+	newer := func() {
+		for i := first - 1; i >= 0 && next == 0; i-- {
+			if !gone[l.threads[i]] {
+				next = l.threads[i]
+			}
 		}
+	}
+	// [ goes to the newer thread, the rest to the older, as Apple Mail.
+	if l.newer {
+		newer()
+		older()
+	} else {
+		older()
+		newer()
 	}
 	// The rows go now, rather than when the cache's change reloads them, so
 	// that the row chosen is the one the list shows there.
 	l.threads = slices.DeleteFunc(slices.Clone(l.threads), func(t int64) bool { return gone[t] })
+	switch open := l.opened; {
+	case open != 0 && !gone[open] && slices.Contains(l.threads, open):
+		// The thread open stays: the threads leaving were others.
+		l.choose(slices.Index(l.threads, open))
+		return
+	case open == 0 || !slices.Contains(threads, open) && !gone[open]:
+		l.choose(-1)
+		return
+	}
 	l.choose(slices.Index(l.threads, next))
 	if next == 0 {
 		l.opened = 0
@@ -525,6 +578,7 @@ func (a *App) markMailboxRead(b store.Mailbox) {
 type confirmation struct {
 	open    bool
 	threads []int64
+	box     string // the name of the mailbox emptied, if it is
 }
 
 func (a *App) confirmDialog(c *ui.Context) {
@@ -534,7 +588,10 @@ func (a *App) confirmDialog(c *ui.Context) {
 	}
 	n := len(f.threads)
 	title := "永久删除这个会话？"
-	if n > 1 {
+	switch {
+	case f.box != "":
+		title = fmt.Sprintf("清空“%s”？", f.box)
+	case n > 1:
 		title = fmt.Sprintf("永久删除这 %d 个会话？", n)
 	}
 	switch ui.AlertDialog(c, &f.open, title, "它们会从服务器上删除，不能撤销。", "取消", "永久删除") {
@@ -571,11 +628,64 @@ func (a *App) shortcuts(c *ui.Context) {
 		l.choose(i)
 		l.state.ScrollIntoView(i)
 	}
+	// * then A or N checks every thread or none, as in Gmail.
+	if c.Shortcut(ui.Shift, ui.Key8) {
+		a.starAt = c.Now()
+		return
+	}
+	if !a.starAt.IsZero() && c.Now().Sub(a.starAt) < 2*time.Second {
+		switch {
+		case c.Shortcut(0, ui.KeyA):
+			a.starAt = time.Time{}
+			l.checkAll(true)
+			return
+		case c.Shortcut(0, ui.KeyN):
+			a.starAt = time.Time{}
+			l.checkAll(false)
+			return
+		}
+	}
 	switch {
 	case c.Shortcut(0, ui.KeyJ):
 		step(1)
 	case c.Shortcut(0, ui.KeyK):
 		step(-1)
+	case c.Shortcut(0, ui.KeyX):
+		if l.chosen >= 0 && l.chosen < len(l.threads) {
+			id := l.threads[l.chosen]
+			l.check(id, !(l.checked() && l.picks.Has(id)), false)
+		}
+	case c.Shortcut(0, ui.KeyO):
+		// Opens again the thread U closed.
+		if a.reader.thread == 0 {
+			l.opened = 0
+		}
+	case c.Shortcut(0, ui.KeyU):
+		a.closeThread()
+	case c.Shortcut(0, ui.KeyN):
+		a.stepMessage(1)
+	case c.Shortcut(0, ui.KeyP):
+		a.stepMessage(-1)
+	case c.Shortcut(0, ui.KeySemicolon):
+		for _, m := range a.reader.msgs {
+			a.reader.open[m.ID] = true
+		}
+	case c.Shortcut(ui.Shift, ui.KeySemicolon):
+		clear(a.reader.open)
+	case c.Shortcut(0, ui.KeyBracketRight):
+		a.act(verbArchive, a.picked(), 0)
+	case c.Shortcut(0, ui.KeyBracketLeft):
+		l.newer = true
+		a.act(verbArchive, a.picked(), 0)
+		l.newer = false
+	case c.Shortcut(ui.Shift, ui.KeySlash):
+		a.openPalette(false)
+	case c.Shortcut(ui.Shift, ui.KeyR):
+		a.replyApart(replyOne)
+	case c.Shortcut(ui.Shift, ui.KeyA):
+		a.replyApart(replyAll)
+	case c.Shortcut(ui.Shift, ui.KeyF):
+		a.replyApart(forward)
 	case c.Shortcut(0, ui.KeyE):
 		a.act(verbArchive, a.picked(), 0)
 	case c.Shortcut(ui.Shift, ui.Key3), c.Shortcut(0, ui.KeyDelete):
@@ -616,62 +726,105 @@ func (a *App) shortcuts(c *ui.Context) {
 // actionButtons are the actions on the threads picked, as icons.
 func (a *App) actionButtons(c *ui.Context) {
 	threads := a.picked()
+	groups := a.groups(threads)
+	can := func(v verb) bool { return a.canAll(v, groups) }
+	unread, starred := a.marks(threads)
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		if a.can(verbArchive) && kit.IconButton(c, "archive", iconArchive, "归档", "归档（E）").Clicked() {
+		if can(verbArchive) && kit.IconButton(c, "archive", iconArchive, "归档", "归档（E）").Clicked() {
 			a.act(verbArchive, threads, 0)
 		}
-		if a.can(verbDelete) && kit.IconButton(c, "delete", iconTrash, "删除", "删除（#）").Clicked() {
+		if can(verbDelete) && kit.IconButton(c, "delete", iconTrash, "删除", "删除（#）").Clicked() {
 			a.act(verbDelete, threads, 0)
 		}
-		if a.can(verbJunk) && kit.IconButton(c, "junk", iconJunk, "标为垃圾邮件", "标为垃圾邮件（!）").Clicked() {
+		if can(verbJunk) && kit.IconButton(c, "junk", iconJunk, "标为垃圾邮件", "标为垃圾邮件（!）").Clicked() {
 			a.act(verbJunk, threads, 0)
 		}
-		if a.can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, "不是垃圾邮件", "不是垃圾邮件（!）").Clicked() {
+		if can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, "不是垃圾邮件", "不是垃圾邮件（!）").Clicked() {
 			a.act(verbNotJunk, threads, 0)
 		}
-		if kit.IconButton(c, "unread", iconMail, "标为未读", "标为未读（Shift+U）").Clicked() {
+		if unread {
+			if kit.IconButton(c, "read", iconMailOpen, "标为已读", "标为已读（Shift+I）").Clicked() {
+				a.act(verbRead, threads, 0)
+			}
+		} else if kit.IconButton(c, "read", iconMail, "标为未读", "标为未读（Shift+U）").Clicked() {
 			a.act(verbUnread, threads, 0)
 		}
-		if kit.IconButton(c, "star", iconStar, "加星标", "加星标或取消（S）").Clicked() {
+		if starred {
+			if kit.IconButton(c, "star", iconStarred, "取消星标", "取消星标（S）").Clicked() {
+				a.act(verbStar, threads, 0)
+			}
+		} else if kit.IconButton(c, "star", iconStar, "加星标", "加星标（S）").Clicked() {
 			a.act(verbStar, threads, 0)
 		}
-		if kit.IconButton(c, "move", iconFolderInput, "移动到", "移动到（V）").Clicked() {
+		if can(verbMove) && kit.IconButton(c, "move", iconFolderInput, "移动到", "移动到（V）").Clicked() {
 			a.openPalette(true)
 		}
-		if a.can(verbSnooze) {
+		if can(verbSnooze) {
 			kit.IconButton(c, "snooze", iconClock, "稍后处理", "稍后处理").Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, nil) })
 		}
 	})
 }
 
-// rowMenu is the context menu of a row of the list.
-func (a *App) rowMenu(m *ui.Menu, run *func()) {
-	threads := a.picked()
+// rowMenu is the context menu of a row of the list, which acts on
+// threads.
+func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
+	groups := a.groups(threads)
+	can := func(v verb) bool { return a.canAll(v, groups) }
 	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
-	if m.Item("归档").Shortcut(0, ui.KeyE).Disabled(!a.can(verbArchive)).Chosen() {
+	if len(threads) == 1 {
+		id := threads[0]
+		for _, r := range []struct {
+			label string
+			mods  ui.Modifiers
+			key   ui.Key
+			kind  replyKind
+		}{{"回复", 0, ui.KeyR, replyOne}, {"回复全部", 0, ui.KeyA, replyAll}, {"转发", 0, ui.KeyF, forward}} {
+			if m.Item(r.label).Shortcut(r.mods, r.key).Chosen() {
+				kind := r.kind
+				*run = func() { a.replyTo(id, kind) }
+			}
+		}
+		if row := a.list.rows[id]; row.From != "" {
+			if m.Item("查找来自 " + row.FromName + " 的邮件").Chosen() {
+				from := row.From
+				*run = func() { a.search("from:" + from) }
+			}
+		}
+		m.Separator()
+	}
+	if m.Item("归档").Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).Chosen() {
 		*run = do(verbArchive)
 	}
-	if m.Item("删除").Shortcut(0, ui.KeyDelete).Disabled(!a.can(verbDelete)).Chosen() {
+	if m.Item("删除").Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).Chosen() {
 		*run = do(verbDelete)
 	}
-	if a.can(verbNotJunk) {
+	if can(verbNotJunk) {
 		if m.Item("不是垃圾邮件").Shortcut(ui.Shift, ui.Key1).Chosen() {
 			*run = do(verbNotJunk)
 		}
-	} else if m.Item("标为垃圾邮件").Shortcut(ui.Shift, ui.Key1).Disabled(!a.can(verbJunk)).Chosen() {
+	} else if m.Item("标为垃圾邮件").Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).Chosen() {
 		*run = do(verbJunk)
 	}
 	m.Separator()
-	if m.Item("标为已读").Shortcut(ui.Shift, ui.KeyI).Chosen() {
-		*run = do(verbRead)
-	}
-	if m.Item("标为未读").Shortcut(ui.Shift, ui.KeyU).Chosen() {
+	unread, starred := a.marks(threads)
+	if unread {
+		if m.Item("标为已读").Shortcut(ui.Shift, ui.KeyI).Chosen() {
+			*run = do(verbRead)
+		}
+	} else if m.Item("标为未读").Shortcut(ui.Shift, ui.KeyU).Chosen() {
 		*run = do(verbUnread)
 	}
-	if m.Item("加星标或取消").Shortcut(0, ui.KeyS).Chosen() {
+	star := "加星标"
+	if starred {
+		star = "取消星标"
+	}
+	if m.Item(star).Shortcut(0, ui.KeyS).Chosen() {
 		*run = do(verbStar)
 	}
-	account, mailbox, one := a.pickedScope()
+	account, mailbox, one := "", int64(0), len(groups) == 1
+	if one {
+		account, mailbox = groups[0].account, groups[0].mailbox
+	}
 	m.Submenu("移动到", func(m *ui.Menu) {
 		if !one {
 			return
@@ -687,7 +840,7 @@ func (a *App) rowMenu(m *ui.Menu, run *func()) {
 		}
 	})
 	m.Submenu("稍后处理", func(m *ui.Menu) {
-		if a.can(verbSnooze) {
+		if can(verbSnooze) {
 			a.snoozeMenu(m, threads, run)
 		}
 	})

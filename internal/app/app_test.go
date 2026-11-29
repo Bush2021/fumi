@@ -75,6 +75,7 @@ func seed(t *testing.T, st *store.Store) {
 	boxes, err := st.SetMailboxes("a", []store.Mailbox{
 		{Name: "INBOX", Role: store.RoleInbox}, {Name: "Sent", Role: store.RoleSent}, {Name: "Archive", Role: store.RoleArchive},
 		{Name: "Trash", Role: store.RoleTrash}, {Name: "Junk", Role: store.RoleJunk}, {Name: "Projects", Delim: "/"}, {Name: "Projects/Fumi", Delim: "/"},
+		{Name: "Drafts", Role: store.RoleDrafts},
 	})
 	if err != nil {
 		t.Fatal(err)

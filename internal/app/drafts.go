@@ -349,8 +349,9 @@ func (a *App) messageOf(cm *composer, name, addr string) (mailout.Message, error
 }
 
 // editDraft opens a message of the Drafts mailbox in a composer: from what
-// Fumi kept of it on disk, or else from the message itself.
-func (a *App) editDraft(m store.Message) {
+// Fumi kept of it on disk, or else from the message itself. A draft of a
+// reply in thread, the one the reader shows, opens below it.
+func (a *App) editDraft(m store.Message, thread int64) {
 	for _, cm := range a.composers {
 		if cm.messageID == m.MessageID {
 			cm.win.Focus()
@@ -372,6 +373,13 @@ func (a *App) editDraft(m store.Message) {
 				cm.onServers = append(cm.onServers, m.Account)
 			}
 			cm.seen = cm.state()
+			if thread != 0 {
+				if a.reader.thread == thread && (a.inline == nil || a.inline.thread != thread) {
+					cm.thread = thread
+					a.inline = cm
+				}
+				return
+			}
 			cm.body.Focus()
 			a.openComposer(cm)
 		})

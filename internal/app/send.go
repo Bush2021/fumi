@@ -171,7 +171,7 @@ var undoChoices = []int{5, 10, 20, 30}
 // undoSend is how long a message waits in the outbox before it is sent.
 func (a *App) undoSend() time.Duration {
 	if !slices.Contains(undoChoices, a.settings.UndoSend) {
-		return 10 * time.Second
+		return 5 * time.Second
 	}
 	return time.Duration(a.settings.UndoSend) * time.Second
 }

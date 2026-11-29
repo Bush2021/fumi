@@ -48,6 +48,11 @@ type composer struct {
 	found       []string // suggestions for what is typed
 	showCc      bool
 	showBcc     bool
+	// expanded shows the fields of a reply below its thread, which
+	// otherwise says on one line whom it goes to; showFormat shows its
+	// formatting toolbar.
+	expanded    bool
+	showFormat  bool
 	subject     string
 	doc         *richtext.Document
 	quote       mailout.Quote
@@ -64,7 +69,10 @@ type composer struct {
 	when        time.Time // the time it chooses
 	err         string
 	win         *mygo.Window
-	first, body ui.Handle // the field the composer starts in, and the editor
+	first, body ui.Handle    // the field the composer starts in, and the editor
+	fields      [3]ui.Handle // the Cc and Bcc fields; To is first
+	focused     [3]bool      // the address fields that had the focus
+	tokens      [3]int       // how many addresses each field held
 	bar         formatBar
 	sig         string // the signature at the end of the text, as put there
 	// naming shows the dialog that names a template.
@@ -189,7 +197,10 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	}
 	if kind == replyAll {
 		seen[cm.from] = true
-		add(&cm.cc, m.Recipients.To)
+		// Those it went to stay in To, as Gmail and Outlook keep them.
+		if !mine {
+			add(&cm.to, m.Recipients.To)
+		}
 		add(&cm.cc, m.Recipients.Cc)
 		cm.showCc = len(cm.cc) > 0
 	}
@@ -230,10 +241,14 @@ func (a *App) compose() {
 // thread the reader shows, below it.
 func (a *App) reply(kind replyKind) {
 	r := &a.reader
-	if len(r.msgs) == 0 {
+	i := len(r.msgs) - 1
+	for i >= 0 && a.isDraft(r.msgs[i]) {
+		i--
+	}
+	if i < 0 {
 		return
 	}
-	m := r.msgs[len(r.msgs)-1]
+	m := r.msgs[i]
 	acc, ok := a.account(m.Account)
 	if !ok {
 		return
@@ -247,6 +262,7 @@ func (a *App) reply(kind replyKind) {
 	cm.thread = r.thread
 	cm.quoting = true
 	if kind == forward {
+		cm.expanded = true
 		cm.first.Focus()
 	} else {
 		cm.body.Focus()
@@ -300,6 +316,33 @@ func (a *App) reply(kind replyKind) {
 	}
 }
 
+// replyApart starts a reply or a forward in a window of its own.
+func (a *App) replyApart(kind replyKind) {
+	a.reply(kind)
+	if cm := a.inline; cm != nil && cm.thread == a.reader.thread {
+		a.openComposer(cm)
+	}
+}
+
+// pendingReply is a reply to start once its thread opens.
+type pendingReply struct {
+	thread int64
+	kind   replyKind
+}
+
+// replyTo starts a reply to, or a forward of, a thread of the list, which
+// opens in the reader first.
+func (a *App) replyTo(thread int64, kind replyKind) {
+	if a.reader.thread == thread && a.reader.loaded {
+		a.reply(kind)
+		return
+	}
+	if i := slices.Index(a.list.threads, thread); i >= 0 {
+		a.replyNext = pendingReply{thread, kind}
+		a.list.choose(i)
+	}
+}
+
 // quotedImages are the pictures the HTML of m shows by "cid:" URLs, which
 // a reply or a forward of it must carry for its quote to show them.
 func (a *App) quotedImages(ctx context.Context, e backend.Engine, m store.Message, html string) ([]mailout.Inline, error) {
@@ -345,6 +388,11 @@ func (a *App) openComposer(cm *composer) {
 			ui.Column(c).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
 				a.composerView(c, cm)
 			})
+			// Escape keeps the draft and closes, as Gmail's; a menu or a
+			// dialog open takes it first.
+			if c.Shortcut(0, ui.KeyEscape) && cm.win != nil {
+				cm.win.Close()
+			}
 		}),
 	}))
 	cm.win.OnClosed(func() {
@@ -405,35 +453,45 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 				}
 			}
 		}
-		if len(senders) > 1 {
-			headerRow(c, "发件人", func() {
-				if ui.Select(c.Key("from"), &from, labels).Grow(1).Changed() {
-					s := senders[slices.Index(labels, from)]
-					changed := s.account != cm.account
-					cm.account, cm.from = s.account, strings.ToLower(s.Email)
-					if changed {
-						a.resign(cm)
+		if inline && !cm.expanded && len(cm.to)+len(cm.cc)+len(cm.bcc) > 0 && badAddress(cm) == "" {
+			a.recipientLine(c, cm)
+		} else {
+			if len(senders) > 1 {
+				headerRow(c, "发件人", func() {
+					if ui.Select(c.Key("from"), &from, labels).Grow(1).Changed() {
+						s := senders[slices.Index(labels, from)]
+						changed := s.account != cm.account
+						cm.account, cm.from = s.account, strings.ToLower(s.Email)
+						if changed {
+							a.resign(cm)
+						}
 					}
+				})
+			}
+			headerRow(c, "收件人", func() {
+				a.addressField(c, cm, 0, "收件人", &cm.to).Grow(1)
+				if !cm.showCc && textButton(c, "show-cc", "抄送").Clicked() {
+					cm.showCc = true
+				}
+				if !cm.showBcc && textButton(c, "show-bcc", "密送").Clicked() {
+					cm.showBcc = true
 				}
 			})
-		}
-		headerRow(c, "收件人", func() {
-			a.addressField(c, cm, 0, "收件人", &cm.to).Grow(1).Bind(&cm.first)
-			if !cm.showCc && textButton(c, "show-cc", "抄送").Clicked() {
-				cm.showCc = true
+			if cm.showCc {
+				headerRow(c, "抄送", func() { a.addressField(c, cm, 1, "抄送", &cm.cc).Grow(1) })
 			}
-			if !cm.showBcc && textButton(c, "show-bcc", "密送").Clicked() {
-				cm.showBcc = true
+			if cm.showBcc {
+				headerRow(c, "密送", func() { a.addressField(c, cm, 2, "密送", &cm.bcc).Grow(1) })
 			}
-		})
-		if cm.showCc {
-			headerRow(c, "抄送", func() { a.addressField(c, cm, 1, "抄送", &cm.cc).Grow(1) })
+			if bad := badAddress(cm); bad != "" {
+				ui.Text(c, bad).TextColor(t.Danger).Selectable().PaddingStart(56)
+			}
+			headerRow(c, "主题", func() { ui.TextInput(c.Key("subject"), &cm.subject).Label("主题").Grow(1) })
 		}
-		if cm.showBcc {
-			headerRow(c, "密送", func() { a.addressField(c, cm, 2, "密送", &cm.bcc).Grow(1) })
+		// Ctrl+K opens the link popover of the toolbar, which shows for it.
+		if !inline || cm.showFormat || cm.bar.linkOpen {
+			formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
 		}
-		headerRow(c, "主题", func() { ui.TextInput(c.Key("subject"), &cm.subject).Label("主题").Grow(1) })
-		formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
 		svc := c.Services()
 		frame := editorFrame(c).FillWidth()
 		if inline {
@@ -498,6 +556,9 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			if kit.IconButton(c, "attach", iconPaperclip, "添加附件", "添加附件").Clicked() {
 				a.pickFiles(cm)
 			}
+			if inline && kit.IconButton(c, "format", iconFormat, "格式", "").Clicked() {
+				cm.showFormat = !cm.showFormat
+			}
 			a.templateButton(c, cm)
 			ui.Spacer(c)
 			if inline && kit.IconButton(c, "pop-out", iconPopOut, "在新窗口中写", "在新窗口中写").Clicked() {
@@ -542,6 +603,45 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 	})
 }
 
+// recipientLine says on one line whom a reply below its thread goes to;
+// a click shows its fields, the subject's too.
+func (a *App) recipientLine(c *ui.Context, cm *composer) {
+	t := c.Theme()
+	line := ui.Row(c.Key("recipients")).Gap(8).AlignItems(ui.Center).MinHeight(34).Padding(0, 8).Radius(t.Radius).
+		Cursor(ui.CursorPointer).Focusable().Label("收件人和主题")
+	if line.Hovered() {
+		line.Background(t.SurfaceHover)
+	}
+	line.Children(func() {
+		kit.Muted(c, "发给").Shrink(0)
+		ui.Text(c, recipientSummary(slices.Concat(cm.to, cm.cc, cm.bcc))).SingleLine().MinWidth(0)
+	})
+	if line.Clicked() || line.Shortcut(0, ui.KeyEnter) {
+		cm.expanded = true
+		cm.first.Focus()
+	}
+}
+
+// recipientSummary names the first few of a message's recipients, and
+// how many there are.
+func recipientSummary(tokens []string) string {
+	names := make([]string, 0, 3)
+	for _, tok := range tokens[:min(3, len(tokens))] {
+		name := tok
+		if a, err := parseToken(tok); err == nil && a.Name != "" {
+			name = a.Name
+		} else if err == nil {
+			name = a.Address
+		}
+		names = append(names, name)
+	}
+	s := strings.Join(names, "、")
+	if len(tokens) > 3 {
+		s += fmt.Sprintf(" 等 %d 人", len(tokens))
+	}
+	return s
+}
+
 // headerRow is a row of the composer's header: label in a column of its
 // own before the field, as mail clients set To, Cc and Subject.
 func headerRow(c *ui.Context, label string, field func()) {
@@ -569,16 +669,68 @@ func (a *App) addressField(c *ui.Context, cm *composer, i int, label string, lis
 	if cm.active != i {
 		suggestions = nil
 	}
-	f := ui.TokenField(c.Key(fmt.Sprint("addr", i)), list, suggestions).Label(label).Query(&cm.queries[i])
+	handle := &cm.fields[i]
+	if i == 0 {
+		handle = &cm.first
+	}
+	f := ui.TokenField(c.Key(fmt.Sprint("addr", i)), list, suggestions).Label(label).Query(&cm.queries[i]).Bind(handle)
 	if f.Changed() {
 		cm.active, cm.typedAt = i, time.Now()
+		// Enter takes the first suggestion for what was typed, as Gmail's.
+		if n := len(*list); n > cm.tokens[i] {
+			if last := (*list)[n-1]; cm.asked == last && len(cm.found) > 0 {
+				if _, err := parseToken(last); err != nil {
+					(*list)[n-1] = cm.found[0]
+					*list = slices.Compact(*list)
+				}
+			}
+		}
 	}
+	cm.tokens[i] = len(*list)
+	// Leaving the field takes what was typed, as Tab does in Gmail.
+	focused := handle.FocusWithin(c)
+	if cm.focused[i] && !focused {
+		cm.takeTyped(i, list)
+	}
+	cm.focused[i] = focused
+	f.Invalid(slices.ContainsFunc(*list, func(s string) bool { _, err := parseToken(s); return err != nil }))
 	q := cm.queries[cm.active]
 	if i == 2 || (i == 0 && !cm.showBcc && !cm.showCc) || (i == 1 && !cm.showBcc) {
 		// The last field asks once for all of them.
 		a.lookUp(c, cm, q)
 	}
 	return f
+}
+
+// takeTyped makes what field i typed an address: the first suggestion
+// for it, or itself when it is one.
+func (cm *composer) takeTyped(i int, list *[]string) {
+	q := strings.TrimSpace(cm.queries[i])
+	switch {
+	case q == "":
+		return
+	case cm.asked == q && len(cm.found) > 0:
+		q = cm.found[0]
+	default:
+		if _, err := parseToken(q); err != nil {
+			return
+		}
+	}
+	if !slices.Contains(*list, q) {
+		*list = append(*list, q)
+	}
+	cm.queries[i] = ""
+	cm.tokens[i] = len(*list)
+}
+
+// badAddress says the first of a composer's addresses that is not one.
+func badAddress(cm *composer) string {
+	for _, s := range slices.Concat(cm.to, cm.cc, cm.bcc) {
+		if _, err := parseToken(s); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
 }
 
 // lookUp finds the addresses of what is typed, once typing pauses.
@@ -717,6 +869,20 @@ func (a *App) send(cm *composer, at time.Time) {
 		cm.err = "这个账户已经移除了。"
 		return
 	}
+	// An address typed and not yet made a chip goes too, as Gmail sends it;
+	// what is not an address stops the send.
+	for i, list := range []*[]string{&cm.to, &cm.cc, &cm.bcc} {
+		q := strings.TrimSpace(cm.queries[i])
+		if q == "" {
+			continue
+		}
+		if _, err := parseToken(q); err != nil {
+			cm.err = err.Error()
+			return
+		}
+		*list = append(*list, q)
+		cm.queries[i] = ""
+	}
 	id := acc.Identity(cm.from)
 	m, err := a.messageOf(cm, id.Name, id.Email)
 	if err == nil && len(m.Recipients()) == 0 {
@@ -762,8 +928,11 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		if scheduled {
 			title, timeout = "将在"+scheduleText(at, time.Now())+"发送", 8*time.Second
 		}
+		if !scheduled {
+			a.undoing[it.ID] = true
+		}
 		a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: "撤销",
-			OnAction: func() { a.unsend(it.ID) }})
+			OnAction: func() { a.unsend(it.ID) }, OnClose: func() { delete(a.undoing, it.ID) }})
 	}
 }
 

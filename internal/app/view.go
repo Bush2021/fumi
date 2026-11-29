@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
@@ -40,6 +41,10 @@ func (a *App) view(c *ui.Context) {
 		c.AddToast(t)
 	}
 	a.toasts = nil
+	for _, id := range a.closing {
+		c.CloseToast(id)
+	}
+	a.closing = nil
 }
 
 // roleOrder is the order of an account's mailboxes in the sidebar.
@@ -128,7 +133,12 @@ func (a *App) sidebar(c *ui.Context) {
 					if b.Unread > 0 && (b.Role == store.RoleInbox || b.Role == "" || b.Role == store.RoleArchive) {
 						badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(b.Unread))) }
 					}
-					item := kit.NavItem(c.Key(id), id, icon, mailboxName(b), a.nav == id, badge)
+					// A search looks through the whole account: no mailbox is chosen.
+					item := kit.NavItem(c.Key(id), id, icon, mailboxName(b), a.nav == id && a.list.query == "", badge)
+					if item.Clicked() && a.list.query != "" {
+						a.endSearch()
+						a.choose(id)
+					}
 					item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, b, &menuRun) })
 					a.dropTarget(c, item, b)
 					if b.Role == "" && b.Depth() > 0 {
@@ -137,8 +147,8 @@ func (a *App) sidebar(c *ui.Context) {
 				}
 			})
 		}
-		if len(a.outgoing) > 0 {
-			n := strconv.Itoa(len(a.outgoing))
+		if waiting := len(a.outgoing) - len(a.undoing); waiting > 0 {
+			n := strconv.Itoa(waiting)
 			kit.NavItem(c.Key(navOutbox), navOutbox, iconSend, "发件箱", a.nav == navOutbox, func() { kit.Figure(ui.Badge(c, n)) })
 		}
 	}).Grow(1).Background(ui.Transparent)
@@ -191,8 +201,12 @@ func (a *App) statusFoot(c *ui.Context) {
 		} else {
 			ui.Spacer(c)
 		}
-		if kit.IconButton(c, "settings", iconSettings, "设置", "").Clicked() {
-			a.nav = navSettings
+		gear := kit.IconButton(c, "settings", iconSettings, "设置", "")
+		if a.nav == navSettings {
+			gear.Background(t.Accent.Alpha(.12)).TextColor(t.Accent)
+		}
+		if gear.Clicked() {
+			a.openSettings()
 		}
 	})
 }
@@ -215,9 +229,10 @@ func (a *App) page(c *ui.Context) {
 			})
 		})
 	default:
-		if ui.Split(c, &a.settings.ListWidth, func() { a.listPane(c) }, func() { a.readerPane(c) }).Fill().Changed() {
-			a.settings.ListWidth = max(a.settings.ListWidth, 280)
-		}
+		// The reader keeps room for a thread's toolbar and headers; the list
+		// gives it up first.
+		ui.Split(c, &a.settings.ListWidth, func() { a.listPane(c) }, func() { a.readerPane(c) }).Fill().
+			SplitLimits(ui.SplitLimits{FirstMin: 300, SecondMin: 400})
 	}
 }
 
@@ -230,6 +245,9 @@ func (a *App) listPane(c *ui.Context) {
 	}
 	if l.unified {
 		title = "所有收件箱"
+	}
+	if l.query != "" {
+		title = "搜索结果"
 	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -263,16 +281,44 @@ func (a *App) listPane(c *ui.Context) {
 				c.After(searchDelay)
 			}
 		})
+		if a.typed != "" || l.query != "" {
+			a.searchChips(c)
+		}
 		if l.inbox && l.query == "" && !a.settings.OneInbox {
 			a.tabBar(c)
 		}
+		a.emptyRow(c, hasBox, b)
 		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {
 			src := l.source()
 			src.query, src.server = a.typed, false
 			l.show(src)
+			l.keep = a.reader.thread
 			a.reload()
 		}
 		a.threadRows(c, hasBox, b)
+	})
+}
+
+// emptyRow offers to delete for good what the trash or the junk holds, as
+// Gmail's. Gmail's trash empties itself.
+func (a *App) emptyRow(c *ui.Context, hasBox bool, b store.Mailbox) {
+	l := &a.list
+	if !hasBox || l.query != "" || len(l.threads) == 0 {
+		return
+	}
+	label := ""
+	switch {
+	case b.Role == store.RoleJunk:
+		label = "清空垃圾邮件"
+	case b.Role == store.RoleTrash && a.canIn(verbDelete, b.Account, b.ID):
+		label = "清空已删除"
+	default:
+		return
+	}
+	ui.Row(c.Key("empty")).Padding(0, 16, 8, kit.PageSide-8).Children(func() {
+		if textButton(c, "empty-box", label).Clicked() {
+			a.confirm = confirmation{open: true, threads: slices.Clone(l.threads), box: mailboxName(b)}
+		}
 	})
 }
 
@@ -297,6 +343,8 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	l.state.Key = func(i int) any { return l.threads[i] }
 	l.state.Selected = &l.chosen
 	l.state.Selection = &l.picks
+	// A right-click acts on its row without opening it, as in Gmail.
+	l.state.MenuKeepsSelection = true
 	l.state.Label = func(i int) string { return l.rows[l.threads[i]].Subject }
 	l.state.DragRows = func(rows []int) any {
 		d := threadDrag{}
@@ -308,6 +356,8 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	var need []int
 	var menuRun func()
 	now := time.Now()
+	// Sent and Drafts say whom their mail goes to, as Gmail's.
+	outgoing := hasBox && (b.Role == store.RoleSent || b.Role == store.RoleDrafts)
 	// The chosen row is tinted with the accent, as the sidebar's item, rather
 	// than filled with it.
 	tinted := *t
@@ -322,13 +372,19 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 		}
 		r := l.rows[id]
 		rc := row.Context
+		hover := row.Hovered()
+		// The actions over a row hovered take the room of what they hide.
+		var room float32
+		if hover {
+			room = 128
+		}
 		fg, muted, dot := t.Text, t.TextMuted, t.Accent
 		weight := 400
 		if r.Unread {
 			weight = 600
 		}
 		line := ui.Row(rc).Padding(10, 12).Gap(8).AlignItems(ui.Start).Radius(t.Radius)
-		line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, &menuRun) })
+		line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, a.menuThreads(id), &menuRun) })
 		line.Children(func() {
 			if l.unified {
 				if acc, ok := a.account(l.owners[id].account); ok && acc.Color != "" {
@@ -336,38 +392,47 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 				}
 			}
 			on := l.checked() && l.picks.Has(id)
-			ui.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on) })
+			ui.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
 			}
 			ui.Column(rc).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(rc).Gap(6).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(rc, senders(r.Senders)).SingleLine().MinWidth(0).FontWeight(weight).TextColor(fg)
+				ui.Row(rc).Gap(6).AlignItems(ui.Baseline).PaddingEnd(room).Children(func() {
+					who := senders(r.Senders)
+					if outgoing && len(r.To) > 0 {
+						who = "收件人：" + strings.Join(names(r.To), ", ")
+					}
+					ui.Text(rc, who).SingleLine().MinWidth(0).FontWeight(weight).TextColor(fg)
+					if r.Draft {
+						ui.Text(rc, "草稿").TextColor(t.Warning).Shrink(0)
+					}
 					if r.Count > 1 {
 						kit.Figure(ui.Text(rc, strconv.Itoa(r.Count)).FontSize(12).TextColor(muted)).Shrink(0)
 					}
 					ui.Spacer(rc)
-					kit.Figure(ui.Text(rc, shortDate(r.Date, now)).FontSize(12).TextColor(muted)).Shrink(0)
+					if !hover {
+						kit.Figure(ui.Text(rc, shortDate(r.Date, now)).FontSize(12).TextColor(muted)).Shrink(0)
+					}
 				})
-				ui.Row(rc).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(rc).Gap(6).AlignItems(ui.Center).PaddingEnd(room).Children(func() {
 					ui.Text(rc, subjectOf(r)).SingleLine().Grow(1).MinWidth(0).FontWeight(weight).TextColor(fg)
-					if r.Attachments {
+					if r.Attachments && !hover {
 						ui.Icon(rc, iconPaperclip).Size(13, 13).TextColor(muted).Label("有附件")
 					}
-					if r.Flagged {
-						ui.Icon(rc, iconStar).Size(13, 13).TextColor(fg).Label("已加星标")
+					if r.Flagged && !hover {
+						ui.Icon(rc, iconStarred).Size(13, 13).TextColor(fg).Label("已加星标")
 					}
 				})
 				ui.Text(rc, r.Snippet+" ").FontSize(12).TextColor(muted).SingleLine()
 			})
+			if hover {
+				a.rowActions(rc, id, r, &menuRun)
+			}
 		})
 	})
 	c.SetTheme(t)
 	l.clicked()
-	if l.query != "" {
-		a.serverSearchRow(c)
-	}
 	// Choosing several threads opens none of them, which would mark it read.
 	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && !l.checked() {
 		l.opened = l.threads[l.chosen]
@@ -378,6 +443,47 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	if menuRun != nil {
 		menuRun()
 	}
+}
+
+// rowActions are the actions over a row of the list the pointer is on,
+// as Gmail's. A click acts once the view is built; run gets the time a
+// snooze chose, to run once the rows are built.
+func (a *App) rowActions(c *ui.Context, id int64, r store.ThreadRow, run *func()) {
+	threads := []int64{id}
+	groups := a.groups(threads)
+	can := func(v verb) bool { return a.canAll(v, groups) }
+	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
+	ui.Row(c.Key("actions")).Absolute().Right(10).Top(19).Gap(2).Children(func() {
+		if can(verbArchive) {
+			rowButton(c, "archive", iconArchive, "归档").OnClick(do(verbArchive))
+		}
+		if can(verbDelete) {
+			rowButton(c, "delete", iconTrash, "删除").OnClick(do(verbDelete))
+		}
+		if r.Unread {
+			rowButton(c, "read", iconMailOpen, "标为已读").OnClick(do(verbRead))
+		} else {
+			rowButton(c, "read", iconMail, "标为未读").OnClick(do(verbUnread))
+		}
+		if r.Flagged {
+			rowButton(c, "star", iconStarred, "取消星标").OnClick(do(verbStar))
+		} else {
+			rowButton(c, "star", iconStar, "加星标").OnClick(do(verbStar))
+		}
+		if can(verbSnooze) {
+			rowButton(c, "snooze", iconClock, "稍后处理").Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, run) })
+		}
+	})
+}
+
+// rowButton is a small icon button over a row of the list.
+func rowButton(c *ui.Context, key string, icon *ui.SVG, label string) ui.Element {
+	t := c.Theme()
+	b := ui.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(4).Background(ui.Transparent).Border(0, ui.Transparent)
+	if b.Hovered() {
+		b.Background(t.Text.Alpha(.08))
+	}
+	return b.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(t.TextMuted) })
 }
 
 func subjectOf(r store.ThreadRow) string {

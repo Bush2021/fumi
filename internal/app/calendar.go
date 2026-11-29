@@ -355,7 +355,7 @@ func (a *App) calendarStatus(c *ui.Context, acc config.Account, r *calRunning, t
 	case errors.Is(err, caldav.ErrDisabled):
 		text = "Fumi 的 Google Cloud 项目还没有启用 CalDAV API。"
 	case errors.Is(err, caldav.ErrNoServer):
-		ui.Text(c, "没有找到这个账户的日历服务器。").FontSize(12).TextColor(t.Danger).Selectable()
+		kit.Muted(c, "没有找到这个账户的日历服务器。").Selectable()
 		if ui.Button(c.Key("servers"), "服务器设置…").Clicked() {
 			a.editServers(acc)
 		}

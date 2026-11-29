@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +22,21 @@ type serverSearch struct {
 	ids    []int64
 	busy   bool
 	err    string
+}
+
+// search shows what a query finds, as typed in the search field.
+func (a *App) search(q string) {
+	a.typed, a.typedAt = q, time.Time{}
+}
+
+// endSearch leaves the search for the mailbox it was typed in.
+func (a *App) endSearch() {
+	a.typed = ""
+	src := a.list.source()
+	src.query, src.server = "", false
+	a.list.show(src)
+	a.reader.close()
+	a.reload()
 }
 
 // searchServers asks the servers of the accounts the list searches for
@@ -72,15 +89,39 @@ func (a *App) searchServers() {
 	}()
 }
 
-// serverSearchRow offers, below a search's results, to ask the servers,
-// and tells how that goes.
+// searchTerms are the terms the chips below the search field add, as
+// Gmail's.
+var searchTerms = []struct{ label, term string }{{"未读", "is:unread"}, {"已加星标", "is:starred"}, {"有附件", "has:attachment"}}
+
+// searchChips narrow the search typed, and ask the servers.
+func (a *App) searchChips(c *ui.Context) {
+	ui.Row(c.Key("chips")).Padding(0, 16, 8, kit.PageSide).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+		for _, s := range searchTerms {
+			on := slices.ContainsFunc(strings.Fields(a.typed), func(f string) bool { return strings.EqualFold(f, s.term) })
+			ui.Toggle(c.Key(s.term), &on, s.label).OnClick(func() {
+				words := slices.DeleteFunc(strings.Fields(a.typed), func(f string) bool { return strings.EqualFold(f, s.term) })
+				if on {
+					words = append(words, s.term)
+				}
+				a.search(strings.Join(words, " "))
+			})
+		}
+		if a.list.query != "" && len(a.list.threads) > 0 {
+			ui.Spacer(c)
+			a.serverSearchRow(c)
+		}
+	})
+}
+
+// serverSearchRow offers to ask the servers what the search finds, and
+// tells how that goes.
 func (a *App) serverSearchRow(c *ui.Context) {
 	l := &a.list
 	t := c.Theme()
-	ui.Row(c.Key("server-search")).Padding(8, 16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("server-search")).Gap(8).AlignItems(ui.Center).Children(func() {
 		switch {
 		case !l.server:
-			if ui.Button(c, "在服务器上搜索").Tooltip("本地只能搜到已经下载的正文").Clicked() {
+			if textButton(c, "ask", "在服务器上搜索").Tooltip("本地只能搜到已经下载的正文").Clicked() {
 				a.searchServers()
 			}
 		case a.found.busy:

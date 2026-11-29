@@ -332,3 +332,157 @@ func TestMarkAllRead(t *testing.T) {
 		t.Errorf("flags %v", f)
 	}
 }
+
+
+func TestShiftCheck(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("选择 [Bush2021/fumi] Add the reader (#12)")
+	h.settle()
+	h.tt.ClickWith(ui.Shift, "选择 Weekly digest: Go 1.27.4 released")
+	h.settle()
+	if !h.tt.HasText("已选择 4 个会话") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+}
+
+// TestRightClick acts on the row clicked without opening it.
+func TestRightClick(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.RightClick("GitHub")
+	h.tt.Frame()
+	if err := h.tt.ChooseMenuItem("加星标"); err != nil {
+		t.Fatalf("%v: %q", err, h.tt.Menu())
+	}
+	h.settle()
+	if h.reader.thread != 0 {
+		t.Error("the thread opened")
+	}
+	if f := h.flags(t, "INBOX"); f["g1"]&store.Seen != 0 || f["g1"]&store.Flagged == 0 {
+		t.Errorf("flags %v", f)
+	}
+	// The toolbar says the thread is starred.
+	h.tt.Click("GitHub")
+	h.settle()
+	if _, ok := h.tt.AccessByRole(ui.RoleButton, "取消星标"); !ok {
+		t.Errorf("no 取消星标: %q", h.tt.Texts())
+	}
+	h.tt.RightClick("Fastmail")
+	h.tt.Frame()
+	if err := h.tt.ChooseMenuItem("回复"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.inline == nil || !slices.Contains(h.inline.to, "Fastmail <billing@fastmail.com>") {
+		t.Fatalf("no reply to Fastmail: %+v", h.inline)
+	}
+	h.tt.Type("好的")
+	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.settle()
+}
+
+// TestUndoClosesToast takes a move back with Z, which closes its toast.
+func TestUndoClosesToast(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	h.tt.Key(0, ui.KeyE)
+	h.settle()
+	h.tt.Key(0, ui.KeyZ)
+	h.settle()
+	h.tt.Advance(time.Second)
+	h.settle()
+	if h.tt.HasText("已归档会话") {
+		t.Errorf("the toast stays: %q", h.tt.Texts())
+	}
+}
+
+// TestReplyStaysInTab keeps a thread replied to in its tab while it shows.
+func TestReplyStaysInTab(t *testing.T) {
+	h := newHarness(t, false)
+	h.settings.Categories = nil
+	h.reload()
+	h.settle()
+	h.tt.Click("通知 1")
+	h.settle()
+	h.tt.Click("GitHub")
+	h.settle()
+	thread := h.reader.thread
+	inbox := h.box("INBOX")
+	sent := h.box("Sent")
+	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: sent.ID, UID: 9, MessageID: "g2", Subject: "Re: [Bush2021/fumi] Add the reader (#12)",
+		From: store.Address{Addr: "me@kaede.dev"}, Date: time.Now(), Flags: store.Seen, References: []string{"g1"}}})
+	h.settle()
+	if h.reader.thread != thread || !h.tt.HasText("GitHub, 我") {
+		t.Errorf("the thread left: %q", h.tt.Texts())
+	}
+	_ = inbox
+}
+
+// TestSearchClosesThread closes the thread open when a search does not
+// find it, and keeps it when it does.
+func TestSearchClosesThread(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	h.search("reader")
+	h.settle()
+	if h.reader.thread == 0 || h.list.chosen != 0 {
+		t.Fatalf("found and closed: %d %d", h.reader.thread, h.list.chosen)
+	}
+	h.search("invoice")
+	h.settle()
+	if h.reader.thread != 0 {
+		t.Errorf("the thread stays: %q", h.tt.Texts())
+	}
+}
+
+
+func TestMoreKeys(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	thread := h.reader.thread
+	// ; opens every message, : folds them.
+	h.tt.Key(0, ui.KeySemicolon)
+	h.settle()
+	if !h.tt.HasText("这周完成了同步引擎和缓存，下周开始做界面。详细记录见 ") && !h.tt.HasText("大家好，") {
+		t.Errorf("; left messages folded: %q", h.tt.Texts())
+	}
+	// U closes the thread, O opens it again.
+	h.tt.Key(0, ui.KeyU)
+	h.settle()
+	if h.reader.thread != 0 {
+		t.Fatal("U left the thread open")
+	}
+	h.tt.Key(0, ui.KeyO)
+	h.settle()
+	if h.reader.thread != thread {
+		t.Fatal("O did not open it again")
+	}
+	// X checks the row chosen; * N unchecks all, * A checks all.
+	h.tt.Key(0, ui.KeyX)
+	h.settle()
+	if !h.tt.HasText("已选择 1 个会话") {
+		t.Errorf("X: %q", h.tt.Texts())
+	}
+	h.tt.Key(ui.Shift, ui.Key8)
+	h.tt.Key(0, ui.KeyA)
+	h.settle()
+	if n := len(h.picked()); n != len(h.list.threads) {
+		t.Errorf("* A checked %d", n)
+	}
+	h.tt.Key(ui.Shift, ui.Key8)
+	h.tt.Key(0, ui.KeyN)
+	h.settle()
+	if h.list.checked() {
+		t.Error("* N left threads checked")
+	}
+	// [ archives and opens the newer thread.
+	h.tt.Click("Fastmail")
+	h.settle()
+	h.tt.Key(0, ui.KeyBracketLeft)
+	h.settle()
+	if h.reader.thread != thread {
+		t.Errorf("[ opened %d, not the newer %d", h.reader.thread, thread)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/emersion/go-message/mail"
 
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -27,7 +28,7 @@ func TestReply(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
 	h.settle()
-	if !h.tt.HasText("林晓 <lin@example.com>") || !h.tt.HasText("显示原文") {
+	if !slices.Contains(h.inline.to, "林晓 <lin@example.com>") || !h.tt.HasText("发给") || !h.tt.HasText("显示原文") {
 		t.Fatalf("no reply: %q", h.tt.Texts())
 	}
 	h.shot(t, "reply")
@@ -70,8 +71,10 @@ func TestReply(t *testing.T) {
 	if !strings.HasPrefix(text, "收到，明天给你。\n") || !strings.Contains(text, "写道：\n> 好的，那我先把搜索的中文分词做完。") {
 		t.Errorf("text %q", text)
 	}
-	if !h.tt.HasText("发件箱") {
-		t.Errorf("no outbox in the sidebar: %q", h.tt.Texts())
+	// The reply shows below the thread at once; the outbox waits for the
+	// time to take it back to pass.
+	if !h.tt.HasText("正在发送") || h.tt.HasText("发件箱") {
+		t.Errorf("%q", h.tt.Texts())
 	}
 }
 
@@ -337,9 +340,13 @@ func TestReplyFromAlias(t *testing.T) {
 	if cm.from != "work@kaede.dev" || len(cm.cc) != 1 || cm.cc[0] != "ren@work.example" {
 		t.Fatalf("from %q, cc %q", cm.from, cm.cc)
 	}
+	h.tt.Click("收件人和主题")
+	h.settle()
 	if !h.tt.HasText("Kaede (work) <work@kaede.dev>") {
 		t.Errorf("no sender chosen: %q", h.tt.Texts())
 	}
+	cm.body.Focus()
+	h.settle()
 	h.shot(t, "alias")
 	h.tt.Type("好的")
 	h.tt.Key(ui.Ctrl, ui.KeyEnter)
@@ -375,4 +382,110 @@ func TestIdentitiesDialog(t *testing.T) {
 	if h.idForm.open || acc.Name != "楓" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "楓", Email: "work@kaede.dev"}) {
 		t.Errorf("account %+v, form %+v", acc, h.idForm)
 	}
+}
+
+
+func TestSendTypedAddress(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	h.tt.Key(0, ui.KeyR)
+	h.settle()
+	cm := h.inline
+	cm.queries[0] = "bob"
+	h.send(cm, time.Time{})
+	h.settle()
+	if items, _ := h.outbox.List(); len(items) != 0 || !h.tt.HasText("“bob”不是邮件地址。") {
+		t.Fatalf("sent with bob: %+v %q", items, h.tt.Texts())
+	}
+	cm.queries[0] = "bob@example.com"
+	h.send(cm, time.Time{})
+	h.settle()
+	items, _ := h.outbox.List()
+	if len(items) != 1 || !slices.Contains(items[0].Rcpt, "bob@example.com") || !slices.Contains(items[0].Rcpt, "lin@example.com") {
+		t.Fatalf("outbox %+v", items)
+	}
+}
+
+func TestReplyAllKeepsTo(t *testing.T) {
+	acc := config.Account{ID: "a", Email: "me@kaede.dev"}
+	m := store.Message{From: store.Address{Name: "Mio", Addr: "mio@x"}, Recipients: store.Recipients{
+		To: []store.Address{{Addr: "me@kaede.dev"}, {Addr: "bo@x"}}, Cc: []store.Address{{Addr: "ren@x"}}}}
+	cm := startFrom(acc, m, replyAll)
+	if !slices.Equal(cm.to, []string{"Mio <mio@x>", "bo@x"}) || !slices.Equal(cm.cc, []string{"ren@x"}) {
+		t.Errorf("to %q, cc %q", cm.to, cm.cc)
+	}
+}
+
+// TestDraftInThread opens the draft of a reply below its thread, as the
+// reply being written.
+func TestDraftInThread(t *testing.T) {
+	h := newHarness(t, false)
+	drafts := h.box("Drafts")
+	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: drafts.ID, UID: 1, MessageID: "d1", Subject: "Re: 本周周报",
+		From: store.Address{Addr: "me@kaede.dev"}, Recipients: store.Recipients{To: []store.Address{{Name: "林晓", Addr: "lin@example.com"}}},
+		Date: time.Now(), Flags: store.Seen | store.Draft, References: []string{"w1", "w2", "w3"}, InReplyTo: "w3",
+		Structure: mailmime.Structure{Text: &mailmime.Part{Path: []int{1}, Type: "text/plain"}}}})
+	got, _ := h.store.WithoutBodies(drafts.ID, time.Time{}, 10)
+	h.store.SaveBody("a", got[0].ID, store.Body{Text: "写到一半的回复"}, nil, "写到一半的回复", "写到一半的回复")
+	h.settle()
+	var row store.ThreadRow
+	for _, r := range h.list.rows {
+		if r.Subject == "本周周报" {
+			row = r
+		}
+	}
+	if !row.Draft {
+		t.Errorf("the row shows no draft: %+v", row)
+	}
+	h.tt.Click("林晓, 我")
+	h.settle()
+	h.settle()
+	if h.inline == nil || h.inline.messageID != "d1" || !strings.Contains(h.inline.doc.Text().String(), "写到一半的回复") {
+		t.Fatalf("the draft is not below the thread: %+v %q", h.inline, h.tt.Texts())
+	}
+	if h.tt.HasText("继续编辑") {
+		t.Errorf("the draft shows as a message too: %q", h.tt.Texts())
+	}
+	h.shot(t, "draft-in-thread")
+}
+
+
+// TestEnterTakesSuggestion takes the first suggestion with Enter alone,
+// and marks what is not an address.
+func TestEnterTakesSuggestion(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	h.tt.Key(0, ui.KeyF)
+	h.settle()
+	h.tt.Type("lin")
+	h.settle()
+	h.tt.Advance(time.Second)
+	h.settle()
+	h.tt.Key(0, ui.KeyEnter)
+	h.settle()
+	if len(h.inline.to) != 1 || h.inline.to[0] != "林晓 <lin@example.com>" {
+		t.Fatalf("to %q", h.inline.to)
+	}
+	h.tt.Type("bob")
+	h.settle()
+	h.tt.Advance(time.Second)
+	h.settle()
+	h.tt.Key(0, ui.KeyEnter)
+	h.settle()
+	if !h.tt.HasText("“bob”不是邮件地址。") {
+		t.Errorf("bob not marked: %q", h.tt.Texts())
+	}
+	h.shot(t, "bad-address")
+	h.tt.Key(0, ui.KeyBackspace)
+	h.tt.Type("bo@example.com")
+	h.settle()
+	h.tt.Key(0, ui.KeyTab)
+	h.settle()
+	if !slices.Contains(h.inline.to, "bo@example.com") {
+		t.Errorf("Tab left the address: %q %q", h.inline.to, h.inline.queries)
+	}
+	h.discard(h.inline)
+	h.settle()
 }

@@ -55,7 +55,10 @@ func pngOf(t *testing.T, w, h int) []byte {
 
 func TestFormatToolbar(t *testing.T) {
 	h := newHarness(t, false)
-	replying(t, h)
+	cm := replying(t, h)
+	h.tt.Click("格式")
+	cm.body.Focus()
+	h.settle()
 	h.tt.Type("hello world")
 	h.tt.Key(ui.Ctrl, ui.KeyA)
 	if err := h.tt.Click("粗体"); err != nil {

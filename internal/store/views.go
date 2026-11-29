@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +29,13 @@ type ThreadRow struct {
 	Flagged     bool
 	Attachments bool
 	Latest      int64 // the latest message's ID
+	Draft       bool  // a reply to it waits in the Drafts mailbox
+	// From and FromName are the address and the name of its latest
+	// sender but the account.
+	From, FromName string
+	// To names those the latest message of the account's Sent or Drafts
+	// mailbox went to.
+	To []string
 }
 
 // ThreadRows returns what a list of a mailbox shows of threads: their
@@ -39,7 +47,7 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 	if len(threads) == 0 {
 		return rows, nil
 	}
-	scope := "(m.mailbox = ? OR (x.role = 'sent' AND x.account = ?))"
+	scope := "(m.mailbox = ? OR (x.role IN ('sent', 'drafts') AND x.account = ?))"
 	args := []any{mailbox, account}
 	if mailbox == 0 {
 		scope = "(x.account = ? AND x.role NOT IN ('trash', 'junk'))"
@@ -48,7 +56,7 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 	args = append(args, anys(threads)...)
 	ids := map[int64]map[string]bool{}
 	err := s.r.query(`SELECT m.thread, m.mailbox, m.message_id, m.date, m.subject, m.from_name, m.from_addr, m.flags,
-		m.attachments, m.snippet, x.role, m.id
+		m.attachments, m.snippet, x.role, m.id, m.recipients
 		FROM messages m JOIN mailboxes x ON x.id = m.mailbox
 		WHERE `+scope+` AND `+visible+` AND m.thread IN (`+placeholders(len(threads))+`) ORDER BY m.date`, args, func(st *sqlite3.Stmt) {
 		t := st.ColumnInt64(0)
@@ -56,6 +64,21 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 		if !ok {
 			r = ThreadRow{Thread: t, Subject: st.ColumnText(4)}
 			ids[t] = map[string]bool{}
+		}
+		if role := st.ColumnText(10); role == RoleSent || role == RoleDrafts {
+			var rcpt Recipients
+			json.Unmarshal(st.ColumnRawText(12), &rcpt)
+			r.To = r.To[:0:0]
+			for _, a := range rcpt.To {
+				r.To = append(r.To, a.Label())
+			}
+		}
+		if st.ColumnText(10) == RoleDrafts && st.ColumnInt64(1) != mailbox {
+			r.Draft = true
+			if mailbox != 0 {
+				rows[t] = r
+				return
+			}
 		}
 		inMailbox := st.ColumnInt64(1) == mailbox || (mailbox == 0 && st.ColumnText(10) != RoleSent)
 		mid := st.ColumnText(2)
@@ -70,6 +93,8 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 			}
 			if st.ColumnText(10) == RoleSent {
 				sender = ""
+			} else {
+				r.From, r.FromName = st.ColumnText(6), sender
 			}
 			if !slices.Contains(r.Senders, sender) {
 				r.Senders = append(r.Senders, sender)

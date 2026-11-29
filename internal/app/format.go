@@ -38,6 +38,23 @@ func longDate(t time.Time) string {
 	return fmt.Sprintf("%d年%d月%d日 %s", t.Year(), t.Month(), t.Day(), t.Format("15:04"))
 }
 
+// readerDate is a message's date in the reader: the year only when it is
+// not this one.
+func readerDate(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t = t.Local()
+	hm := t.Format("15:04")
+	switch {
+	case t.Year() == now.Year() && t.YearDay() == now.YearDay():
+		return "今天 " + hm
+	case t.Year() == now.Year():
+		return fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], hm)
+	}
+	return longDate(t)
+}
+
 // senders names a thread's writers as a list shows them.
 func senders(names []string) string {
 	out := make([]string, 0, len(names))
@@ -53,6 +70,18 @@ func senders(names []string) string {
 		out = append(out[:1], "…", out[len(out)-1])
 	}
 	return strings.Join(out, ", ")
+}
+
+// names are the first names of several people, a name alone whole.
+func names(all []string) []string {
+	if len(all) < 2 {
+		return all
+	}
+	out := make([]string, len(all))
+	for i, n := range all {
+		out[i] = firstName(n)
+	}
+	return out
 }
 
 // firstName is the given name of a Western name, and a Chinese one whole.

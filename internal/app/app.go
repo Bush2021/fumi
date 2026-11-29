@@ -48,6 +48,7 @@ type App struct {
 	cal       calendarPage
 	boxes     map[string][]store.Mailbox
 	nav       string           // the sidebar's choice: "m<mailbox ID>", or navSettings
+	back      string           // what Settings leads back to
 	open      map[string]*bool // the sidebar's sections, by account ID
 
 	list    threadList
@@ -58,6 +59,10 @@ type App struct {
 	typedAt time.Time // when it last changed
 	notice  string    // an error no page shows, for a toast
 	toasts  []ui.Toast
+	closing []string // the IDs of toasts to close
+	// replyNext is a reply asked for a thread not yet open.
+	replyNext pendingReply
+	starAt    time.Time // when * was typed, which A or N may follow
 
 	searchField ui.Handle
 	palette     palette
@@ -70,7 +75,10 @@ type App struct {
 	composers []*composer // those in windows of their own
 	// unsent are the composers of the messages in the outbox, by item, to
 	// open again if the user takes one back.
-	unsent    map[string]*composer
+	unsent map[string]*composer
+	// undoing are the items of the outbox the user may still take back,
+	// which the sidebar leaves out.
+	undoing   map[string]bool
 	inline    *composer // the reply below the thread it answers
 	draftsDir string
 	servers   serverForm
@@ -179,12 +187,12 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 	a := &App{
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
-		unsent: map[string]*composer{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
+		unsent: map[string]*composer{}, undoing: map[string]bool{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
 	}
-	a.reader.init()
+	a.reader.close()
 	a.list.show(listSource{})
 	return a
 }
@@ -204,7 +212,7 @@ func (a *App) Close() {
 // OpenWindow makes the main window, for desk.Main.
 func (a *App) OpenWindow() *mygo.Window {
 	a.win = mygo.NewWindow(kitWindow(mygo.WindowOptions{
-		Title: "Fumi", Width: 1280, Height: 820, MinWidth: 860, MinHeight: 520, StateKey: "main",
+		Title: "Fumi", Width: 1280, Height: 820, MinWidth: 924, MinHeight: 520, StateKey: "main",
 		Content: ui.View(a.view),
 	}))
 	a.win.OnClosed(func() {
@@ -324,6 +332,7 @@ func (a *App) reload() {
 	categories := a.categories()
 	one := a.settings.OneInbox
 	thread, mailbox := a.reader.thread, a.reader.mailbox
+	open := a.list.opened
 	blocked := slices.Clone(a.settings.Blocked)
 	snoozed := slices.Clone(a.settings.Snoozed)
 	engines := map[string]backend.Engine{}
@@ -354,7 +363,7 @@ func (a *App) reload() {
 				}
 			}
 		}
-		threads, err := list.load(a.store, categories, inboxes, also, one)
+		threads, err := list.load(a.store, categories, inboxes, also, one, open)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
@@ -366,8 +375,17 @@ func (a *App) reload() {
 		a.update(func() {
 			a.boxes = boxes
 			a.showUnread()
-			if a.list.source() == list {
-				a.list.setThreads(threads)
+			if l := &a.list; l.source() == list {
+				l.setThreads(threads)
+				if k := l.keep; k != 0 {
+					l.keep = 0
+					if i := slices.Index(l.threads, k); i >= 0 {
+						l.choose(i)
+						l.opened = k
+					} else if a.reader.thread == k {
+						a.reader.close()
+					}
+				}
 			}
 			if a.reader.thread == thread && thread != 0 {
 				a.reader.set(msgs, bodies)
@@ -400,6 +418,29 @@ func (a *App) ensureNav() {
 			}
 		}
 	}
+}
+
+// openSettings shows Settings, which leads back to what showed before.
+func (a *App) openSettings() {
+	if a.nav != navSettings {
+		a.back, a.nav = a.nav, navSettings
+	}
+}
+
+// navName is the title of what a sidebar ID shows.
+func (a *App) navName(nav string) string {
+	switch nav {
+	case navUnified:
+		return "所有收件箱"
+	case navCalendar:
+		return "日历"
+	case navOutbox:
+		return "发件箱"
+	}
+	if b, ok := a.mailbox(nav); ok {
+		return mailboxName(b)
+	}
+	return "Fumi"
 }
 
 // mailbox returns the mailbox of a sidebar ID.

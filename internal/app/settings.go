@@ -20,7 +20,7 @@ var themes = []string{desk.ThemeSystem, desk.ThemeLight, desk.ThemeDark}
 
 func (a *App) settingsPage(c *ui.Context) {
 	kit.NarrowPage(c, func() {
-		kit.Title(c, "设置")
+		kit.PageTitle(c, "设置", &kit.Back{Parent: a.navName(a.back), Label: "返回", Go: func() { a.nav = a.back }})
 		theme := 0
 		for i, name := range themes {
 			if name == a.settings.Theme {

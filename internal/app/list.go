@@ -41,8 +41,10 @@ type listed struct {
 // load reads the threads of the source; categories are the tabs the user
 // chose for senders, inboxes the inboxes of every account.
 // also are the messages the servers found for a search; one shows an
-// inbox's threads in one list, whatever their tabs.
-func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64, one bool) (listed, error) {
+// inbox's threads in one list, whatever their tabs. open is the thread
+// the reader shows, which stays in the tab it was opened from while it
+// shows, as a reply would move it to 重要.
+func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64, one bool, open int64) (listed, error) {
 	out := listed{owners: map[int64]owner{}}
 	switch {
 	case s.query != "":
@@ -89,7 +91,7 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 			if t.Unread {
 				out.unread[cat]++
 			}
-			if one || cat == s.tab {
+			if one || cat == s.tab || t.Thread == open {
 				out.threads = append(out.threads, t.Thread)
 				out.from[t.Thread] = t.From
 			}
@@ -131,6 +133,14 @@ type threadList struct {
 	seen     choice
 	opened   int64 // the thread the reader shows
 	want     int64 // a thread to choose when the threads come
+	// keep is the thread the reader showed as the list changed: chosen
+	// when the threads come if they hold it, else the reader closes.
+	keep int64
+	// anchor is the thread whose box was checked last, where a
+	// Shift-click on another box checks from.
+	anchor int64
+	// newer makes the thread a move leaves open the newer one.
+	newer bool
 }
 
 type choice struct {
@@ -152,17 +162,28 @@ func (l *threadList) checked() bool {
 	return l.picks.Len() > 1 || l.checking && l.picks.Len() > 0
 }
 
-// check checks or unchecks a thread's box. The first box checked leaves
-// the thread open out.
-func (l *threadList) check(id int64, on bool) {
+// check checks or unchecks a thread's box, and with shift the boxes
+// from the one checked last to it. The first box checked leaves the thread
+// open out.
+func (l *threadList) check(id int64, on, shift bool) {
 	if !l.checked() {
 		l.picks.Clear()
 	}
-	if on {
-		l.picks.Add(id)
-	} else {
-		l.picks.Remove(id)
+	from, to := slices.Index(l.threads, l.anchor), slices.Index(l.threads, id)
+	if !shift || from < 0 || to < 0 {
+		from = to
 	}
+	for i := min(from, to); i <= max(from, to); i++ {
+		if i < 0 {
+			continue
+		}
+		if on {
+			l.picks.Add(l.threads[i])
+		} else {
+			l.picks.Remove(l.threads[i])
+		}
+	}
+	l.anchor = id
 	l.checking = l.picks.Len() > 0
 	l.seen = l.choice()
 }

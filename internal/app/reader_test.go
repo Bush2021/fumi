@@ -59,3 +59,43 @@ func TestSaveAttachment(t *testing.T) {
 		t.Errorf("%q", h.tt.Texts())
 	}
 }
+
+
+// TestQuoteTrimmed hides the quotation a reply ends with until asked.
+func TestQuoteTrimmed(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	if h.tt.HasText("这周完成了同步引擎和缓存。") {
+		t.Fatalf("the quotation shows: %q", h.tt.Texts())
+	}
+	if err := h.tt.Click("显示引用的文字"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if !h.tt.HasText("这周完成了同步引擎和缓存。") {
+		t.Errorf("the quotation does not show: %q", h.tt.Texts())
+	}
+}
+
+// TestRowActions acts from the buttons over a row hovered, which leaves
+// the thread open as it was.
+func TestRowActions(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("GitHub")
+	h.settle()
+	open := h.reader.thread
+	r, ok := h.tt.Find("Fastmail")
+	if !ok {
+		t.Fatal("no Fastmail")
+	}
+	h.tt.Move(r.X+r.W+40, r.Y+r.H)
+	h.settle()
+	h.shot(t, "row-hover")
+	// The row's own 归档, not the toolbar's.
+	h.tt.ClickAt(466, r.Y+10)
+	h.settle()
+	if h.tt.HasText("Fastmail") || h.reader.thread != open {
+		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread, open)
+	}
+}
