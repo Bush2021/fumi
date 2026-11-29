@@ -49,16 +49,16 @@ func TestCategories(t *testing.T) {
 	h.settings.Categories = nil
 	h.reload()
 	h.settle()
-	// 林晓 is written to; GitHub is a machine; the weekly is a list; Fastmail
-	// is a stranger.
-	if !h.tt.HasText("林晓, 我") || h.tt.HasText("GitHub") || !h.tt.HasText("通知 1") {
+	// 林晓 is written to and Fastmail is a person; GitHub is a machine; the
+	// weekly is a list.
+	if !h.tt.HasText("林晓, 我") || !h.tt.HasText("Fastmail") || h.tt.HasText("GitHub") || !h.tt.HasText("通知 1") {
 		t.Fatalf("important %q", h.tt.Texts())
 	}
 	if n := h.box("INBOX").Unread; n != 1 {
 		t.Errorf("the badge counts %d, not the unread of 重要", n)
 	}
 	h.shot(t, "tabs")
-	for _, c := range []struct{ tab, shows string }{{"通知 1", "GitHub"}, {"订阅", "Golang Weekly"}, {"其他", "Fastmail"}} {
+	for _, c := range []struct{ tab, shows string }{{"通知 1", "GitHub"}, {"订阅", "Golang Weekly"}, {"其他", "这里没有邮件"}} {
 		if err := h.tt.Click(c.tab); err != nil {
 			t.Fatal(err)
 		}
@@ -67,19 +67,21 @@ func TestCategories(t *testing.T) {
 			t.Fatalf("%s: %q", c.tab, h.tt.Texts())
 		}
 	}
-	// Fastmail goes to 重要, and stays there.
+	// Fastmail goes to 其他, and stays there.
+	h.showTab(store.Important)
+	h.settle()
 	if err := h.tt.RightClick("Fastmail"); err != nil {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
-	if err := h.tt.ChooseMenuItem("归类到", "重要"); err != nil {
+	if err := h.tt.ChooseMenuItem("归类到", "其他"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.tt.HasText("Fastmail") || h.settings.Categories["billing@fastmail.com"] != "important" {
+	if h.tt.HasText("Fastmail") || h.settings.Categories["billing@fastmail.com"] != "other" {
 		t.Fatalf("%q %v", h.tt.Texts(), h.settings.Categories)
 	}
-	h.showTab(store.Important)
+	h.showTab(store.Other)
 	h.settle()
 	if !h.tt.HasText("Fastmail") {
 		t.Fatalf("%q", h.tt.Texts())

@@ -49,7 +49,7 @@ func TestInboxThreads(t *testing.T) {
 		t.Fatalf("unread %+v %v", unread, err)
 	}
 	arrived, err := s.Arrivals(1, 10)
-	if err != nil || len(arrived) != 3 || arrived[0].From != "dee@x" || arrived[0].Category() != Important || arrived[2].Category() != Other {
+	if err != nil || len(arrived) != 3 || arrived[0].From != "dee@x" || arrived[0].Category() != Important || arrived[2].Category() != Important {
 		t.Fatalf("arrivals %+v %v", arrived, err)
 	}
 	if last, _ := s.LastMessage(); last != 7 {
@@ -63,7 +63,7 @@ func TestInboxThreads(t *testing.T) {
 		from   string
 		cat    Category
 		unread bool
-	}{{"dee@x", Important, true}, {"alerts@z", Notifications, true}, {"news@y", Newsletters, false}, {"cy@x", Other, true}, {"bo@x", Important, false}}
+	}{{"dee@x", Important, true}, {"alerts@z", Notifications, true}, {"news@y", Newsletters, false}, {"cy@x", Important, true}, {"bo@x", Important, false}}
 	if len(got) != len(want) {
 		t.Fatalf("threads %+v", got)
 	}

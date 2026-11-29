@@ -44,10 +44,10 @@ func KindOf(from, listUnsubscribe, listID, precedence, autoSubmitted string) Kin
 type Category uint8
 
 const (
-	Important     Category = iota // people the account writes to
+	Important     Category = iota // people, and anyone the account writes to
 	Notifications                 // what machines send
 	Newsletters                   // newsletters and mailing lists
-	Other                         // people the account has not written to
+	Other                         // senders the user put there
 )
 
 // InboxThread is what decides a thread's tab: its latest message in the
@@ -71,7 +71,7 @@ func (t InboxThread) Category() Category {
 	case t.Kind == KindBulk:
 		return Newsletters
 	}
-	return Other
+	return Important
 }
 
 // Arrival is a message that came into an inbox, with what decides its
