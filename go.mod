@@ -3,7 +3,7 @@ module github.com/Bush2021/fumi
 go 1.27.3
 
 require (
-	github.com/Bush2021/mygo-kit v0.2.1
+	github.com/Bush2021/mygo-kit v0.2.2
 	github.com/egoist/mygo v0.10.0
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
@@ -39,7 +39,6 @@ tool github.com/egoist/mygo/cmd/mygo
 // branch of github.com/Bush2021/go-imap. Remove the replace once a release
 // has it.
 replace github.com/emersion/go-imap/v2 => github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb
-
 
 // TEMP(egoist/mygo#2503): the count of unread mail on the taskbar button, from
 // the feat/windows-taskbar-badge branch of github.com/Bush2021/mygo, which
