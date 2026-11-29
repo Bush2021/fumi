@@ -69,6 +69,9 @@ type Options struct {
 	// Header, HTML, shows above the message on a page of its own, as one
 	// printed, which scrolls rather than being measured.
 	Header string
+	// Trim leaves out the quotation a reply ends with, as mail clients
+	// mark it.
+	Trim bool
 }
 
 // Document is an HTML message made safe to show in a web view.
@@ -77,6 +80,8 @@ type Document struct {
 	// Remote counts the images of other sites, shown only with
 	// Options.Remote.
 	Remote int
+	// Trimmed tells that Options.Trim left a quotation out.
+	Trimmed bool
 }
 
 // unsafeTags are dropped with what they hold.
@@ -136,6 +141,9 @@ func Prepare(src string, o Options) Document {
 		}
 	}
 	walk(root)
+	if o.Trim && body != nil {
+		d.Trimmed = trim(body)
+	}
 
 	var b bytes.Buffer
 	b.WriteString("<!doctype html><html><head><meta charset=\"utf-8\">")
@@ -241,6 +249,92 @@ func cidPath(id string) string {
 		id = u
 	}
 	return url.PathEscape(id)
+}
+
+// quoteStart tells an element that starts the quotation a reply ends
+// with, as Gmail, Outlook, Thunderbird, Apple Mail, Yahoo and Proton mark
+// it.
+func quoteStart(n *html.Node) bool {
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "class":
+			for c := range strings.FieldsSeq(a.Val) {
+				switch c {
+				case "gmail_quote", "gmail_quote_container", "moz-cite-prefix", "yahoo_quoted", "protonmail_quote":
+					return true
+				}
+			}
+		case "id":
+			if a.Val == "appendonsend" || a.Val == "divRplyFwdMsg" {
+				return true
+			}
+		case "type":
+			if n.DataAtom == atom.Blockquote && strings.EqualFold(a.Val, "cite") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// forwarded tells the text that heads a message forwarded, which shows
+// whole.
+var forwarded = []string{"Forwarded message", "Original Message", "转发的邮件", "原始邮件"}
+
+// trim removes from body the quotation it ends with, and what follows it:
+// nothing but space, else it trims nothing.
+func trim(body *html.Node) bool {
+	var start *html.Node
+	var find func(n *html.Node)
+	find = func(n *html.Node) {
+		for c := n.FirstChild; c != nil && start == nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && quoteStart(c) {
+				start = c
+				return
+			}
+			find(c)
+		}
+	}
+	find(body)
+	if start == nil {
+		return false
+	}
+	text := textOf(start)
+	for _, f := range forwarded {
+		if strings.Contains(text, f) {
+			return false
+		}
+	}
+	var after strings.Builder
+	for n := start; n != body; n = n.Parent {
+		for s := n.NextSibling; s != nil; s = s.NextSibling {
+			after.WriteString(textOf(s))
+		}
+	}
+	if strings.TrimSpace(after.String()) != "" {
+		return false
+	}
+	for n := start; n != body; n = n.Parent {
+		for s := n.NextSibling; s != nil; {
+			next := s.NextSibling
+			n.Parent.RemoveChild(s)
+			s = next
+		}
+	}
+	start.Parent.RemoveChild(start)
+	return true
+}
+
+// textOf is the text n holds.
+func textOf(n *html.Node) string {
+	if n.Type == html.TextNode {
+		return n.Data
+	}
+	var b strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		b.WriteString(textOf(c))
+	}
+	return b.String()
 }
 
 // unwrap moves c's children in its place, before removing it.

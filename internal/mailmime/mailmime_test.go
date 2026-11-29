@@ -82,3 +82,33 @@ func TestSnippet(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+
+func TestTrim(t *testing.T) {
+	b, ok := Trim(Blocks("Sounds good.\n\nOn Mon, Ada wrote:\n> Lunch?\n>> maybe", false))
+	if !ok || len(b) != 1 || b[0].Text != "Sounds good." {
+		t.Errorf("%+v %v", b, ok)
+	}
+	if b, ok := Trim(Blocks("> a\nmy answer", false)); ok || len(b) != 2 {
+		t.Errorf("bottom posting trimmed: %+v", b)
+	}
+	if _, ok := Trim(Blocks("> only a quote", false)); ok {
+		t.Error("a quote alone trimmed")
+	}
+}
+
+func TestPrepareTrim(t *testing.T) {
+	src := `<div>Count me in!</div><div class="gmail_quote"><div class="gmail_attr">On Thu, Ada wrote:</div><blockquote class="gmail_quote">Book club?</blockquote></div>`
+	d := Prepare(src, Options{Trim: true})
+	if !d.Trimmed || strings.Contains(d.HTML, "Book club") || !strings.Contains(d.HTML, "Count me in") {
+		t.Errorf("%v %s", d.Trimmed, d.HTML)
+	}
+	fwd := `<div>FYI</div><div class="gmail_quote">---------- Forwarded message ---------<br>From: Bo</div>`
+	if d := Prepare(fwd, Options{Trim: true}); d.Trimmed {
+		t.Error("a forward trimmed")
+	}
+	inline := `<blockquote type="cite">question</blockquote><div>answer</div>`
+	if d := Prepare(inline, Options{Trim: true}); d.Trimmed {
+		t.Error("an answer below a quote trimmed")
+	}
+}

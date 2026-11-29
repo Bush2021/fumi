@@ -1,6 +1,7 @@
 package mailmime
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -51,6 +52,27 @@ func Blocks(text string, flowed bool) []Block {
 	}
 	flush()
 	return blocks
+}
+
+// Trim leaves out the quotation the blocks of a reply end with, and the
+// line introducing it, as "On …, … wrote:". It trims nothing from text that
+// quotes alone, or quotes before the sender's last words.
+func Trim(blocks []Block) ([]Block, bool) {
+	i := len(blocks)
+	for i > 0 && blocks[i-1].Depth > 0 {
+		i--
+	}
+	if i == len(blocks) || i == 0 {
+		return blocks, false
+	}
+	out := slices.Clone(blocks[:i])
+	last := &out[i-1]
+	if lines := strings.Split(last.Text, "\n"); len(lines) > 1 {
+		if l := strings.TrimSpace(lines[len(lines)-1]); strings.HasSuffix(l, ":") || strings.HasSuffix(l, "：") {
+			last.Text = strings.TrimRight(strings.Join(lines[:len(lines)-1], "\n"), "\n")
+		}
+	}
+	return out, true
 }
 
 // Snippet is the start of what a message's sender wrote, on one line, for
