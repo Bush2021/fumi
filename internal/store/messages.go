@@ -399,6 +399,36 @@ func (s *Store) Message(id int64) (Message, bool, error) {
 	return m, ok, err
 }
 
+// WithoutSnippets returns the messages of a mailbox with neither a body
+// nor a snippet, newest first.
+func (s *Store) WithoutSnippets(mailbox int64, limit int) ([]Message, error) {
+	var msgs []Message
+	err := s.r.query("SELECT "+messageColumns+" FROM messages WHERE mailbox = ? AND has_body = 0 AND snippet = '' ORDER BY date DESC LIMIT ?",
+		[]any{mailbox, limit}, func(st *sqlite3.Stmt) { msgs = append(msgs, scanMessage(st)) })
+	return msgs, err
+}
+
+// SaveSnippets keeps what the list shows of messages whose bodies are not
+// fetched, by message: " " for one with no text to show, which is not
+// asked for again.
+func (s *Store) SaveSnippets(account string, mailbox int64, snippets map[int64]string) error {
+	if len(snippets) == 0 {
+		return nil
+	}
+	err := s.tx(func(c *conn) error {
+		for id, sn := range snippets {
+			if err := c.exec("UPDATE messages SET snippet = ? WHERE id = ? AND has_body = 0", sn, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})
+	}
+	return err
+}
+
 // WithoutBodies returns the messages of a mailbox since a time whose bodies
 // have not been fetched, newest first.
 func (s *Store) WithoutBodies(mailbox int64, since time.Time, limit int) ([]Message, error) {

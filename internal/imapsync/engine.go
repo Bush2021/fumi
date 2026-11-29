@@ -389,7 +389,10 @@ func (e *Engine) syncMailbox(ctx context.Context, c *imapclient.Client, b store.
 	if err := e.saveState(b, sel); err != nil {
 		return err
 	}
-	return e.prefetch(ctx, c, b)
+	if err := e.prefetch(ctx, c, b); err != nil {
+		return err
+	}
+	return e.snippets(ctx, c, b)
 }
 
 func (e *Engine) saveState(b store.Mailbox, sel *imap.SelectData) error {
@@ -491,6 +494,88 @@ func (e *Engine) prefetch(ctx context.Context, c *imapclient.Client, b store.Mai
 			}
 		}
 	}
+}
+
+// snippetSize is how much of a message's text a snippet is made of: an
+// HTML part's start is mostly its styles.
+var snippetSize = map[bool]int64{false: 2 << 10, true: 16 << 10}
+
+// snippets fetches the start of the text of the messages prefetch left,
+// for the list to show what they say, 100 at a time to at most 1000 a
+// sync.
+func (e *Engine) snippets(ctx context.Context, c *imapclient.Client, b store.Mailbox) error {
+	if e.cfg.Metered != nil && e.cfg.Metered() {
+		return nil
+	}
+	for range 10 {
+		msgs, err := e.cfg.Store.WithoutSnippets(b.ID, 100)
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		type key struct {
+			path string
+			html bool
+		}
+		groups := map[key][]store.Message{}
+		parts := map[key]mailmime.Part{}
+		got := map[int64]string{}
+		for _, m := range msgs {
+			p, html := m.Structure.Text, false
+			if p == nil {
+				p, html = m.Structure.HTML, true
+			}
+			if p == nil {
+				got[m.ID] = " "
+				continue
+			}
+			k := key{fmt.Sprint(p.Path), html}
+			groups[k] = append(groups[k], m)
+			parts[k] = *p
+		}
+		for k, ms := range groups {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			p := parts[k]
+			section := &imap.FetchItemBodySection{Part: p.Path, Peek: true, Partial: &imap.SectionPartial{Size: snippetSize[k.html]}}
+			var uids imap.UIDSet
+			for _, m := range ms {
+				uids.AddNum(imap.UID(m.UID))
+			}
+			bufs, err := c.Fetch(uids, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+			if err != nil {
+				return err
+			}
+			byUID := map[imap.UID]*imapclient.FetchMessageBuffer{}
+			for _, buf := range bufs {
+				byUID[buf.UID] = buf
+			}
+			for _, m := range ms {
+				sn := ""
+				if buf := byUID[imap.UID(m.UID)]; buf != nil {
+					// The part's own charset and encoding, as the message's
+					// structure says them.
+					mp := m.Structure.Text
+					if k.html {
+						mp = m.Structure.HTML
+					}
+					text := mailmime.Text(*mp, buf.FindBodySection(section))
+					if k.html {
+						text = mailmime.HTMLText(text)
+					}
+					sn = mailmime.Snippet(text, 200)
+				}
+				if sn == "" {
+					sn = " "
+				}
+				got[m.ID] = sn
+			}
+		}
+		if err := e.cfg.Store.SaveSnippets(e.cfg.Account.ID, b.ID, got); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fetchBody fetches a message's text and the images its HTML shows into

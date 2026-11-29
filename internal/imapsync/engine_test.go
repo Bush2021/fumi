@@ -350,3 +350,37 @@ func TestEngineSearch(t *testing.T) {
 		t.Errorf("flags alone asked the server: %v", ids)
 	}
 }
+
+
+// TestEngineSnippets gives old mail, whose bodies wait to be opened, the
+// start of its text for the list.
+func TestEngineSnippets(t *testing.T) {
+	srv := serve(t)
+	srv.add(t, "INBOX", "From: Ada <ada@example.com>\r\nTo: me@example.com\r\nSubject: Old\r\nMessage-ID: <old@x>\r\n"+
+		"Date: Mon, 6 Jan 2020 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe old news is good news.\r\n")
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	host, port, _ := net.SplitHostPort(srv.addr)
+	acc := config.Account{ID: "a", Username: "me", IMAP: config.Server{Host: host, Port: atoi(port), Security: config.Plain}}
+	e := New(Config{Account: acc, Password: func() (string, error) { return "pw", nil }, Store: st})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	var m store.Message
+	until(t, st, func() bool {
+		hits, _ := st.Search("a", store.ParseQuery("subject:Old"), 1)
+		if len(hits) == 0 {
+			return false
+		}
+		msgs, _ := st.ThreadMessages(hits[0].Thread, 0)
+		m = msgs[0]
+		return m.Snippet != ""
+	})
+	if m.Snippet != "The old news is good news." || m.HasBody {
+		t.Errorf("snippet %q, body %v", m.Snippet, m.HasBody)
+	}
+}
