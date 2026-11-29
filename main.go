@@ -14,6 +14,8 @@ import (
 
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
+	// MyGo's own strings, as the menus of text fields, in Fumi's language.
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 
 	"github.com/Bush2021/fumi/internal/app"
 )

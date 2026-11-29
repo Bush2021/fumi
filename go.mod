@@ -39,3 +39,10 @@ tool github.com/egoist/mygo/cmd/mygo
 // branch of github.com/Bush2021/go-imap. Remove the replace once a release
 // has it.
 replace github.com/emersion/go-imap/v2 => github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb
+
+
+// TEMP(egoist/mygo#2503): the count of unread mail on the taskbar button, from
+// the feat/windows-taskbar-badge branch of github.com/Bush2021/mygo, which
+// is MyGo's main with App.SetBadgeCount drawn on Windows. Remove the replace
+// once a release has it.
+replace github.com/egoist/mygo => github.com/Bush2021/mygo v0.5.6-0.20261128103550-f1bd1280e2a3
