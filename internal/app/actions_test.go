@@ -333,7 +333,6 @@ func TestMarkAllRead(t *testing.T) {
 	}
 }
 
-
 func TestShiftCheck(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("选择 [Bush2021/fumi] Add the reader (#12)")
@@ -435,7 +434,6 @@ func TestSearchClosesThread(t *testing.T) {
 		t.Errorf("the thread stays: %q", h.tt.Texts())
 	}
 }
-
 
 func TestMoreKeys(t *testing.T) {
 	h := newHarness(t, false)

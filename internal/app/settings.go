@@ -269,12 +269,10 @@ func (a *App) signatureDialog(c *ui.Context) {
 				kit.Muted(c, f.label)
 			})
 			formatToolbar(c, f.doc, &f.bar, &f.body, nil)
-			editorFrame(c).FillWidth().Height(180).Children(func() {
-				richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{
-					Label: "签名", Placeholder: "姓名、职位、电话…",
-					OnLinkCommand: func() { f.bar.openLink(f.doc) },
-				}).Fill().Bind(&f.body)
-			})
+			richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{
+				Label: "签名", Placeholder: "姓名、职位、电话…",
+				OnLinkCommand: func() { f.bar.openLink(f.doc) },
+			}).FillWidth().Height(180).Bind(&f.body)
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}

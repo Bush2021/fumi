@@ -1,9 +1,7 @@
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb h1:/c34pav2LJcE/FP+IKduviN4Uw+9kF3ME3ibhjZNG10=
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb/go.mod h1:dhoFe2Q0PwLrMD7oZw8ODuaD0vLYPe5uj2wcOMnvh48=
-github.com/Bush2021/mygo v0.5.6-0.20261128103550-f1bd1280e2a3 h1:AdSYMDWIprhp9GSZ5X464K5GpXNR8ThZJbY5WSvTod4=
-github.com/Bush2021/mygo v0.5.6-0.20261128103550-f1bd1280e2a3/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
-github.com/Bush2021/mygo-kit v0.2.2 h1:wy7ofe/CBfwkeP1h6WqYVi6fT7fPG4DYf3d1Rzq0c9k=
-github.com/Bush2021/mygo-kit v0.2.2/go.mod h1:Jgq63gbG6zSW0PG0WXMG7eltLguIs6ImFSEWxK8bLLE=
+github.com/Bush2021/mygo-kit v0.2.3 h1:3x8ymoOLruCJD7i4HgpFJBH+Zg82cBZcueUhA7P938c=
+github.com/Bush2021/mygo-kit v0.2.3/go.mod h1:zEZ0SA7twVmQgO3VRUTF0jDECWQuBlVe7nz697+m3Sk=
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=
 github.com/ProtonMail/go-crypto v1.4.1/go.mod h1:e1OaTyu5SYVrO9gKOEhTc+5UcXtTUa+P3uLudwcgPqo=
 github.com/cloudflare/circl v1.6.2 h1:hL7VBpHHKzrV5WTfHCaBsgx/HGbBYlgrwvNXEVDYYsQ=
@@ -12,6 +10,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+github.com/egoist/mygo v0.11.0 h1:pZRyo01MugVWpMUlBvLF79rv0TPBrO4XgradIqWFuzE=
+github.com/egoist/mygo v0.11.0/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
 github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723 h1:p8cDduDfznI5LDWxHDRD2B7b6y2TlFRVV4i5xzKq4xk=
 github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=

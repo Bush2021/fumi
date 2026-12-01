@@ -493,22 +493,20 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
 		}
 		svc := c.Services()
-		frame := editorFrame(c).FillWidth()
+		body := richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{
+			Label: "正文", Placeholder: "写点什么…",
+			OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
+			OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+				return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, svc)
+			},
+			OnCommand: func(name string) bool { return name == "paste" && a.pasteInto(cm, svc) },
+		}).FillWidth()
 		if inline {
-			frame.Height(240)
+			body.Height(240)
 		} else {
-			frame.Grow(1).MinHeight(160)
+			body.Grow(1).MinHeight(160)
 		}
-		frame.Children(func() {
-			richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{
-				Label: "正文", Placeholder: "写点什么…",
-				OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
-				OnKey: func(key ui.Key, mods ui.Modifiers) bool {
-					return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, svc)
-				},
-				OnCommand: func(name string) bool { return name == "paste" && a.pasteInto(cm, svc) },
-			}).Fill().Bind(&cm.body)
-		})
+		body.Bind(&cm.body)
 		a.quoteView(c, cm)
 		if len(cm.files) > 0 || cm.fetching > 0 {
 			ui.Row(c).Wrap().Gap(8).Children(func() {

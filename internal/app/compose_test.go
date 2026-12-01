@@ -384,7 +384,6 @@ func TestIdentitiesDialog(t *testing.T) {
 	}
 }
 
-
 func TestSendTypedAddress(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("林晓, 我")
@@ -449,7 +448,6 @@ func TestDraftInThread(t *testing.T) {
 	}
 	h.shot(t, "draft-in-thread")
 }
-
 
 // TestEnterTakesSuggestion takes the first suggestion with Enter alone,
 // and marks what is not an address.

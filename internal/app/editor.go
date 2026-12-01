@@ -89,16 +89,6 @@ func formatToolbar(c *ui.Context, doc *richtext.Document, fb *formatBar, editor 
 	})
 }
 
-// editorFrame holds a rich text editor and clips what it paints: MyGo's
-// Clip hides only what children draw, and the editor paints itself, so a
-// picture taller than the editor, scrolled, would cover the fields above.
-//
-// TEMP(egoist/mygo#2030): once a MyGo release with the fix (PR #2031) is in
-// go.mod, put the editors back in their parents and remove this frame.
-func editorFrame(c *ui.Context) ui.Element {
-	return ui.Box(c).Clip()
-}
-
 // clearFormat takes the fonts, colors and styles off the selection,
 // leaving its links and pictures.
 func clearFormat(doc *richtext.Document) {
