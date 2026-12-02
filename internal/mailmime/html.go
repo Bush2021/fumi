@@ -188,7 +188,7 @@ func Prepare(src string, o Options) Document {
 // The page never scrolls: the reader around it does, at its height. Its
 // body holds its children's margins, so that its height counts them.
 const baseCSS = "html,body{margin:0;padding:0}html{overflow:hidden}body{display:flow-root}" +
-	"body{font:14px/1.5 'Segoe UI Variable Text','Segoe UI','Microsoft YaHei UI',sans-serif;overflow-wrap:break-word}" +
+	"body{font:14px/1.5 'Segoe UI Variable Text','Segoe UI','Microsoft YaHei UI',-apple-system,'PingFang SC',sans-serif;overflow-wrap:break-word}" +
 	"img{max-width:100%;height:auto}pre{white-space:pre-wrap}" +
 	"blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc}"
 
