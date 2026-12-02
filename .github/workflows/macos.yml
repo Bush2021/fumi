@@ -17,13 +17,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
       - run: go vet ./...
       - name: Test, with screenshots of the views
         env:
           CGO_ENABLED: "0"
           FUMI_SHOTS: ${{ runner.temp }}/shots
-        run: go test ./...
+        run: |
+          mkdir -p "$FUMI_SHOTS"
+          go test ./...
       - name: Build Fumi.app and its disk image, signed ad hoc
         if: ${{ !cancelled() }}
         run: go tool mygo build -platform darwin/arm64 -skip-notarize
