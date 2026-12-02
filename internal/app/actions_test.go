@@ -127,7 +127,7 @@ func TestPalette(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("Golang Weekly")
 	h.settle()
-	h.tt.Key(ui.Ctrl, ui.KeyK)
+	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
 	if !h.tt.HasText("写邮件") || !h.tt.HasText("归档") {
 		t.Fatalf("palette %q", h.tt.Texts())
@@ -200,7 +200,7 @@ func TestPickSeveral(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("GitHub")
 	h.settle()
-	h.tt.ClickWith(ui.Ctrl, "Fastmail")
+	h.tt.ClickWith(ui.Cmd, "Fastmail")
 	h.settle()
 	if !h.tt.HasText("已选择 2 个会话") {
 		t.Fatalf("%q", h.tt.Texts())
@@ -375,7 +375,7 @@ func TestRightClick(t *testing.T) {
 		t.Fatalf("no reply to Fastmail: %+v", h.inline)
 	}
 	h.tt.Type("好的")
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 }
 

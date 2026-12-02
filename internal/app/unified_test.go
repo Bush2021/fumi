@@ -54,7 +54,7 @@ func TestUnifiedInbox(t *testing.T) {
 	if !h.tt.HasText("mio@work.example") {
 		t.Fatalf("not opened: %q", h.tt.Texts())
 	}
-	h.tt.ClickWith(ui.Ctrl, "GitHub")
+	h.tt.ClickWith(ui.Cmd, "GitHub")
 	h.settle()
 	h.tt.Key(0, ui.KeyE)
 	h.settle()

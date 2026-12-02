@@ -34,7 +34,7 @@ func TestReply(t *testing.T) {
 	h.shot(t, "reply")
 	h.tt.Type("收到，明天给你。")
 	h.settle()
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	if h.inline != nil {
 		t.Fatal("the composer is still open")
@@ -176,7 +176,7 @@ func TestSendKeepsComposerUntilQueued(t *testing.T) {
 	h.settle()
 	h.tt.Type("收到")
 	h.settle()
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	cm := h.inline
 	if cm == nil || cm.sent || cm.dropped || !strings.Contains(cm.err, "发件箱") {
@@ -236,7 +236,7 @@ func TestUndoSend(t *testing.T) {
 	h.tt.Type("收到")
 	h.settle()
 	id := h.inline.messageID
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	items, _ := h.outbox.List()
 	if len(items) != 1 || items[0].MessageID != id || time.Until(items[0].Due) < h.undoSend()/2 {
@@ -349,7 +349,7 @@ func TestReplyFromAlias(t *testing.T) {
 	h.settle()
 	h.shot(t, "alias")
 	h.tt.Type("好的")
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	items, _ := h.outbox.List()
 	if len(items) != 1 || items[0].From != "work@kaede.dev" {

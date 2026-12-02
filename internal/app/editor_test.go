@@ -60,7 +60,7 @@ func TestFormatToolbar(t *testing.T) {
 	cm.body.Focus()
 	h.settle()
 	h.tt.Type("hello world")
-	h.tt.Key(ui.Ctrl, ui.KeyA)
+	h.tt.Key(ui.Cmd, ui.KeyA)
 	if err := h.tt.Click("粗体"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestFormatToolbar(t *testing.T) {
 	h.tt.Click("项目符号")
 	h.settle()
 	h.shot(t, "format")
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	_, _, html := sent(t, h)
 	if !strings.Contains(html, "<b>hello world</b>") || !strings.Contains(html, "<ul>") {
@@ -81,7 +81,7 @@ func TestFormatToolbar(t *testing.T) {
 func TestLinkPopover(t *testing.T) {
 	h := newHarness(t, false)
 	cm := replying(t, h)
-	h.tt.Key(ui.Ctrl, ui.KeyK)
+	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
 	if !cm.bar.linkOpen || !cm.bar.withText {
 		t.Fatalf("no link popover: %+v", cm.bar)
@@ -143,7 +143,7 @@ func TestSignature(t *testing.T) {
 	if got := cm.doc.Text().String(); got != "好的\n\nKaede · Fumi" {
 		t.Errorf("signature of a again %q", got)
 	}
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	_, text, _ := sent(t, h)
 	if !strings.HasPrefix(text, "好的\n\nKaede · Fumi\n\n") || !strings.Contains(text, "写道：") {
@@ -167,8 +167,8 @@ func TestSignatureDialog(t *testing.T) {
 	h.editSignature(h.accounts.List[0])
 	h.settle()
 	h.tt.Type("Kaede")
-	h.tt.Key(ui.Ctrl, ui.KeyA)
-	h.tt.Key(ui.Ctrl, ui.KeyB)
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Key(ui.Cmd, ui.KeyB)
 	h.settle()
 	h.shot(t, "signature")
 	if err := h.tt.Click("保存"); err != nil {
@@ -185,7 +185,7 @@ func TestInlineImage(t *testing.T) {
 	cm := replying(t, h)
 	h.tt.Type("看图：")
 	h.tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngOf(t, 1280, 640)))))
-	h.tt.Key(ui.Ctrl, ui.KeyV)
+	h.tt.Key(ui.Cmd, ui.KeyV)
 	h.settle()
 	imgs := cm.inlineImages()
 	if len(imgs) != 1 {
@@ -199,7 +199,7 @@ func TestInlineImage(t *testing.T) {
 
 	// Text pastes as text, even with a picture beside it.
 	h.tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("文字")), transfer.Bytes(transfer.PNG, pngOf(t, 4, 4)))))
-	h.tt.Key(ui.Ctrl, ui.KeyV)
+	h.tt.Key(ui.Cmd, ui.KeyV)
 	h.settle()
 	if len(cm.inlineImages()) != 1 || !strings.Contains(cm.doc.Text().String(), "文字") {
 		t.Errorf("text paste %q", cm.doc.Text().String())
@@ -233,7 +233,7 @@ func TestInlineImage(t *testing.T) {
 	}
 
 	cid := imgs[0].cid
-	h.tt.Key(ui.Ctrl, ui.KeyEnter)
+	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	m, _, html := sent(t, h)
 	if len(m.Structure.Related) != 2 || m.Structure.Related[0].ContentID != cid || !strings.Contains(html, `src="cid:`+cid+`"`) {
