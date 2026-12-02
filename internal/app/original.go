@@ -93,7 +93,7 @@ func (a *App) originalView(c *ui.Context, o *original) {
 	ui.Column(c).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Gap(12).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.Title(c, "原始邮件").Grow(1)
-			if ui.Button(c.Key("save"), "存为 .eml…").Disabled(o.raw == nil).Clicked() {
+			if kit.Button(c.Key("save"), "存为 .eml…").Disabled(o.raw == nil).Clicked() {
 				a.saveEML(o.msg, o.raw)
 			}
 		})

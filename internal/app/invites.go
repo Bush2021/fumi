@@ -115,7 +115,7 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 					if answered == ans.status {
 						btn = ui.PrimaryButton(c.Key("answer-"+ans.status), ans.button)
 					} else {
-						btn = ui.Button(c.Key("answer-"+ans.status), ans.button)
+						btn = kit.Button(c.Key("answer-"+ans.status), ans.button)
 					}
 					if btn.Clicked() && answered != ans.status {
 						a.answer(m, inv, acc, ans.status)
@@ -133,7 +133,7 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 				}
 			}
 			ui.Spacer(c)
-			if ui.Button(c.Key("export"), "导出 .ics…").Clicked() {
+			if kit.Button(c.Key("export"), "导出 .ics…").Clicked() {
 				a.exportEvent(inv, b.Calendar)
 			}
 		})

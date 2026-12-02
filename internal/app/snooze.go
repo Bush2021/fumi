@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	kit "github.com/Bush2021/mygo-kit"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
@@ -110,7 +111,7 @@ func (a *App) snoozeDialog(c *ui.Context) {
 				ui.Text(c, f.err).TextColor(t.Danger)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					*f = snoozing{}
 				}
 				if ui.PrimaryButton(c.Key("snooze-ok"), "确定").Clicked() {

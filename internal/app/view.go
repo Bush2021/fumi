@@ -221,7 +221,7 @@ func (a *App) page(c *ui.Context) {
 		a.calendarPage(c)
 	case len(a.accounts.List) == 0:
 		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).Children(func() { kit.Title(c, "Fumi") })
+			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).DragWindow().Children(func() { kit.Title(c, "Fumi") })
 			kit.Empty(c, iconMail, "还没有邮箱账户", "", func() {
 				if ui.PrimaryButton(c, "添加账户").Clicked() {
 					a.form.start()
@@ -250,7 +250,7 @@ func (a *App) listPane(c *ui.Context) {
 		title = "搜索结果"
 	}
 	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 			kit.Title(c, title).Grow(1)
 			if len(l.threads) > 0 {
 				all := ui.CheckOff
@@ -261,7 +261,7 @@ func (a *App) listPane(c *ui.Context) {
 				default:
 					all = ui.CheckMixed
 				}
-				ui.CheckboxState(c.Key("check-all"), &all, "").Label("全选").Tooltip("全选").OnClick(func() { l.checkAll(all == ui.CheckOn) })
+				kit.CheckboxState(c.Key("check-all"), &all, "").Label("全选").Tooltip("全选").OnClick(func() { l.checkAll(all == ui.CheckOn) })
 			}
 			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, "全部标为已读", "全部标为已读").Clicked() {
 				a.markAllRead()
@@ -275,7 +275,7 @@ func (a *App) listPane(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
-			search := ui.SearchField(c.Key("search"), &a.typed).Placeholder("搜索邮件").Label("搜索邮件").Grow(1).Bind(&a.searchField)
+			search := kit.SearchField(c.Key("search"), &a.typed).Placeholder("搜索邮件").Label("搜索邮件").Grow(1).Bind(&a.searchField)
 			if search.Changed() {
 				a.typedAt = time.Now()
 				c.After(searchDelay)
@@ -392,7 +392,7 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 				}
 			}
 			on := l.checked() && l.picks.Has(id)
-			ui.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
+			kit.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
@@ -479,7 +479,7 @@ func (a *App) rowActions(c *ui.Context, id int64, r store.ThreadRow, run *func()
 // rowButton is a small icon button over a row of the list.
 func rowButton(c *ui.Context, key string, icon *ui.SVG, label string) ui.Element {
 	t := c.Theme()
-	b := ui.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(4).Background(ui.Transparent).Border(0, ui.Transparent)
+	b := kit.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(4).Background(ui.Transparent).Border(0, ui.Transparent)
 	if b.Hovered() {
 		b.Background(t.Text.Alpha(.08))
 	}

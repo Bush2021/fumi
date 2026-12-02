@@ -239,10 +239,10 @@ func (a *App) calendarPage(c *ui.Context) {
 	end := start.AddDate(0, 0, n)
 	list := a.occurrences(start, end)
 	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Padding(kit.Top(c), kit.PageSide, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(kit.Top(c), kit.PageSide, 12).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 			kit.Title(c, "日历")
 			ui.Box(c).Width(16)
-			if ui.Button(c.Key("today"), "今天").Clicked() {
+			if kit.Button(c.Key("today"), "今天").Clicked() {
 				p.day, p.scrolled = midnight(now), false
 			}
 			prev, next := "上一周", "下一周"
@@ -322,7 +322,7 @@ func (a *App) calendarSide(c *ui.Context) {
 							if name == "" {
 								name = "日历"
 							}
-							ui.Checkbox(c.Key("show"), &on, name).Grow(1).OnClick(func() { a.showCalendar(key, on) })
+							kit.Checkbox(c.Key("show"), &on, name).Grow(1).OnClick(func() { a.showCalendar(key, on) })
 							ui.Box(c).Size(10, 10).Radius(5).Background(color)
 						})
 					}
@@ -356,7 +356,7 @@ func (a *App) calendarStatus(c *ui.Context, acc config.Account, r *calRunning, t
 		text = "Fumi 的 Google Cloud 项目还没有启用 CalDAV API。"
 	case errors.Is(err, caldav.ErrNoServer):
 		kit.Muted(c, "没有找到这个账户的日历服务器。").Selectable()
-		if ui.Button(c.Key("servers"), "服务器设置…").Clicked() {
+		if kit.Button(c.Key("servers"), "服务器设置…").Clicked() {
 			a.editServers(acc)
 		}
 		return
@@ -374,7 +374,7 @@ func (a *App) calendarStatus(c *ui.Context, acc config.Account, r *calRunning, t
 	}
 	ui.Text(c, text).FontSize(12).TextColor(t.Danger).Selectable()
 	if signIn {
-		if ui.Button(c.Key("sign-in"), "重新登录").Disabled(a.signing == acc.ID).Clicked() {
+		if kit.Button(c.Key("sign-in"), "重新登录").Disabled(a.signing == acc.ID).Clicked() {
 			a.signIn(config.KindGmail, acc.ID)
 		}
 	}

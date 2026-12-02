@@ -589,7 +589,7 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 				kit.Muted(c, "到时 Fumi 需要在运行，托盘里的也行。")
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					cm.scheduling = false
 				}
 				if ui.PrimaryButton(c, "定时发送").Disabled(past).Clicked() {
@@ -653,7 +653,7 @@ func headerRow(c *ui.Context, label string, field func()) {
 // over it, for actions beside a field.
 func textButton(c *ui.Context, key, label string) ui.Element {
 	t := c.Theme()
-	b := ui.Button(c.Key(key), label).Padding(7, 8).Background(ui.Transparent).Border(1, ui.Transparent).TextColor(t.TextMuted)
+	b := kit.Button(c.Key(key), label).Padding(7, 8).Background(ui.Transparent).Border(1, ui.Transparent).TextColor(t.TextMuted)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover).TextColor(t.Text)
 	}
@@ -788,7 +788,7 @@ func (a *App) quoteView(c *ui.Context, cm *composer) {
 	if cm.showQuote {
 		label = "隐藏原文"
 	}
-	if ui.Button(c.Key("quote"), label).AlignSelf(ui.Start).Clicked() {
+	if kit.Button(c.Key("quote"), label).AlignSelf(ui.Start).Clicked() {
 		cm.showQuote = !cm.showQuote
 	}
 	if cm.showQuote {

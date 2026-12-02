@@ -103,27 +103,27 @@ func (a *App) settingsPage(c *ui.Context) {
 							a.setAccountColor(id, color)
 						}
 					}
-					if ui.Button(c.Key("identities"), "发件身份…").Clicked() {
+					if kit.Button(c.Key("identities"), "发件身份…").Clicked() {
 						a.editIdentities(acc)
 					}
-					if ui.Button(c.Key("signature"), "签名…").Clicked() {
+					if kit.Button(c.Key("signature"), "签名…").Clicked() {
 						a.editSignature(acc)
 					}
 					switch {
 					case acc.Kind == config.KindIMAP:
-						if ui.Button(c.Key("servers"), "服务器设置…").Clicked() {
+						if kit.Button(c.Key("servers"), "服务器设置…").Clicked() {
 							a.editServers(acc)
 						}
 					case failed || a.signing == id:
-						if ui.Button(c.Key("signin"), "重新登录").Disabled(a.signing != "").Clicked() {
+						if kit.Button(c.Key("signin"), "重新登录").Disabled(a.signing != "").Clicked() {
 							a.signIn(acc.Kind, id)
 						}
 					}
-					ui.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
+					kit.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
 				})
 			}
 			kit.SettingRow(c.Key("add"), "添加账户", "", func() {
-				if ui.Button(c, "添加…").Clicked() {
+				if kit.Button(c, "添加…").Clicked() {
 					a.form.start()
 				}
 			})
@@ -186,14 +186,14 @@ func (a *App) identityDialog(c *ui.Context) {
 					}
 				})
 			}
-			if ui.Button(c.Key("add-alias"), "添加别名").AlignSelf(ui.Start).Clicked() {
+			if kit.Button(c.Key("add-alias"), "添加别名").AlignSelf(ui.Start).Clicked() {
 				f.aliases = append(f.aliases, config.Identity{Name: f.name})
 			}
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					f.open = false
 				}
 				if ui.PrimaryButton(c, "保存").Clicked() {
@@ -277,7 +277,7 @@ func (a *App) signatureDialog(c *ui.Context) {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					f.open = false
 				}
 				if ui.PrimaryButton(c, "保存").Clicked() {

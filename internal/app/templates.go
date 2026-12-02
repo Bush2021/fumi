@@ -80,7 +80,7 @@ func (a *App) templateDialog(c *ui.Context, cm *composer) {
 				ui.Text(c, cm.templateErr).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					cm.naming = false
 				}
 				label := "保存"
@@ -118,7 +118,7 @@ func (a *App) templateSettings(c *ui.Context) {
 				detail = ""
 			}
 			kit.SettingRow(c.Key(tp.Name), tp.Name, detail, func() {
-				if ui.Button(c.Key("delete"), "删除").Clicked() {
+				if kit.Button(c.Key("delete"), "删除").Clicked() {
 					a.templates.Remove(tp.Name)
 					if err := a.templates.Save(); err != nil {
 						a.notice = "没能保存：" + err.Error()

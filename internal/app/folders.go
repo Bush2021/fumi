@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	kit "github.com/Bush2021/mygo-kit"
 
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
@@ -110,7 +111,7 @@ func (a *App) folderDialog(c *ui.Context) {
 				if f.busy {
 					ui.Spinner(c)
 				}
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					f.open = false
 				}
 				label := "新建"

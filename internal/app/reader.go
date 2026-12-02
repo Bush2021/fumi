@@ -226,7 +226,7 @@ func (a *App) replyArea(c *ui.Context, shown []store.Message, draft, writing boo
 				icon            *ui.SVG
 				kind            replyKind
 			}{{"reply", "回复", "R", iconReply, replyOne}, {"reply-all", "回复全部", "A", iconReplyAll, replyAll}, {"forward", "转发", "F", iconForward, forward}} {
-				btn := ui.Button(c.Key(b.key), "").Label(b.label).Tooltip(b.tip)
+				btn := kit.Button(c.Key(b.key), "").Label(b.label).Tooltip(b.tip)
 				btn.Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, b.icon).Size(16, 16)
@@ -313,7 +313,7 @@ func (a *App) isDraft(m store.Message) bool {
 
 // toolbar holds the actions on the threads picked, above the reader.
 func (a *App) toolbar(c *ui.Context) {
-	ui.Row(c.Key("toolbar")).Padding(kit.Top(c), kit.PageSide, 4, kit.PageSide-8).Children(func() {
+	ui.Row(c.Key("toolbar")).Padding(kit.Top(c), kit.PageSide, 4, kit.PageSide-8).DragWindow().Children(func() {
 		// As tall as a page's title, which the list's shares the line with.
 		ui.Row(c).MinHeight(40).AlignItems(ui.Center).Children(func() { a.actionButtons(c) })
 	})
@@ -406,7 +406,7 @@ func (a *App) body(c *ui.Context, m store.Message) {
 		if msg := r.errs[m.ID]; msg != "" {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "正文没能载入："+msg).TextColor(t.Danger).Selectable().Grow(1)
-				if ui.Button(c, "重试").Clicked() {
+				if kit.Button(c, "重试").Clicked() {
 					delete(r.errs, m.ID)
 				}
 			})
@@ -458,7 +458,7 @@ func (a *App) quoteButton(c *ui.Context, m store.Message, trimmed bool) {
 		label = "隐藏引用的文字"
 	}
 	t := c.Theme()
-	b := ui.Button(c.Key("quote"), "").Label(label).Tooltip(label).Padding(0, 6).Height(16).Radius(4).Background(t.Text.Alpha(.08)).Border(0, ui.Transparent).AlignSelf(ui.Start)
+	b := kit.Button(c.Key("quote"), "").Label(label).Tooltip(label).Padding(0, 6).Height(16).Radius(4).Background(t.Text.Alpha(.08)).Border(0, ui.Transparent).AlignSelf(ui.Start)
 	if b.Hovered() {
 		b.Background(t.Text.Alpha(.14))
 	}
@@ -547,10 +547,10 @@ func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(t.Radius).Background(t.Surface).Children(func() {
 			ui.Icon(c, iconImage).TextColor(t.TextMuted)
 			kit.Muted(c, "远程图片没有显示：打开会让发件人知道你读了这封信。").Grow(1)
-			if ui.Button(c, "显示图片").Clicked() {
+			if kit.Button(c, "显示图片").Clicked() {
 				r.remote[m.ID] = true
 			}
-			if m.From.Addr != "" && ui.Button(c, "总是显示此发件人的图片").Clicked() {
+			if m.From.Addr != "" && kit.Button(c, "总是显示此发件人的图片").Clicked() {
 				a.settings.RemoteFrom = append(a.settings.RemoteFrom, m.From.Addr)
 				a.saveSettings()
 			}
@@ -590,14 +590,14 @@ func (a *App) attachments(c *ui.Context, m store.Message) {
 			ui.Column(c.Key(key + "/card")).Gap(4).Children(func() {
 				// A picture shows small above its name, as Gmail's.
 				if th := a.thumbOf(m, p, key); th.src != nil {
-					pic := ui.Button(c.Key(key+"/thumb"), "").Label("打开 " + name).Tooltip(name).Padding(0).Radius(c.Theme().Radius).ClipY()
+					pic := kit.Button(c.Key(key+"/thumb"), "").Label("打开 " + name).Tooltip(name).Padding(0).Radius(c.Theme().Radius).ClipY()
 					pic.Children(func() { ui.Image(c, th.src).Size(th.w, th.h) })
 					if pic.Clicked() {
 						a.openAttachment(m, p, key, name)
 					}
 				}
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-					btn := ui.Button(c.Key(key), "").Label("打开 " + name).Tooltip(name).Disabled(r.getting[key])
+					btn := kit.Button(c.Key(key), "").Label("打开 " + name).Tooltip(name).Disabled(r.getting[key])
 					btn.Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							if r.getting[key] {

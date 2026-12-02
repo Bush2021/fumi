@@ -128,7 +128,7 @@ func (fb *formatBar) linkPopover(c *ui.Context, doc *richtext.Document, current 
 			apply()
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if current != "" && ui.Button(c.Key("unlink"), "移除链接").Clicked() {
+			if current != "" && kit.Button(c.Key("unlink"), "移除链接").Clicked() {
 				doc.SetLink("")
 				fb.linkOpen = false
 				editor.Focus()

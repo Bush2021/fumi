@@ -149,7 +149,7 @@ func (a *App) accountDialog(c *ui.Context) {
 					{config.KindGmail, "用 Google 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Google 客户端 ID。"},
 					{config.KindGraph, "用 Microsoft 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Microsoft 客户端 ID。"},
 				} {
-					btn := ui.Button(c.Key("signin-"+k.kind), k.label).Grow(1).Disabled(f.busy || !a.provider(k.kind).Configured())
+					btn := kit.Button(c.Key("signin-"+k.kind), k.label).Grow(1).Disabled(f.busy || !a.provider(k.kind).Configured())
 					if !a.provider(k.kind).Configured() {
 						btn.Tooltip(k.missing)
 					}
@@ -186,7 +186,7 @@ func (a *App) accountDialog(c *ui.Context) {
 					ui.Spinner(c)
 					ui.Text(c, f.step).TextColor(t.TextMuted).Grow(1)
 				}
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					if f.cancel != nil {
 						f.cancel()
 					}
@@ -323,7 +323,7 @@ func (a *App) serverDialog(c *ui.Context) {
 				if f.busy {
 					ui.Spinner(c)
 				}
-				if ui.Button(c, "取消").Clicked() {
+				if kit.Button(c, "取消").Clicked() {
 					f.open = false
 				}
 				if ui.PrimaryButton(c, "保存").Disabled(f.busy || f.imap.blank()).Clicked() {

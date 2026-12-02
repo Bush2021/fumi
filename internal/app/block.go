@@ -95,7 +95,7 @@ func (a *App) blockedSettings(c *ui.Context) {
 	kit.Panel(c, func() {
 		for _, addr := range a.settings.Blocked {
 			kit.SettingRow(c.Key(addr), addr, "", func() {
-				if ui.Button(c.Key("unblock"), "取消屏蔽").Clicked() {
+				if kit.Button(c.Key("unblock"), "取消屏蔽").Clicked() {
 					a.unblock(addr)
 				}
 			})

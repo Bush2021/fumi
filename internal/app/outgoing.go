@@ -39,19 +39,19 @@ func (a *App) outboxPage(c *ui.Context) {
 				}
 				id := it.ID
 				row := kit.SettingRow(c.Key(id), subject, "发给 "+strings.Join(it.Rcpt, "、")+" · "+state, func() {
-					if it.Stuck && ui.Button(c.Key("retry"), "重试").Clicked() {
+					if it.Stuck && kit.Button(c.Key("retry"), "重试").Clicked() {
 						it.Stuck, it.Err = false, ""
 						a.outbox.Save(it)
 						a.loadOutbox()
 						a.kickSender()
 					}
-					if later && ui.Button(c.Key("now"), "立即发送").Clicked() {
+					if later && kit.Button(c.Key("now"), "立即发送").Clicked() {
 						it.Due = time.Time{}
 						a.outbox.Save(it)
 						a.loadOutbox()
 						a.kickSender()
 					}
-					if !it.Sent && ui.Button(c.Key("unsend"), "取消发送").Tooltip("放回草稿，可以接着改").Clicked() {
+					if !it.Sent && kit.Button(c.Key("unsend"), "取消发送").Tooltip("放回草稿，可以接着改").Clicked() {
 						a.unsend(id)
 					}
 				})
