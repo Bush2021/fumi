@@ -92,8 +92,9 @@ func TestRowActions(t *testing.T) {
 	h.tt.Move(r.X+r.W+40, r.Y+r.H)
 	h.settle()
 	h.shot(t, "row-hover")
-	// The row's own 归档, not the toolbar's.
-	h.tt.ClickAt(466, r.Y+10)
+	// The row's own 归档, not the toolbar's, the first of the buttons at the
+	// row's end, a fixed way from its sender.
+	h.tt.ClickAt(r.X+186, r.Y+10)
 	h.settle()
 	if h.tt.HasText("Fastmail") || h.reader.thread != open {
 		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread, open)
