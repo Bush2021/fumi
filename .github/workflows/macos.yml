@@ -19,6 +19,22 @@ jobs:
         with:
           go-version: stable
           check-latest: true
+      - name: Import the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain
       - run: go vet ./...
       - name: Test, with screenshots of the views
         env:
@@ -27,9 +43,13 @@ jobs:
         run: |
           mkdir -p "$FUMI_SHOTS"
           go test ./...
-      - name: Build Fumi.app and its disk image, signed ad hoc
+      # One certificate signs every build, so the Keychain lets a new
+      # version read what an earlier one stored without asking again.
+      - name: Build Fumi.app and its disk image, signed with the self-signed certificate
         if: ${{ !cancelled() }}
-        run: go tool mygo build -platform darwin/arm64 -skip-notarize
+        run: |
+          go tool mygo build -platform darwin/arm64 -skip-notarize -sign Fumi
+          codesign -d -r- build/*/Fumi.app
       - name: Screenshot the app with an empty profile
         if: ${{ !cancelled() }}
         continue-on-error: true
