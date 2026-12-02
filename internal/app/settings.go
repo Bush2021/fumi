@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func (a *App) settingsPage(c *ui.Context) {
 					a.saveSettings()
 				}
 			})
-			kit.SettingRow(c.Key("login"), "开机启动", "在托盘里启动，不打开窗口。", func() {
+			kit.SettingRow(c.Key("login"), "开机启动", "在"+trayPlace()+"里启动，不打开窗口。", func() {
 				on := a.openAtLogin
 				if ui.Switch(c, &on).Label("开机启动").Changed() {
 					a.setOpenAtLogin(on)
@@ -305,4 +306,12 @@ func (a *App) saveSignature() {
 		return
 	}
 	f.open = false
+}
+
+// trayPlace names where Fumi keeps running with no window open.
+func trayPlace() string {
+	if runtime.GOOS == "darwin" {
+		return "菜单栏"
+	}
+	return "托盘"
 }

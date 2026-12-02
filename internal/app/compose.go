@@ -586,7 +586,7 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 			if past {
 				ui.Text(c, "这个时间已经过去了。").TextColor(t.Danger)
 			} else {
-				kit.Muted(c, "到时 Fumi 需要在运行，托盘里的也行。")
+				kit.Muted(c, "到时 Fumi 需要在运行，"+trayPlace()+"里的也行。")
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 				if kit.Button(c, "取消").Clicked() {
