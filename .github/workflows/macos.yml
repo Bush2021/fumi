@@ -1,8 +1,8 @@
-# macOS runners count ten times against the Actions minutes of a private
-# repository, so this runs only when started by hand.
 name: macOS
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
