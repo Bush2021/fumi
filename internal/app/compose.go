@@ -534,7 +534,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			busy := cm.quoting || cm.fetching > 0 || cm.queuing
 			send := ui.PrimarySplitButton(c.Key("send"), "发送")
-			send.Button.Disabled(busy).Tooltip("Ctrl+Enter")
+			send.Button.Disabled(busy).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter))
 			send.Arrow.Label("定时发送").Disabled(busy).Menu(func(m *ui.Menu) {
 				now := time.Now()
 				for _, t := range laterTimes(now) {
