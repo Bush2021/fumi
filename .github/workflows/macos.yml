@@ -1,0 +1,51 @@
+# macOS runners count ten times against the Actions minutes of a private
+# repository, so this runs only when started by hand.
+name: macOS
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Test, with screenshots of the views
+        env:
+          CGO_ENABLED: "0"
+          FUMI_SHOTS: ${{ runner.temp }}/shots
+        run: go test ./...
+      - name: Build Fumi.app and its disk image, signed ad hoc
+        if: ${{ !cancelled() }}
+        run: go tool mygo build -platform darwin/arm64 -skip-notarize
+      - name: Screenshot the app with an empty profile
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          app=$(ls -d build/*/Fumi.app | head -1)
+          "$app"/Contents/MacOS/* -profile "$RUNNER_TEMP/profile" &
+          sleep 15
+          mkdir -p "$RUNNER_TEMP/shots"
+          screencapture -x "$RUNNER_TEMP/shots/app.png"
+          kill %1
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: fumi-macos-arm64
+          path: build/**/*.dmg
+          if-no-files-found: ignore
