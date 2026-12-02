@@ -51,16 +51,33 @@ jobs:
         run: |
           go tool mygo build -platform darwin/arm64 -skip-notarize -sign Fumi
           codesign -d -r- build/*/Fumi.app
-      - name: Screenshot the app with an empty profile
+      - name: Screenshot the app with an empty profile, light and dark
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
+          pic=$(find "/System/Library/Desktop Pictures" -maxdepth 1 -name '*.heic' | head -1)
+          echo "wallpaper: $pic"
+          osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$pic\"" || true
           app=$(ls -d build/*/Fumi.app | head -1)
-          "$app"/Contents/MacOS/* -profile "$RUNNER_TEMP/profile" &
-          sleep 15
           mkdir -p "$RUNNER_TEMP/shots"
+          open -n "$app" --args -profile "$RUNNER_TEMP/profile"
+          sleep 15
           screencapture -x "$RUNNER_TEMP/shots/app.png"
-          kill %1
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
+          sleep 4
+          screencapture -x "$RUNNER_TEMP/shots/app-dark.png"
+          pkill -f "$app/Contents/MacOS" || true
+      - name: Screenshot AppKit's own controls, light and dark
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          swiftc -O .github/native-controls.swift -o "$RUNNER_TEMP/native"
+          for mode in light dark; do
+            "$RUNNER_TEMP/native" $mode &
+            sleep 6
+            screencapture -x "$RUNNER_TEMP/shots/native-$mode.png"
+            wait
+          done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
