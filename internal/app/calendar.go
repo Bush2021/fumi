@@ -579,7 +579,7 @@ func (a *App) eventDetails(c *ui.Context, b ui.Element, s shown, key string) {
 		return
 	}
 	t := c.Theme()
-	ui.Popover(c, b, &p.open, func() {
+	kit.Popover(c, b, &p.open, func() {
 		ui.Column(c).Width(320).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(12, 12).Radius(3).Background(s.color).MarginY(5)

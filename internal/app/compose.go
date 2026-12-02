@@ -458,14 +458,14 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		} else {
 			if len(senders) > 1 {
 				headerRow(c, "发件人", func() {
-					if ui.Select(c.Key("from"), &from, labels).Grow(1).Changed() {
+					kit.Select(c.Key("from"), &from, labels, func() {
 						s := senders[slices.Index(labels, from)]
 						changed := s.account != cm.account
 						cm.account, cm.from = s.account, strings.ToLower(s.Email)
 						if changed {
 							a.resign(cm)
 						}
-					}
+					}).Grow(1)
 				})
 			}
 			headerRow(c, "收件人", func() {

@@ -94,9 +94,7 @@ func serverInputs(c *ui.Context, p protocol, f *serverFields, placeholder string
 		}).Grow(1)
 		ui.Field(c, "端口", func() { ui.TextInput(c.Key(key+"port"), &f.port).Width(64).Disabled(busy) })
 		ui.Field(c, "加密", func() {
-			if ui.Select(c.Key(key+"security"), &f.security, securityNames).Width(120).Disabled(busy).Changed() {
-				f.port = p.port(f.security)
-			}
+			kit.Select(c.Key(key+"security"), &f.security, securityNames, func() { f.port = p.port(f.security) }).Width(120).Disabled(busy)
 		})
 	})
 }

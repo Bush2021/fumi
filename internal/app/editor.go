@@ -67,16 +67,14 @@ func formatToolbar(c *ui.Context, doc *richtext.Document, fb *formatBar, editor 
 		if f.ParagraphsMixed {
 			style = ""
 		}
-		if ui.Select(c.Key("heading"), &style, headingNames).KeepFocus().Width(96).Label("段落样式").Changed() {
-			doc.SetHeading(slices.Index(headingNames, style))
-		}
+		kit.Select(c.Key("heading"), &style, headingNames, func() { doc.SetHeading(slices.Index(headingNames, style)) }).KeepFocus().Width(96).Label("段落样式")
 		divider()
 		button("bold", iconBold, "粗体", ui.ShortcutText(ui.Cmd, ui.KeyB), f.Bold == richtext.FormatOn, doc.ToggleBold)
 		button("italic", iconItalic, "斜体", ui.ShortcutText(ui.Cmd, ui.KeyI), f.Italic == richtext.FormatOn, doc.ToggleItalic)
 		button("underline", iconUnderline, "下划线", ui.ShortcutText(ui.Cmd, ui.KeyU), f.Underline == richtext.FormatOn, doc.ToggleUnderline)
 		button("strike", iconStrike, "删除线", ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyX), f.Strikethrough == richtext.FormatOn, doc.ToggleStrikethrough)
 		link := button("link", iconLink, "链接", ui.ShortcutText(ui.Cmd, ui.KeyK), f.Link != "", func() { fb.openLink(doc) })
-		ui.Popover(c, link, &fb.linkOpen, func() { fb.linkPopover(c, doc, f.Link, editor) })
+		kit.Popover(c, link, &fb.linkOpen, func() { fb.linkPopover(c, doc, f.Link, editor) })
 		divider()
 		button("bullets", iconBullets, "项目符号", ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key8), f.Paragraph.List == richtext.Bullets, func() { doc.ToggleList(richtext.Bullets) })
 		button("numbers", iconNumbers, "编号", ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key7), f.Paragraph.List == richtext.Numbers, func() { doc.ToggleList(richtext.Numbers) })
