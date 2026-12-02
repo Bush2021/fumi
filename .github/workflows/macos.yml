@@ -66,6 +66,12 @@ jobs:
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
           sleep 4
           screencapture -x "$RUNNER_TEMP/shots/app-dark.png"
+          # The menu bar's 文件 menu, a menu of the system's as Fumi's
+          # context menus are.
+          osascript -e 'tell application "System Events" to tell process "Fumi" to click menu bar item 3 of menu bar 1' || true
+          sleep 2
+          screencapture -x "$RUNNER_TEMP/shots/app-menu.png"
+          osascript -e 'tell application "System Events" to key code 53' || true
           pkill -f "$app/Contents/MacOS" || true
       - name: Screenshot AppKit's own controls, light and dark
         if: ${{ !cancelled() }}
@@ -74,9 +80,11 @@ jobs:
           swiftc -O .github/native-controls.swift -o "$RUNNER_TEMP/native"
           for mode in light dark; do
             "$RUNNER_TEMP/native" $mode &
+            pid=$!
             sleep 6
             screencapture -x "$RUNNER_TEMP/shots/native-$mode.png"
-            wait
+            kill $pid || true
+            wait $pid || true
           done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

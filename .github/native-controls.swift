@@ -74,5 +74,13 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
     for (n, v) in [("push", push), ("default", def), ("large", large), ("search", search), ("field", field), ("checkbox", on), ("segmented", seg), ("popup", pop), ("switch", sw), ("switchMini", swMini), ("radio", radio)] as [(String, NSView)] { report(n, v) }
     print("rowHeight", outline.rowHeight, "rect0", outline.rect(ofRow: 0))
 }
+// A context menu as a mail row's, open while the screenshot is taken.
+DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+    let menu = NSMenu()
+    for t in ["回复", "全部回复", "转发", "", "归档", "删除", "移动到"] {
+        menu.addItem(t.isEmpty ? .separator() : NSMenuItem(title: t, action: #selector(NSText.selectAll(_:)), keyEquivalent: ""))
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 560, y: 380), in: content)
+}
 DispatchQueue.main.asyncAfter(deadline: .now() + 12) { app.terminate(nil) }
 app.run()
