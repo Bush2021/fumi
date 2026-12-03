@@ -212,18 +212,31 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	if a.settings.Answers == nil {
 		a.settings.Answers = map[string]config.Answer{}
 	}
-	a.settings.Answers[answerKey(acc, inv)] = config.Answer{Status: status, Sequence: inv.Sequence}
+	key := answerKey(acc, inv)
+	prev, had := a.settings.Answers[key]
+	a.settings.Answers[key] = config.Answer{Status: status, Sequence: inv.Sequence}
 	a.saveSettings()
 	a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(_ mailout.Item, err error) {
 		if err != nil {
+			// The answer did not go: it can be given again.
+			if had {
+				a.settings.Answers[key] = prev
+			} else {
+				delete(a.settings.Answers, key)
+			}
+			a.saveSettings()
 			a.fail(func() string { return locales.InvitesQueueFailed(err.Error()) })
 		}
 	})
 }
 
 // answerKey is where Settings.Answers keeps an account's answer: the same
-// invitation can come to several accounts, each answering for itself.
+// invitation can come to several accounts, each answering for itself, and
+// each occurrence of a recurring event is answered apart.
 func answerKey(acc config.Account, inv *invite.Invite) string {
+	if inv.RecurrenceID != "" {
+		return acc.ID + "/" + inv.UID + "/" + inv.RecurrenceID
+	}
 	return acc.ID + "/" + inv.UID
 }
 

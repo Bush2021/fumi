@@ -37,18 +37,21 @@ type Person struct {
 
 // Invite is the event of an iTIP message.
 type Invite struct {
-	Method    string
-	UID       string
-	Sequence  int
-	Summary   string
-	Location  string
-	Start     time.Time
-	End       time.Time // Start when the event gives no end
-	AllDay    bool      // Start and End are dates, End the day after the last
-	Recurs    bool
-	Cancelled bool
-	Organizer Person
-	Attendees []Person
+	Method   string
+	UID      string
+	Sequence int
+	Summary  string
+	Location string
+	Start    time.Time
+	End      time.Time // Start when the event gives no end
+	AllDay   bool      // Start and End are dates, End the day after the last
+	Recurs   bool
+	// RecurrenceID names the one occurrence of a recurring event the
+	// invitation is about, "" for the whole event.
+	RecurrenceID string
+	Cancelled    bool
+	Organizer    Person
+	Attendees    []Person
 
 	cal   *ical.Calendar
 	event *ical.Component
@@ -82,6 +85,9 @@ func Parse(data string) (*Invite, error) {
 		Start: ev.Start, End: ev.End, AllDay: ev.AllDay, Recurs: comp.Props.Get(ical.PropRecurrenceRule) != nil,
 		cal: cal, event: comp}
 	inv.Cancelled = inv.Method == Cancel || ev.Cancelled
+	if p := comp.Props.Get(ical.PropRecurrenceID); p != nil {
+		inv.RecurrenceID = p.Value
+	}
 	if p := comp.Props.Get(ical.PropSequence); p != nil {
 		inv.Sequence, _ = strconv.Atoi(p.Value)
 	}

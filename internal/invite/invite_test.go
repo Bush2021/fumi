@@ -81,3 +81,18 @@ func TestReply(t *testing.T) {
 		t.Errorf("reply read back: %+v %v", back, err)
 	}
 }
+
+// An invitation to one occurrence names it, so that each is answered apart.
+func TestRecurrenceID(t *testing.T) {
+	one := strings.Replace(outlook, "SEQUENCE:2\r\n", "SEQUENCE:2\r\nRECURRENCE-ID:20261127T060000Z\r\n", 1)
+	inv, err := Parse(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.RecurrenceID != "20261127T060000Z" {
+		t.Errorf("RECURRENCE-ID %q", inv.RecurrenceID)
+	}
+	if all, _ := Parse(outlook); all.RecurrenceID != "" {
+		t.Errorf("the whole event names %q", all.RecurrenceID)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"mime"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +99,28 @@ func TestEventTime(t *testing.T) {
 		if got := eventTime(&c.inv, now); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
 		}
+	}
+}
+
+// An answer that did not reach the outbox can be given again, and one to
+// an occurrence of a recurring event is not one to the others.
+func TestAnswerNotQueued(t *testing.T) {
+	h := newHarness(t, false)
+	outbox := filepath.Join(filepath.Dir(h.draftsDir), "outbox")
+	os.RemoveAll(outbox)
+	os.WriteFile(outbox, nil, 0o600)
+	acc := h.accounts.List[0]
+	inv, err := invite.Parse(strings.Replace(testInvite, "SEQUENCE:0\r\n", "SEQUENCE:0\r\nRECURRENCE-ID:20261120T060000Z\r\n", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.answer(store.Message{Account: "a", MessageID: "inv1"}, inv, acc, invite.Accepted)
+	h.settle()
+	if len(h.settings.Answers) != 0 {
+		t.Errorf("answers %v", h.settings.Answers)
+	}
+	whole, _ := invite.Parse(testInvite)
+	if answerKey(acc, inv) == answerKey(acc, whole) {
+		t.Error("an occurrence is answered as the whole event")
 	}
 }
