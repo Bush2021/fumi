@@ -24,6 +24,7 @@ type webSlot struct {
 	view   *mygo.WebView
 	msg    int64
 	html   string
+	base   string  // inline images load from it, by message
 	height float32 // its page's, as it measured it
 	seen   int     // the frame that last showed it
 	gen    int     // counts the pages loaded, to tell a height of the page shown
@@ -59,10 +60,10 @@ func (p *webPool) acquire(msg int64) *webSlot {
 
 // show loads a page into the web view, unless it shows it already.
 func (s *webSlot) show(html, base string) {
-	if s.html == html {
+	if s.html == html && s.base == base {
 		return
 	}
-	s.html, s.height = html, 0
+	s.html, s.base, s.height = html, base, 0
 	s.view.Page().LoadHTML(html, base)
 }
 
