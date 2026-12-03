@@ -1,0 +1,97 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet Windows code
+        env:
+          GOOS: windows
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH=$arch go vet ./...
+          done
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, goarch: amd64 }
+          - { runner: windows-11-arm, goarch: arm64 }
+    name: test (${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Test, with screenshots of the views in Chinese and English
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          FUMI_SHOTS: ${{ runner.temp }}/shots
+          FUMI_SHOTS_LANG: en
+        run: |
+          mkdir -p "$FUMI_SHOTS"
+          go test ./...
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-windows-${{ matrix.goarch }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Set build version
+        id: version
+        run: |
+          version="alpha-${GITHUB_SHA:0:7}"
+          jq --arg version "$version" '.version = $version' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+          git add mygo.json
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Fumi.exe alone is a portable copy: a data folder beside it keeps
+      # the accounts and the cache.
+      - name: Build Fumi.exe
+        run: |
+          go tool mygo build -platform windows/amd64,windows/arm64 -skip-installer
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fumi-x64-${{ steps.version.outputs.version }}
+          path: build/windows-amd64/Fumi.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fumi-arm64-${{ steps.version.outputs.version }}
+          path: build/windows-arm64/Fumi.exe
+          if-no-files-found: error
