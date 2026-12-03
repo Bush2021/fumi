@@ -48,6 +48,7 @@ type composer struct {
 	typedAt     time.Time
 	asked       string
 	found       []string // suggestions for what is typed
+	foundFor    string   // the query found answers, behind asked while it is looked up
 	showCc      bool
 	showBcc     bool
 	// expanded shows the fields of a reply below its thread, which
@@ -694,7 +695,7 @@ func (a *App) addressField(c *ui.Context, cm *composer, i int, label string, lis
 		cm.active, cm.typedAt = i, time.Now()
 		// Enter takes the first suggestion for what was typed, as Gmail's.
 		if n := len(*list); n > cm.tokens[i] {
-			if last := (*list)[n-1]; cm.asked == last && len(cm.found) > 0 {
+			if last := (*list)[n-1]; cm.foundFor == last && len(cm.found) > 0 {
 				if _, err := parseToken(last); err != nil {
 					(*list)[n-1] = cm.found[0]
 					*list = slices.Compact(*list)
@@ -725,7 +726,7 @@ func (cm *composer) takeTyped(i int, list *[]string) {
 	switch {
 	case q == "":
 		return
-	case cm.asked == q && len(cm.found) > 0:
+	case cm.foundFor == q && len(cm.found) > 0:
 		q = cm.found[0]
 	default:
 		if _, err := parseToken(q); err != nil {
@@ -774,6 +775,7 @@ func (a *App) lookUp(c *ui.Context, cm *composer, q string) {
 			if cm.asked != q {
 				return
 			}
+			cm.foundFor = q
 			cm.found = cm.found[:0]
 			for _, f := range found {
 				cm.found = append(cm.found, addressToken(store.Address{Name: f.Name, Addr: f.Addr}))

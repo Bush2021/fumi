@@ -499,3 +499,16 @@ func TestParseTokenOfSpecialName(t *testing.T) {
 		}
 	}
 }
+
+// Enter while the suggestions of what is typed are still looked up takes
+// what is typed, not a suggestion for what was typed before.
+func TestTakeTypedWaitsForLookup(t *testing.T) {
+	cm := newComposer("a")
+	cm.queries[0] = "bo@example.com"
+	cm.asked, cm.foundFor, cm.found = "bo@example.com", "lin", []string{"林晓 <lin@example.com>"}
+	var list []string
+	cm.takeTyped(0, &list)
+	if !slices.Equal(list, []string{"bo@example.com"}) {
+		t.Errorf("%q", list)
+	}
+}
