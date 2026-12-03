@@ -290,6 +290,17 @@ type Body struct {
 func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snippet, words string) error {
 	var mailbox int64
 	err := s.tx(func(c *conn) error {
+		var m Message
+		var rcpt string
+		found := false
+		err := c.queryLocked("SELECT mailbox, subject, from_name, from_addr, recipients FROM messages WHERE id = ?", []any{id}, func(st *sqlite3.Stmt) {
+			mailbox, found = st.ColumnInt64(0), true
+			m.Subject, m.From.Name, m.From.Addr, rcpt = st.ColumnText(1), st.ColumnText(2), st.ColumnText(3), st.ColumnText(4)
+		})
+		if err != nil || !found {
+			// A message the sync removed while its body was fetched.
+			return err
+		}
 		if err := c.exec("INSERT OR REPLACE INTO bodies VALUES (?, ?, ?, ?)", id, b.Text, b.HTML, b.Calendar); err != nil {
 			return err
 		}
@@ -301,22 +312,13 @@ func (s *Store) SaveBody(account string, id int64, b Body, inline []Inline, snip
 		if err := c.exec("UPDATE messages SET has_body = 1, snippet = ? WHERE id = ?", snippet, id); err != nil {
 			return err
 		}
-		var m Message
-		var rcpt string
-		err := c.queryLocked("SELECT mailbox, subject, from_name, from_addr, recipients FROM messages WHERE id = ?", []any{id}, func(st *sqlite3.Stmt) {
-			mailbox = st.ColumnInt64(0)
-			m.Subject, m.From.Name, m.From.Addr, rcpt = st.ColumnText(1), st.ColumnText(2), st.ColumnText(3), st.ColumnText(4)
-		})
-		if err != nil {
-			return err
-		}
 		json.Unmarshal([]byte(rcpt), &m.Recipients)
 		if err := c.exec("DELETE FROM search WHERE rowid = ?", id); err != nil {
 			return err
 		}
 		return c.index(id, &m, words)
 	})
-	if err == nil {
+	if err == nil && mailbox != 0 {
 		s.changed(Change{Account: account, Mailboxes: []int64{mailbox}})
 	}
 	return err

@@ -191,6 +191,34 @@ func TestSearchAlso(t *testing.T) {
 	}
 }
 
+// A body fetched for a message the sync removed meanwhile is dropped: the
+// next message takes no ID of a removed one, and no body lands on it.
+func TestBodyOfRemovedMessage(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	inbox := boxes[0].ID
+	s.AddMessages([]Message{{Account: "a", Mailbox: inbox, UID: 1, MessageID: "old", Subject: "old"}})
+	msgs, _ := s.WithoutBodies(inbox, time.Time{}, 10)
+	old := msgs[0].ID
+	if err := s.RemoveUIDs("a", inbox, []uint32{1}); err != nil {
+		t.Fatal(err)
+	}
+	s.AddMessages([]Message{{Account: "a", Mailbox: inbox, UID: 2, MessageID: "new", Subject: "new"}})
+	msgs, _ = s.WithoutBodies(inbox, time.Time{}, 10)
+	if len(msgs) != 1 || msgs[0].ID == old {
+		t.Fatalf("the new message took the removed one's ID: %+v", msgs)
+	}
+	if err := s.SaveBody("a", old, Body{Text: "stale body"}, nil, "stale body", "stale body"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Body(old); ok {
+		t.Error("the removed message has a body")
+	}
+	if got, _ := s.Search("a", ParseQuery("stale"), 10); len(got) != 0 {
+		t.Errorf("the body is found: %v", got)
+	}
+}
+
 func TestRenameMailboxWithChildren(t *testing.T) {
 	s := open(t)
 	if _, err := s.SetMailboxes("a", []Mailbox{{Name: "项目", Delim: "/"}, {Name: "项目/甲", Delim: "/"}, {Name: "项目/甲/一", Delim: "/"}}); err != nil {

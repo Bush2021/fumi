@@ -17,7 +17,7 @@ import (
 
 // version is the schema's. A database of another one is a cache of another
 // layout: it is removed.
-const version = 8
+const version = 9
 
 var schema = `
 PRAGMA journal_mode = WAL;
@@ -38,7 +38,7 @@ CREATE TABLE mailboxes (
 	UNIQUE (account, name)
 );
 CREATE TABLE messages (
-	id INTEGER PRIMARY KEY,
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	account TEXT NOT NULL,
 	mailbox INTEGER NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
 	uid INTEGER NOT NULL,
