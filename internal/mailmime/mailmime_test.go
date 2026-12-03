@@ -83,7 +83,6 @@ func TestSnippet(t *testing.T) {
 	}
 }
 
-
 func TestTrim(t *testing.T) {
 	b, ok := Trim(Blocks("Sounds good.\n\nOn Mon, Ada wrote:\n> Lunch?\n>> maybe", false))
 	if !ok || len(b) != 1 || b[0].Text != "Sounds good." {

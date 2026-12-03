@@ -60,7 +60,6 @@ func TestSaveAttachment(t *testing.T) {
 	}
 }
 
-
 // TestQuoteTrimmed hides the quotation a reply ends with until asked.
 func TestQuoteTrimmed(t *testing.T) {
 	h := newHarness(t, false)

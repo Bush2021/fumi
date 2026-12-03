@@ -12,16 +12,16 @@ import (
 
 // fakeEngine stands for an account's engine, keeping what it is asked.
 type fakeEngine struct {
-	mu    sync.Mutex
-	parts map[string][]byte // by part name
-	raw   map[int64][]byte  // whole messages, by ID
-	sent  [][]byte
-	kicks int
-	boxes []string      // what it was asked to do to mailboxes
-	hold  chan struct{} // closed, lets DiscardDraft go on
-	found []int64       // what its search finds
-	asked []string      // the searches it was asked
-	refuse error        // what Send returns
+	mu     sync.Mutex
+	parts  map[string][]byte // by part name
+	raw    map[int64][]byte  // whole messages, by ID
+	sent   [][]byte
+	kicks  int
+	boxes  []string      // what it was asked to do to mailboxes
+	hold   chan struct{} // closed, lets DiscardDraft go on
+	found  []int64       // what its search finds
+	asked  []string      // the searches it was asked
+	refuse error         // what Send returns
 	// created, when set, is told of the mailboxes it makes.
 	created func(parent int64, name string)
 }

@@ -351,7 +351,6 @@ func TestEngineSearch(t *testing.T) {
 	}
 }
 
-
 // TestEngineSnippets gives old mail, whose bodies wait to be opened, the
 // start of its text for the list.
 func TestEngineSnippets(t *testing.T) {

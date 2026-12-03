@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
