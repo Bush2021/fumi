@@ -119,3 +119,12 @@ func TestSnooze(t *testing.T) {
 		t.Errorf("shown %+v", shown)
 	}
 }
+
+// A message without a Message-ID stays: the wake-up could not find it.
+func TestSnoozableNeedsMessageID(t *testing.T) {
+	targets := []store.Target{{ID: 1, MessageID: "a@x"}, {ID: 2}}
+	ops := snoozable([]store.Op{{Message: 1}, {Message: 2}}, targets)
+	if len(ops) != 1 || ops[0].Message != 1 {
+		t.Errorf("ops %+v", ops)
+	}
+}

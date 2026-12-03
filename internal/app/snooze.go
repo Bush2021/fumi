@@ -198,6 +198,18 @@ func (a *App) waitForSnoozeBox(ctx context.Context, account string) (store.Mailb
 	}
 }
 
+// snoozable keeps the ops of messages with a Message-ID: the wake-up finds
+// them by it, so one without stays where it is.
+func snoozable(ops []store.Op, targets []store.Target) []store.Op {
+	ids := map[int64]bool{}
+	for _, t := range targets {
+		if t.MessageID != "" {
+			ids[t.ID] = true
+		}
+	}
+	return slices.DeleteFunc(ops, func(op store.Op) bool { return !ids[op.Message] })
+}
+
 // snoozeOf is the record of the messages of targets that ops move away.
 func snoozeOf(account string, targets []store.Target, ops []store.Op, until time.Time) []config.Snooze {
 	moved := map[int64]bool{}

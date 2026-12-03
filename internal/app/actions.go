@@ -291,6 +291,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 				ops = opsFor(v, targets, j.mailbox, j.dest, j.expunge, now)
 			}
 			if v == verbSnooze {
+				ops = snoozable(ops, targets)
 				snoozed = append(snoozed, snoozeOf(j.account, targets, ops, until)...)
 			}
 			var ids []int64
