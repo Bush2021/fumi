@@ -116,6 +116,14 @@ func addressToken(a store.Address) string {
 
 func parseToken(s string) (*mail.Address, error) {
 	s = strings.TrimSpace(s)
+	// The name goes as the field shows it, though unquoted: "Doe, Jane"
+	// and "Kaede (work)" are not names to a parser of headers.
+	if i := strings.LastIndexByte(s, '<'); i > 0 && strings.HasSuffix(s, ">") {
+		if a, err := mail.ParseAddress(s[i:]); err == nil {
+			a.Name = strings.Trim(strings.TrimSpace(s[:i]), `"`)
+			return a, nil
+		}
+	}
 	if a, err := mail.ParseAddress(s); err == nil {
 		return a, nil
 	}

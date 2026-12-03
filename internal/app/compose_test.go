@@ -487,3 +487,15 @@ func TestEnterTakesSuggestion(t *testing.T) {
 	h.discard(h.inline)
 	h.settle()
 }
+
+// A name with a comma or a quote, as a field shows it, is an address.
+func TestParseTokenOfSpecialName(t *testing.T) {
+	for _, a := range []store.Address{{Name: "Doe, Jane", Addr: "jane@example.com"}, {Name: `Bo "B." Li`, Addr: "bo@example.com"},
+		{Name: "林晓", Addr: "lin@example.com"}, {Name: "Kaede (work)", Addr: "work@kaede.dev"}} {
+		tok := addressToken(a)
+		got, err := parseToken(tok)
+		if err != nil || got.Name != a.Name || got.Address != a.Addr {
+			t.Errorf("%q: %v %v", tok, got, err)
+		}
+	}
+}
