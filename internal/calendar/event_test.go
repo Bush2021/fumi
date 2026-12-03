@@ -60,6 +60,18 @@ func TestAllDay(t *testing.T) {
 	}
 }
 
+// A date without DTEND, as Canvas writes a day's event, or with one equal
+// to DTSTART, is that one day.
+func TestAllDayOneDay(t *testing.T) {
+	evs := parse(t, "BEGIN:VEVENT\r\nUID:e\r\nDTSTAMP:20261101T000000Z\r\nDTSTART;VALUE=DATE:20261204\r\nEND:VEVENT\r\n"+
+		"BEGIN:VEVENT\r\nUID:f\r\nDTSTAMP:20261101T000000Z\r\nDTSTART;VALUE=DATE:20261204\r\nDTEND;VALUE=DATE:20261204\r\nEND:VEVENT\r\n")
+	for _, e := range evs {
+		if !e.AllDay || e.End != time.Date(2026, 12, 5, 0, 0, 0, 0, time.Local) {
+			t.Errorf("%s: %v %v %v", e.UID, e.AllDay, e.Start, e.End)
+		}
+	}
+}
+
 func TestWeekly(t *testing.T) {
 	// Every Friday at 10:00 New York time from 2026-10-30, five times, the
 	// third moved an hour later, the fourth taken out. Daylight saving time

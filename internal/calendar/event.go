@@ -306,6 +306,11 @@ func (z zones) event(comp *ical.Component) (*Event, time.Time, error) {
 	if ev.End.Before(ev.Start) {
 		ev.End = ev.Start
 	}
+	if ev.AllDay && !ev.End.After(ev.Start) {
+		// A date that ends where it starts is still that day (RFC 5545
+		// 3.6.1 gives a date without DTEND one day).
+		ev.End = ev.Start.AddDate(0, 0, 1)
+	}
 	var recurrenceID time.Time
 	if p := comp.Props.Get(ical.PropRecurrenceID); p != nil {
 		if recurrenceID, _, err = z.time(p); err != nil {
