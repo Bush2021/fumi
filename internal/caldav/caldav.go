@@ -5,7 +5,9 @@ package caldav
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -304,11 +306,49 @@ func (e *Engine) discoverAt(ctx context.Context, start string) error {
 		e.endpoint, e.home, e.single = endpoint, home, false
 		return nil
 	}
-	if _, err = c.FindCalendar(ctx, h.last.Path); err == nil {
+	ok, err := isCalendar(ctx, h, e.reached)
+	if err == nil && !ok {
+		err = errors.New("caldav: " + e.reached + " is not a calendar")
+	}
+	if err == nil {
 		e.endpoint, e.home, e.single = endpoint, h.last.Path, true
-		return nil
 	}
 	return google(err)
+}
+
+// isCalendar tells whether a resource is a calendar. go-webdav's
+// FindCalendar takes any resource for one, as a principal.
+func isCalendar(ctx context.Context, h *davHTTP, target string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, "PROPFIND", target, strings.NewReader(
+		`<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Depth", "0")
+	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+	resp, err := h.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	var ms struct {
+		Types []struct {
+			Names []struct {
+				XMLName xml.Name
+			} `xml:",any"`
+		} `xml:"response>propstat>prop>resourcetype"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&ms); err != nil {
+		return false, err
+	}
+	for _, t := range ms.Types {
+		for _, n := range t.Names {
+			if n.XMLName.Space == "urn:ietf:params:xml:ns:caldav" && n.XMLName.Local == "calendar" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // everything asks for whole objects with a bare calendar-data, which every

@@ -344,3 +344,25 @@ func TestDiscoverWithoutCalendars(t *testing.T) {
 		t.Errorf("found calendars at %q", e.home)
 	}
 }
+
+// noHome is a server that tells no calendar home: an address that names a
+// calendar finds it alone, and one that names no calendar finds none.
+type noHome struct{ memory }
+
+func (*noHome) CalendarHomeSetPath(context.Context) (string, error) {
+	return "", webdav.NewHTTPError(http.StatusNotFound, nil)
+}
+
+func TestDiscoverOneCalendar(t *testing.T) {
+	srv := httptest.NewServer(&caldav.Handler{Backend: &noHome{memory{objects: map[string]string{}}}})
+	t.Cleanup(srv.Close)
+	e := New(Config{Account: config.Account{Email: "me@example.com"}, URL: srv.URL, HTTP: &http.Client{Timeout: 10 * time.Second},
+		Auth: func(*http.Request) error { return nil }})
+	if err := e.discoverAt(context.Background(), srv.URL+work); err != nil || !e.single || e.home != work {
+		t.Errorf("at the calendar: %v, home %q", err, e.home)
+	}
+	e.home, e.single = "", false
+	if err := e.discoverAt(context.Background(), srv.URL); err == nil {
+		t.Errorf("at the root: found %q", e.home)
+	}
+}
