@@ -16,7 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"golang.org/x/oauth2"
+
+	"github.com/Bush2021/fumi/locales"
 )
 
 // Provider is a service an account signs in with.
@@ -103,11 +106,11 @@ func SignIn(ctx context.Context, p Provider, open func(url string) error, client
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if e := q.Get("error"); e != "" {
-			fmt.Fprint(w, page("没有登录", "可以关掉这个页面，回到 Fumi 再试。"))
+			fmt.Fprint(w, page(locales.OauthNotSignedIn(), locales.OauthNotSignedInBody()))
 			finish(result{err: fmt.Errorf("%w: %s %s", ErrDenied, e, q.Get("error_description"))})
 			return
 		}
-		fmt.Fprint(w, page("已经登录", "可以关掉这个页面，回到 Fumi。"))
+		fmt.Fprint(w, page(locales.OauthSignedIn(), locales.OauthSignedInBody()))
 		finish(result{code: q.Get("code")})
 	})}
 	for _, l := range listeners {
@@ -134,7 +137,11 @@ func SignIn(ctx context.Context, p Provider, open func(url string) error, client
 }
 
 func page(title, text string) string {
-	return "<!DOCTYPE html><html lang=\"zh\"><head><meta charset=\"utf-8\"><title>Fumi</title></head>" +
+	lang := i18n.Locale()
+	if lang == "" {
+		lang = "en"
+	}
+	return "<!DOCTYPE html><html lang=\"" + html.EscapeString(lang) + "\"><head><meta charset=\"utf-8\"><title>Fumi</title></head>" +
 		"<body style=\"font:16px system-ui,sans-serif;margin:15vh auto;max-width:28em;text-align:center\">" +
 		"<h1 style=\"font-size:22px\">" + html.EscapeString(title) + "</h1><p>" + html.EscapeString(text) + "</p></body></html>"
 }

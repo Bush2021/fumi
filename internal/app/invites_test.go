@@ -89,10 +89,10 @@ func TestEventTime(t *testing.T) {
 		inv  invite.Invite
 		want string
 	}{
-		{invite.Invite{Start: at(20, 14), End: at(20, 15)}, "11月20日 周五 14:00 – 15:00"},
-		{invite.Invite{Start: at(20, 23), End: at(21, 1)}, "11月20日 周五 23:00 – 11月21日 周六 01:00"},
-		{invite.Invite{AllDay: true, Start: at(20, 0), End: at(21, 0)}, "11月20日 周五 · 全天"},
-		{invite.Invite{AllDay: true, Start: at(20, 0), End: at(23, 0)}, "11月20日 周五 – 11月22日 周日 · 全天"},
+		{invite.Invite{Start: at(20, 14), End: at(20, 15)}, "11月20日周五 14:00 – 15:00"},
+		{invite.Invite{Start: at(20, 23), End: at(21, 1)}, "11月20日周五 23:00 – 11月21日周六 01:00"},
+		{invite.Invite{AllDay: true, Start: at(20, 0), End: at(21, 0)}, "11月20日周五 · 全天"},
+		{invite.Invite{AllDay: true, Start: at(20, 0), End: at(23, 0)}, "11月20日周五 – 11月22日周日 · 全天"},
 	} {
 		if got := eventTime(&c.inv, now); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)

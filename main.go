@@ -14,10 +14,9 @@ import (
 
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
-	// MyGo's own strings, as the menus of text fields, in Fumi's language.
-	_ "github.com/egoist/mygo/locales/zh-Hans"
 
 	"github.com/Bush2021/fumi/internal/app"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // The tray's icons, plain and with the dot of unread mail, are drawn by
@@ -33,9 +32,6 @@ func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
 	flag.Parse()
 	mygo.App.SetName("Fumi")
-	// Fumi is written in Chinese: MyGo's own controls, as the calendar's
-	// month and the menus of text fields, say their words in it too.
-	mygo.App.SetLanguages("zh-Hans")
 	if *profile == "" {
 		*profile = portableData()
 	}
@@ -55,7 +51,7 @@ func main() {
 	if err != nil {
 		log.Print(err)
 		mygo.App.WhenReady(func() {
-			mygo.Dialog.Error("Fumi 没能启动", err.Error())
+			mygo.Dialog.Error(locales.StartupFailed(), err.Error())
 			mygo.App.Quit()
 		})
 		mygo.App.Run()

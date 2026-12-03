@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -21,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"github.com/Bush2021/fumi/internal/mailout"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // formatBar is the state of a toolbar over a rich text editor: the link
@@ -39,7 +39,10 @@ func (fb *formatBar) openLink(doc *richtext.Document) {
 	fb.linkOpen = true
 }
 
-var headingNames = []string{"正文", "大标题", "标题", "小标题"}
+// headingNames are the paragraph styles, by heading level.
+func headingNames() []string {
+	return []string{locales.EditorStyleBody(), locales.EditorStyleTitle(), locales.EditorStyleHeading(), locales.EditorStyleSubheading()}
+}
 
 // formatToolbar formats the selection of doc and shows its formats. The
 // editor is focused again after the link popover; insertImage, when not
@@ -63,26 +66,27 @@ func formatToolbar(c *ui.Context, doc *richtext.Document, fb *formatBar, editor 
 	}
 	divider := func() { ui.Box(c).Width(1).Height(18).Background(t.Border).Margin(0, 4) }
 	ui.Row(c.Key("format")).Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
-		style := headingNames[min(f.Paragraph.Heading, len(headingNames)-1)]
+		names := headingNames()
+		style := names[min(f.Paragraph.Heading, len(names)-1)]
 		if f.ParagraphsMixed {
 			style = ""
 		}
-		kit.Select(c.Key("heading"), &style, headingNames, func() { doc.SetHeading(slices.Index(headingNames, style)) }).KeepFocus().Width(96).Label("段落样式")
+		kit.Select(c.Key("heading"), &style, names, func() { doc.SetHeading(slices.Index(names, style)) }).KeepFocus().Width(96).Label(locales.EditorParagraphStyle())
 		divider()
-		button("bold", iconBold, "粗体", ui.ShortcutText(ui.Cmd, ui.KeyB), f.Bold == richtext.FormatOn, doc.ToggleBold)
-		button("italic", iconItalic, "斜体", ui.ShortcutText(ui.Cmd, ui.KeyI), f.Italic == richtext.FormatOn, doc.ToggleItalic)
-		button("underline", iconUnderline, "下划线", ui.ShortcutText(ui.Cmd, ui.KeyU), f.Underline == richtext.FormatOn, doc.ToggleUnderline)
-		button("strike", iconStrike, "删除线", ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyX), f.Strikethrough == richtext.FormatOn, doc.ToggleStrikethrough)
-		link := button("link", iconLink, "链接", ui.ShortcutText(ui.Cmd, ui.KeyK), f.Link != "", func() { fb.openLink(doc) })
+		button("bold", iconBold, locales.EditorBold(), ui.ShortcutText(ui.Cmd, ui.KeyB), f.Bold == richtext.FormatOn, doc.ToggleBold)
+		button("italic", iconItalic, locales.EditorItalic(), ui.ShortcutText(ui.Cmd, ui.KeyI), f.Italic == richtext.FormatOn, doc.ToggleItalic)
+		button("underline", iconUnderline, locales.EditorUnderline(), ui.ShortcutText(ui.Cmd, ui.KeyU), f.Underline == richtext.FormatOn, doc.ToggleUnderline)
+		button("strike", iconStrike, locales.EditorStrikethrough(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyX), f.Strikethrough == richtext.FormatOn, doc.ToggleStrikethrough)
+		link := button("link", iconLink, locales.EditorLink(), ui.ShortcutText(ui.Cmd, ui.KeyK), f.Link != "", func() { fb.openLink(doc) })
 		kit.Popover(c, link, &fb.linkOpen, func() { fb.linkPopover(c, doc, f.Link, editor) })
 		divider()
-		button("bullets", iconBullets, "项目符号", ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key8), f.Paragraph.List == richtext.Bullets, func() { doc.ToggleList(richtext.Bullets) })
-		button("numbers", iconNumbers, "编号", ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key7), f.Paragraph.List == richtext.Numbers, func() { doc.ToggleList(richtext.Numbers) })
-		button("quote-block", iconQuote, "引用", "", f.Paragraph.Quote, doc.ToggleQuote)
+		button("bullets", iconBullets, locales.EditorBulletedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key8), f.Paragraph.List == richtext.Bullets, func() { doc.ToggleList(richtext.Bullets) })
+		button("numbers", iconNumbers, locales.EditorNumberedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key7), f.Paragraph.List == richtext.Numbers, func() { doc.ToggleList(richtext.Numbers) })
+		button("quote-block", iconQuote, locales.EditorQuote(), "", f.Paragraph.Quote, doc.ToggleQuote)
 		divider()
-		button("clear", iconClearFormat, "清除格式", "", false, func() { clearFormat(doc) })
+		button("clear", iconClearFormat, locales.EditorRemoveFormatting(), "", false, func() { clearFormat(doc) })
 		if insertImage != nil {
-			button("image", iconImage, "插入图片", "", false, insertImage)
+			button("image", iconImage, locales.EditorInsertPhoto(), "", false, insertImage)
 		}
 	})
 }
@@ -113,12 +117,12 @@ func (fb *formatBar) linkPopover(c *ui.Context, doc *richtext.Document, current 
 	}
 	ui.Column(c).Width(300).Gap(10).Children(func() {
 		if fb.withText {
-			text := ui.TextInput(c.Key("link-text"), &fb.linkText).Placeholder("显示的文字").Label("文字").FillWidth().AutoFocus()
+			text := ui.TextInput(c.Key("link-text"), &fb.linkText).Placeholder(locales.EditorLinkTextPlaceholder()).Label(locales.EditorLinkText()).FillWidth().AutoFocus()
 			if text.Submitted() {
 				apply()
 			}
 		}
-		url := ui.TextInput(c.Key("link-url"), &fb.linkURL).Placeholder("https://").Label("网址").FillWidth()
+		url := ui.TextInput(c.Key("link-url"), &fb.linkURL).Placeholder("https://").Label(locales.EditorLinkAddress()).FillWidth()
 		if !fb.withText {
 			url.AutoFocus()
 		}
@@ -126,12 +130,12 @@ func (fb *formatBar) linkPopover(c *ui.Context, doc *richtext.Document, current 
 			apply()
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if current != "" && kit.Button(c.Key("unlink"), "移除链接").Clicked() {
+			if current != "" && kit.Button(c.Key("unlink"), locales.EditorRemoveLink()).Clicked() {
 				doc.SetLink("")
 				fb.linkOpen = false
 				editor.Focus()
 			}
-			if ui.PrimaryButton(c.Key("set-link"), "确定").Disabled(strings.TrimSpace(fb.linkURL) == "").Clicked() {
+			if ui.PrimaryButton(c.Key("set-link"), locales.Ok()).Disabled(strings.TrimSpace(fb.linkURL) == "").Clicked() {
 				apply()
 			}
 		})
@@ -213,7 +217,7 @@ func (cm *composer) size() int {
 // insertImage puts a picture at the caret.
 func (a *App) insertImage(cm *composer, img *inlineImage) error {
 	if cm.size()+len(img.data) > maxAttachments {
-		return errors.New("附件和图片加起来超过 25 MB，服务器多半不收")
+		return errors.New(locales.ComposeTooLarge())
 	}
 	if img.cid == "" {
 		from := "fumi.local"
@@ -254,7 +258,7 @@ func (a *App) insertFiles(cm *composer, paths []string) {
 			err = a.insertImage(cm, &inlineImage{name: filepath.Base(p), typ: typ, data: data})
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s：%w", filepath.Base(p), err))
+			errs = append(errs, errors.New(locales.ComposeFileError(filepath.Base(p), err.Error())))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -283,8 +287,8 @@ func (a *App) pasteInto(cm *composer, svc ui.Services) bool {
 	if err != nil || len(data) == 0 {
 		return false
 	}
-	if err := a.insertImage(cm, &inlineImage{name: "图片.png", typ: "image/png", data: data}); err != nil {
-		cm.err = "图片没能粘贴：" + err.Error()
+	if err := a.insertImage(cm, &inlineImage{name: locales.EditorPastedImageName(), typ: "image/png", data: data}); err != nil {
+		cm.err = locales.EditorCouldNotPasteImage(err.Error())
 	}
 	return true
 }
@@ -296,8 +300,8 @@ func (a *App) pickImages(cm *composer) {
 		parent = a.win
 	}
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "插入图片", Multiple: true,
-			Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "gif"}}}})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: locales.EditorInsertPhoto(), Multiple: true,
+			Filters: []mygo.FileFilter{{Name: locales.EditorImages(), Extensions: []string{"png", "jpg", "jpeg", "gif"}}}})
 		if err != nil || len(paths) == 0 {
 			return
 		}

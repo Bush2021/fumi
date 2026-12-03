@@ -43,7 +43,7 @@ type listed struct {
 // also are the messages the servers found for a search; one shows an
 // inbox's threads in one list, whatever their tabs. open is the thread
 // the reader shows, which stays in the tab it was opened from while it
-// shows, as a reply would move it to 重要.
+// shows, as a reply would move it to Important.
 func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64, one bool, open int64) (listed, error) {
 	out := listed{owners: map[int64]owner{}}
 	switch {

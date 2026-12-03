@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // serverSearch is what the servers found for the search the list shows:
@@ -91,14 +92,17 @@ func (a *App) searchServers() {
 
 // searchTerms are the terms the chips below the search field add, as
 // Gmail's.
-var searchTerms = []struct{ label, term string }{{"未读", "is:unread"}, {"已加星标", "is:starred"}, {"有附件", "has:attachment"}}
+var searchTerms = []struct {
+	label func() string
+	term  string
+}{{locales.SearchUnread, "is:unread"}, {locales.SearchStarred, "is:starred"}, {locales.SearchHasAttachment, "has:attachment"}}
 
 // searchChips narrow the search typed, and ask the servers.
 func (a *App) searchChips(c *ui.Context) {
 	ui.Row(c.Key("chips")).Padding(0, 16, 8, kit.PageSide).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 		for _, s := range searchTerms {
 			on := slices.ContainsFunc(strings.Fields(a.typed), func(f string) bool { return strings.EqualFold(f, s.term) })
-			ui.Toggle(c.Key(s.term), &on, s.label).OnClick(func() {
+			ui.Toggle(c.Key(s.term), &on, s.label()).OnClick(func() {
 				words := slices.DeleteFunc(strings.Fields(a.typed), func(f string) bool { return strings.EqualFold(f, s.term) })
 				if on {
 					words = append(words, s.term)
@@ -121,16 +125,16 @@ func (a *App) serverSearchRow(c *ui.Context) {
 	ui.Row(c.Key("server-search")).Gap(8).AlignItems(ui.Center).Children(func() {
 		switch {
 		case !l.server:
-			if textButton(c, "ask", "在服务器上搜索").Tooltip("本地只能搜到已经下载的正文").Clicked() {
+			if textButton(c, "ask", locales.SearchOnServer()).Tooltip(locales.SearchOnServerTip()).Clicked() {
 				a.searchServers()
 			}
 		case a.found.busy:
 			ui.Spinner(c)
-			kit.Muted(c, "正在服务器上搜索…")
+			kit.Muted(c, locales.SearchSearching())
 		case a.found.err != "":
-			ui.Text(c, "服务器没能搜索："+a.found.err).TextColor(t.Danger).Selectable()
+			ui.Text(c, locales.SearchFailed(a.found.err)).TextColor(t.Danger).Selectable()
 		default:
-			kit.Muted(c, "已包括服务器上找到的邮件")
+			kit.Muted(c, locales.SearchIncludesServer())
 		}
 	})
 }

@@ -7,32 +7,42 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // AddTray adds Fumi's icon to the notification area, which keeps it
 // running, and telling of new mail, with its window closed. show shows the
 // window. icon and unread are PNG templates, black shapes the system
-// tints: unread is the icon while 重要 has unread mail.
+// tints: unread is the icon while Primary has unread mail.
 func (a *App) AddTray(icon, unread []byte, show func()) error {
-	a.loginItem = &mygo.MenuItem{Label: "开机启动", Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
+	a.loginItem = &mygo.MenuItem{Label: locales.SettingsOpenAtLogin(), Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) { a.setOpenAtLogin(it.Checked) }}
+	compose := &mygo.MenuItem{Label: locales.Compose(), Click: func(*mygo.MenuItem, *mygo.Window) { a.compose() }}
+	open := &mygo.MenuItem{Label: locales.TrayOpen(), Click: func(*mygo.MenuItem, *mygo.Window) { show() }}
+	quit := &mygo.MenuItem{Label: locales.TrayQuit(), Role: mygo.RoleQuit}
 	tray, err := desk.Tray(mygo.TrayOptions{
 		ID:             "fumi",
 		Icon:           icon,
 		IconIsTemplate: true,
 		ToolTip:        "Fumi",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "写邮件", Click: func(*mygo.MenuItem, *mygo.Window) { a.compose() }},
+			compose,
 			mygo.Separator(),
 			a.loginItem,
 			mygo.Separator(),
-			{Label: "打开 Fumi", Click: func(*mygo.MenuItem, *mygo.Window) { show() }},
-			{Label: "退出", Role: mygo.RoleQuit},
+			open,
+			quit,
 		}),
 	}, show)
 	if err != nil {
 		return err
 	}
+	mygo.App.OnLocaleChanged(func(string) {
+		a.loginItem.SetLabel(locales.SettingsOpenAtLogin())
+		compose.SetLabel(locales.Compose())
+		open.SetLabel(locales.TrayOpen())
+		quit.SetLabel(locales.TrayQuit())
+	})
 	a.trayIcons = [2][]byte{icon, unread}
 	a.setBadgeCount = mygo.App.SetBadgeCount
 	a.setTrayIcon = func(png []byte) {
@@ -44,7 +54,7 @@ func (a *App) AddTray(icon, unread []byte, show func()) error {
 	return nil
 }
 
-// showUnread tells of the unread mail of 重要 outside the window: the
+// showUnread tells of the unread mail of Primary outside the window: the
 // count on the taskbar button, and a dot on the tray's icon.
 func (a *App) showUnread() {
 	n := a.unread()
@@ -64,7 +74,7 @@ func (a *App) showUnread() {
 	}
 }
 
-// unread counts the unread threads of every inbox's 重要.
+// unread counts the unread threads of every inbox's Primary.
 func (a *App) unread() int {
 	n := 0
 	for _, acc := range a.accounts.List {
@@ -82,7 +92,7 @@ func (a *App) unread() int {
 func (a *App) setOpenAtLogin(on bool) {
 	if err := mygo.App.SetOpenAtLogin(on); err != nil {
 		log.Printf("starting at login: %v", err)
-		a.notice = "没能更改开机启动：" + err.Error()
+		a.fail(func() string { return locales.TrayOpenAtLoginFailed(err.Error()) })
 	}
 	a.openAtLogin = mygo.App.OpenAtLogin()
 	if a.loginItem != nil {

@@ -49,7 +49,7 @@ type Settings struct {
 	HiddenCalendars []string `json:",omitempty"`
 }
 
-// Snooze is a thread put away in an account's 稍后处理 mailbox, by the
+// Snooze is a thread put away in an account's Snoozed mailbox, by the
 // Message-IDs of its messages, which go back to the inbox at Until.
 type Snooze struct {
 	Account    string

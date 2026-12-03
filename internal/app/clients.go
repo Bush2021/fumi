@@ -3,12 +3,14 @@ package app
 import (
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/Bush2021/fumi/locales"
 )
 
 // clientSettings are the OAuth clients the user registered with Google and
 // Microsoft, without which their accounts cannot sign in.
 func (a *App) clientSettings(c *ui.Context) {
-	kit.Heading(c, "Gmail 和 Microsoft 登录")
+	kit.Heading(c, locales.ClientsTitle())
 	s := a.settings
 	kit.Panel(c, func() {
 		for _, f := range []struct {
@@ -16,9 +18,9 @@ func (a *App) clientSettings(c *ui.Context) {
 			value              *string
 			secret             bool
 		}{
-			{"google-id", "Google 客户端 ID", "Google Cloud 里「桌面应用」类型的 OAuth 客户端。", &s.GoogleClientID, false},
-			{"google-secret", "Google 客户端密钥", "", &s.GoogleClientSecret, true},
-			{"microsoft-id", "Microsoft 客户端 ID", "Microsoft Entra 里注册的应用的「应用程序(客户端) ID」。", &s.MicrosoftClientID, false},
+			{"google-id", locales.ClientsGoogleID(), locales.ClientsGoogleIDNote(), &s.GoogleClientID, false},
+			{"google-secret", locales.ClientsGoogleSecret(), "", &s.GoogleClientSecret, true},
+			{"microsoft-id", locales.ClientsMicrosoftID(), locales.ClientsMicrosoftIDNote(), &s.MicrosoftClientID, false},
 		} {
 			kit.SettingRow(c.Key(f.key), f.label, f.detail, func() {
 				in := ui.TextInput(c.Key("input"), f.value).Width(300).Label(f.label)
@@ -31,5 +33,5 @@ func (a *App) clientSettings(c *ui.Context) {
 			})
 		}
 	})
-	kit.Muted(c, "改了这里，已经登录的账户不受影响。")
+	kit.Muted(c, locales.ClientsNote())
 }

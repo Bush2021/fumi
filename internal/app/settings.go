@@ -9,28 +9,49 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/Bush2021/mygo-kit/desk"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/discover"
+	"github.com/Bush2021/fumi/locales"
 )
 
 var themes = []string{desk.ThemeSystem, desk.ThemeLight, desk.ThemeDark}
 
 func (a *App) settingsPage(c *ui.Context) {
 	kit.NarrowPage(c, func() {
-		kit.PageTitle(c, "设置", &kit.Back{Parent: a.navName(a.back), Label: "返回", Go: func() { a.nav = a.back }})
+		kit.PageTitle(c, locales.SettingsTitle(), &kit.Back{Parent: a.navName(a.back), Label: locales.SettingsBack(), Go: func() { a.nav = a.back }})
 		theme := 0
 		for i, name := range themes {
 			if name == a.settings.Theme {
 				theme = i
 			}
 		}
+		langs := locales.Catalog.Languages()
+		names := []string{locales.SettingsLanguageSystem()}
+		for _, l := range langs {
+			names = append(names, i18n.Autonym(l))
+		}
+		if !slices.Contains(names, a.languageName) {
+			// First shown, or the system's label changed with the language.
+			a.languageName = names[slices.Index(langs, a.language)+1]
+		}
 		kit.Panel(c, func() {
-			kit.SettingRow(c, "主题", "", func() {
-				if kit.Segmented(c, "theme", &theme, "跟随系统", "浅色", "深色").Changed() {
+			kit.SettingRow(c.Key("language"), locales.SettingsLanguage(), "", func() {
+				kit.Select(c.Key("language"), &a.languageName, names, func() {
+					a.language = ""
+					if i := slices.Index(names, a.languageName); i > 0 {
+						a.language = langs[i-1]
+					}
+					mygo.App.SetLocale(a.language)
+				}).Label(locales.SettingsLanguage())
+			})
+			kit.SettingRow(c, locales.SettingsTheme(), "", func() {
+				if kit.Segmented(c, "theme", &theme, locales.SettingsThemeSystem(), locales.SettingsThemeLight(), locales.SettingsThemeDark()).Changed() {
 					a.settings.Theme = themes[theme]
 					desk.ShowTheme(a.settings.Theme)
 					a.saveSettings()
@@ -38,47 +59,55 @@ func (a *App) settingsPage(c *ui.Context) {
 			})
 		})
 		kit.Panel(c, func() {
-			kit.SettingRow(c.Key("tabs"), "收件箱分类", "按重要、通知、订阅、其他分成四栏。", func() {
+			kit.SettingRow(c.Key("tabs"), locales.SettingsInboxTabs(), locales.SettingsInboxTabsNote(), func() {
 				on := !a.settings.OneInbox
-				if ui.Switch(c, &on).Label("收件箱分类").Changed() {
+				if ui.Switch(c, &on).Label(locales.SettingsInboxTabs()).Changed() {
 					a.settings.OneInbox = !on
 					a.saveSettings()
 					a.reload()
 				}
 			})
-			notifyDetail := "只通知「重要」里的新邮件。"
+			notifyDetail := locales.SettingsNotifyNote()
 			if a.settings.OneInbox {
 				notifyDetail = ""
 			}
-			kit.SettingRow(c.Key("notify"), "新邮件通知", notifyDetail, func() {
+			kit.SettingRow(c.Key("notify"), locales.SettingsNotify(), notifyDetail, func() {
 				on := !a.settings.Quiet
-				if ui.Switch(c, &on).Label("新邮件通知").Changed() {
+				if ui.Switch(c, &on).Label(locales.SettingsNotify()).Changed() {
 					a.settings.Quiet = !on
 					a.saveSettings()
 				}
 			})
-			kit.SettingRow(c.Key("remote"), "自动显示远程图片", "图片从发件人的服务器取，对方会知道你读了信。", func() {
+			kit.SettingRow(c.Key("remote"), locales.SettingsRemoteImages(), locales.SettingsRemoteImagesNote(), func() {
 				on := !a.settings.AskRemote
-				if ui.Switch(c, &on).Label("自动显示远程图片").Changed() {
+				if ui.Switch(c, &on).Label(locales.SettingsRemoteImages()).Changed() {
 					a.settings.AskRemote = !on
 					a.saveSettings()
 				}
 			})
 			undo := max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0)
-			kit.SettingRow(c.Key("undo"), "撤销发送时间", "", func() {
-				if kit.Segmented(c, "undo", &undo, "5 秒", "10 秒", "20 秒", "30 秒").Changed() {
+			undoLabels := make([]string, len(undoChoices))
+			for i, s := range undoChoices {
+				undoLabels[i] = locales.SettingsUndoSendSeconds(s)
+			}
+			kit.SettingRow(c.Key("undo"), locales.SettingsUndoSend(), "", func() {
+				if kit.Segmented(c, "undo", &undo, undoLabels...).Changed() {
 					a.settings.UndoSend = undoChoices[undo]
 					a.saveSettings()
 				}
 			})
-			kit.SettingRow(c.Key("login"), "开机启动", "在"+trayPlace()+"里启动，不打开窗口。", func() {
+			loginNote := locales.SettingsOpenAtLoginNoteTray()
+			if runtime.GOOS == "darwin" {
+				loginNote = locales.SettingsOpenAtLoginNoteMenuBar()
+			}
+			kit.SettingRow(c.Key("login"), locales.SettingsOpenAtLogin(), loginNote, func() {
 				on := a.openAtLogin
-				if ui.Switch(c, &on).Label("开机启动").Changed() {
+				if ui.Switch(c, &on).Label(locales.SettingsOpenAtLogin()).Changed() {
 					a.setOpenAtLogin(on)
 				}
 			})
 		})
-		kit.Heading(c, "账户")
+		kit.Heading(c, locales.SettingsAccounts())
 		kit.Panel(c, func() {
 			for _, acc := range a.accounts.List {
 				detail := "IMAP " + discover.Label(acc.IMAP)
@@ -88,7 +117,7 @@ func (a *App) settingsPage(c *ui.Context) {
 				case acc.SMTP.Host != "":
 					detail += " · SMTP " + discover.Label(acc.SMTP)
 				default:
-					detail += " · 还没有发信服务器"
+					detail += " · " + locales.SettingsNoSmtp()
 				}
 				failed := false
 				if r := a.engines[acc.ID]; r != nil && r.status.Err != nil &&
@@ -100,31 +129,31 @@ func (a *App) settingsPage(c *ui.Context) {
 				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
 					if len(a.accounts.List) > 1 {
 						color := ui.Hex(acc.Color)
-						if ui.ColorWell(c.Key("color"), &color).Label("账户颜色").Tooltip("在「所有收件箱」里标出这个账户的邮件").Changed() {
+						if ui.ColorWell(c.Key("color"), &color).Label(locales.SettingsAccountColor()).Tooltip(locales.SettingsAccountColorTip()).Changed() {
 							a.setAccountColor(id, color)
 						}
 					}
-					if kit.Button(c.Key("identities"), "发件身份…").Clicked() {
+					if kit.Button(c.Key("identities"), locales.SettingsIdentitiesButton()).Clicked() {
 						a.editIdentities(acc)
 					}
-					if kit.Button(c.Key("signature"), "签名…").Clicked() {
+					if kit.Button(c.Key("signature"), locales.SettingsSignatureButton()).Clicked() {
 						a.editSignature(acc)
 					}
 					switch {
 					case acc.Kind == config.KindIMAP:
-						if kit.Button(c.Key("servers"), "服务器设置…").Clicked() {
+						if kit.Button(c.Key("servers"), locales.SettingsServersButton()).Clicked() {
 							a.editServers(acc)
 						}
 					case failed || a.signing == id:
-						if kit.Button(c.Key("signin"), "重新登录").Disabled(a.signing != "").Clicked() {
+						if kit.Button(c.Key("signin"), locales.SignInAgain()).Disabled(a.signing != "").Clicked() {
 							a.signIn(acc.Kind, id)
 						}
 					}
-					kit.Button(c.Key("remove"), "移除").OnClick(func() { a.removeAccount(id) })
+					kit.Button(c.Key("remove"), locales.Remove()).OnClick(func() { a.removeAccount(id) })
 				})
 			}
-			kit.SettingRow(c.Key("add"), "添加账户", "", func() {
-				if kit.Button(c, "添加…").Clicked() {
+			kit.SettingRow(c.Key("add"), locales.AccountAdd(), "", func() {
+				if kit.Button(c, locales.SettingsAddAccountButton()).Clicked() {
 					a.form.start()
 				}
 			})
@@ -142,7 +171,7 @@ func (a *App) setAccountColor(id string, c ui.Color) {
 		}
 	}
 	if err := a.accounts.Save(); err != nil {
-		a.notice = "没能保存：" + err.Error()
+		a.fail(func() string { return locales.CouldNotSave(err.Error()) })
 	}
 }
 
@@ -170,34 +199,34 @@ func (a *App) identityDialog(c *ui.Context) {
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(520).Gap(14).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "发件身份").FontSize(20).FontWeight(600)
+				ui.Text(c, locales.SettingsIdentitiesTitle()).FontSize(20).FontWeight(600)
 				kit.Muted(c, f.email)
 			})
-			ui.Field(c, "显示名称", func() {
-				ui.TextInput(c.Key("name"), &f.name).AutoFocus().Placeholder("收件人看到的名字").Label("显示名称")
+			ui.Field(c, locales.SettingsDisplayName(), func() {
+				ui.TextInput(c.Key("name"), &f.name).AutoFocus().Placeholder(locales.SettingsDisplayNameHint()).Label(locales.SettingsDisplayName())
 			})
-			ui.Text(c, "别名").FontWeight(600)
-			kit.Muted(c, "要先在邮件服务商那里设置好，比如 Gmail 的“用这个地址发送邮件”。")
+			ui.Text(c, locales.SettingsAliases()).FontWeight(600)
+			kit.Muted(c, locales.SettingsAliasesNote())
 			for i := range f.aliases {
 				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("alias-name"), &f.aliases[i].Name).Placeholder("名字").Label("别名的名字").Width(150)
-					ui.TextInput(c.Key("alias-email"), &f.aliases[i].Email).Placeholder("地址").Label("别名的地址").Grow(1)
-					if kit.IconButton(c, "remove", iconClose, "移除这个别名", "").Clicked() {
+					ui.TextInput(c.Key("alias-name"), &f.aliases[i].Name).Placeholder(locales.SettingsAliasName()).Label(locales.SettingsAliasNameLabel()).Width(150)
+					ui.TextInput(c.Key("alias-email"), &f.aliases[i].Email).Placeholder(locales.SettingsAliasAddress()).Label(locales.SettingsAliasAddressLabel()).Grow(1)
+					if kit.IconButton(c, "remove", iconClose, locales.SettingsRemoveAlias(), "").Clicked() {
 						f.aliases = slices.Delete(slices.Clone(f.aliases), i, i+1)
 					}
 				})
 			}
-			if kit.Button(c.Key("add-alias"), "添加别名").AlignSelf(ui.Start).Clicked() {
+			if kit.Button(c.Key("add-alias"), locales.SettingsAddAlias()).AlignSelf(ui.Start).Clicked() {
 				f.aliases = append(f.aliases, config.Identity{Name: f.name})
 			}
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					f.open = false
 				}
-				if ui.PrimaryButton(c, "保存").Clicked() {
+				if ui.PrimaryButton(c, locales.Save()).Clicked() {
 					a.saveIdentities()
 				}
 			})
@@ -215,7 +244,7 @@ func (a *App) saveIdentities() {
 			continue
 		}
 		if ad, err := parseToken(id.Email); err != nil || ad.Name != "" {
-			f.err = "“" + id.Email + "”不是邮件地址。"
+			f.err = locales.SettingsNotAnAddress(id.Email)
 			return
 		}
 		if seen[id.Email] {
@@ -231,7 +260,7 @@ func (a *App) saveIdentities() {
 		}
 	}
 	if err := a.accounts.Save(); err != nil {
-		f.err = "没能保存：" + err.Error()
+		f.err = locales.CouldNotSave(err.Error())
 		return
 	}
 	f.open = false
@@ -266,22 +295,22 @@ func (a *App) signatureDialog(c *ui.Context) {
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(560).Gap(12).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "签名").FontSize(20).FontWeight(600)
+				ui.Text(c, locales.SettingsSignature()).FontSize(20).FontWeight(600)
 				kit.Muted(c, f.label)
 			})
 			formatToolbar(c, f.doc, &f.bar, &f.body, nil)
 			richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{
-				Label: "签名", Placeholder: "姓名、职位、电话…",
+				Label: locales.SettingsSignature(), Placeholder: locales.SettingsSignatureHint(),
 				OnLinkCommand: func() { f.bar.openLink(f.doc) },
 			}).FillWidth().Height(180).Bind(&f.body)
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					f.open = false
 				}
-				if ui.PrimaryButton(c, "保存").Clicked() {
+				if ui.PrimaryButton(c, locales.Save()).Clicked() {
 					a.saveSignature()
 				}
 			})
@@ -302,16 +331,8 @@ func (a *App) saveSignature() {
 		}
 	}
 	if err := a.accounts.Save(); err != nil {
-		f.err = "没能保存：" + err.Error()
+		f.err = locales.CouldNotSave(err.Error())
 		return
 	}
 	f.open = false
-}
-
-// trayPlace names where Fumi keeps running with no window open.
-func trayPlace() string {
-	if runtime.GOOS == "darwin" {
-		return "菜单栏"
-	}
-	return "托盘"
 }

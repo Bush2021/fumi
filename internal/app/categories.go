@@ -9,18 +9,20 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // tabs are the inbox's, in the order shown.
 var tabs = []struct {
-	cat        store.Category
-	key, label string
-	words      string
+	cat   store.Category
+	key   string
+	label func() string
+	words string
 }{
-	{store.Important, "important", "重要", "important zhongyao"},
-	{store.Notifications, "notifications", "通知", "notifications tongzhi"},
-	{store.Newsletters, "newsletters", "订阅", "newsletters lists dingyue"},
-	{store.Other, "other", "其他", "other qita"},
+	{store.Important, "important", locales.CategoriesImportant, "primary important zhongyao"},
+	{store.Notifications, "notifications", locales.CategoriesNotifications, "notifications updates tongzhi"},
+	{store.Newsletters, "newsletters", locales.CategoriesNewsletters, "newsletters lists dingyue"},
+	{store.Other, "other", locales.CategoriesOther, "other qita"},
 }
 
 // categories are the tabs the user chose for senders.
@@ -37,7 +39,7 @@ func (a *App) categories() map[string]store.Category {
 }
 
 // inboxUnread counts the unread threads an inbox's badge shows: those of
-// its 重要 tab, or every one when one is set and it has no tabs.
+// its Important tab, or every one when one is set and it has no tabs.
 func inboxUnread(st *store.Store, account string, inbox int64, categories map[string]store.Category, one bool) int {
 	threads, err := st.InboxThreads(account, inbox, true)
 	if err != nil {
@@ -62,7 +64,7 @@ func (a *App) tabBar(c *ui.Context) {
 	labels := make([]string, len(tabs))
 	chosen := 0
 	for i, t := range tabs {
-		labels[i] = t.label
+		labels[i] = t.label()
 		if n := l.unread[t.cat]; n > 0 {
 			labels[i] += " " + strconv.Itoa(n)
 		}
@@ -113,7 +115,7 @@ func (a *App) recategorize(threads []int64, cat store.Category) {
 	if a.settings.Categories == nil {
 		a.settings.Categories = map[string]string{}
 	}
-	label := ""
+	label := func() string { return "" }
 	for _, t := range tabs {
 		if t.cat == cat {
 			for _, f := range from {
@@ -130,11 +132,9 @@ func (a *App) recategorize(threads []int64, cat store.Category) {
 		}
 	}
 	a.advance(leaving)
-	who := from[0]
-	if len(from) > 1 {
-		who = strconv.Itoa(len(from)) + " 个发件人"
-	}
-	a.toasts = append(a.toasts, ui.Toast{ID: "category", Title: who + " 的邮件以后都放在「" + label + "」"})
+	a.toasts = append(a.toasts, func() ui.Toast {
+		return ui.Toast{ID: "category", Title: locales.CategoriesMoved(len(from), from[0], label())}
+	})
 	a.reload()
 }
 
@@ -143,9 +143,9 @@ func (a *App) categoryMenu(m *ui.Menu, threads []int64, run *func()) {
 	if a.settings.OneInbox || !a.list.inbox || a.list.query != "" || len(a.senders(threads)) == 0 {
 		return
 	}
-	m.Submenu("归类到", func(m *ui.Menu) {
+	m.Submenu(locales.CategoriesMoveTo(), func(m *ui.Menu) {
 		for _, t := range tabs {
-			if m.Item(t.label).Disabled(t.cat == a.list.tab).Chosen() {
+			if m.Item(t.label()).Disabled(t.cat == a.list.tab).Chosen() {
 				cat := t.cat
 				*run = func() { a.recategorize(threads, cat) }
 			}

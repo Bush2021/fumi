@@ -306,7 +306,7 @@ func TestScheduleText(t *testing.T) {
 	}{
 		{time.Date(2026, 11, 18, 23, 30, 0, 0, time.Local), "今天 23:30"},
 		{time.Date(2026, 11, 19, 8, 0, 0, 0, time.Local), "明天 08:00"},
-		{time.Date(2026, 11, 23, 8, 0, 0, 0, time.Local), "11月23日 周一 08:00"},
+		{time.Date(2026, 11, 23, 8, 0, 0, 0, time.Local), "11月23日周一 08:00"},
 		{time.Date(2027, 1, 4, 8, 0, 0, 0, time.Local), "2027年1月4日 08:00"},
 	} {
 		if got := scheduleText(c.at, now); got != c.want {

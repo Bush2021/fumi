@@ -11,6 +11,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // blocking is the question blocking a sender asks.
@@ -46,12 +47,12 @@ func (a *App) blockMenu(m *ui.Menu, msg store.Message) {
 	m.Separator()
 	who := msg.From.Label()
 	if a.blocked(addr) {
-		if m.Item("取消屏蔽 " + who).Chosen() {
+		if m.Item(locales.BlockUnblockSender(who)).Chosen() {
 			a.unblock(addr)
 		}
 		return
 	}
-	if m.Item("屏蔽 " + who + "…").Chosen() {
+	if m.Item(locales.BlockSender(who)).Chosen() {
 		a.blockQ = blocking{open: true, addr: addr, name: who}
 	}
 }
@@ -61,7 +62,7 @@ func (a *App) blockDialog(c *ui.Context) {
 	if !f.open {
 		return
 	}
-	switch ui.AlertDialog(c, &f.open, "屏蔽 "+f.name+"？", "来自 "+f.addr+" 的邮件会移到垃圾邮件，已有的也一起移过去。可以在设置里取消屏蔽。", "取消", "屏蔽") {
+	switch ui.AlertDialog(c, &f.open, locales.BlockTitle(f.name), locales.BlockBody(f.addr), locales.Cancel(), locales.BlockButton()) {
 	case 1:
 		addr := f.addr
 		*f = blocking{}
@@ -91,11 +92,11 @@ func (a *App) blockedSettings(c *ui.Context) {
 	if len(a.settings.Blocked) == 0 {
 		return
 	}
-	kit.Heading(c, "已屏蔽的发件人")
+	kit.Heading(c, locales.BlockListTitle())
 	kit.Panel(c, func() {
 		for _, addr := range a.settings.Blocked {
 			kit.SettingRow(c.Key(addr), addr, "", func() {
-				if kit.Button(c.Key("unblock"), "取消屏蔽").Clicked() {
+				if kit.Button(c.Key("unblock"), locales.BlockUnblock()).Clicked() {
 					a.unblock(addr)
 				}
 			})

@@ -10,12 +10,13 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // templateButton offers the templates to write from, and to keep what the
 // composer holds as one.
 func (a *App) templateButton(c *ui.Context, cm *composer) {
-	kit.IconButton(c, "templates", iconTemplate, "模板", "模板").Menu(func(m *ui.Menu) {
+	kit.IconButton(c, "templates", iconTemplate, locales.TemplatesTemplates(), locales.TemplatesTemplates()).Menu(func(m *ui.Menu) {
 		for _, tp := range a.templates.List {
 			if m.Item(tp.Name).Chosen() {
 				a.useTemplate(cm, tp)
@@ -24,7 +25,7 @@ func (a *App) templateButton(c *ui.Context, cm *composer) {
 		if len(a.templates.List) > 0 {
 			m.Separator()
 		}
-		if m.Item("存为模板…").Chosen() {
+		if m.Item(locales.TemplatesSaveAs()).Chosen() {
 			cm.templateName = strings.TrimSpace(cm.subject)
 			cm.naming = true
 		}
@@ -67,25 +68,25 @@ func (a *App) templateDialog(c *ui.Context, cm *composer) {
 	t := c.Theme()
 	ui.Modal(c, &cm.naming, func() {
 		ui.Column(c).Width(400).Gap(14).Children(func() {
-			ui.Text(c, "存为模板").FontSize(20).FontWeight(600)
-			ui.Field(c, "名称", func() {
-				ui.TextInput(c.Key("template-name"), &cm.templateName).AutoFocus().Label("名称")
+			ui.Text(c, locales.TemplatesSaveAsTitle()).FontSize(20).FontWeight(600)
+			ui.Field(c, locales.TemplatesName(), func() {
+				ui.TextInput(c.Key("template-name"), &cm.templateName).AutoFocus().Label(locales.TemplatesName())
 			})
 			name := strings.TrimSpace(cm.templateName)
 			exists := slices.ContainsFunc(a.templates.List, func(tp config.Template) bool { return tp.Name == name })
 			if exists {
-				kit.Muted(c, "会替换同名的模板。")
+				kit.Muted(c, locales.TemplatesReplaceNote())
 			}
 			if cm.templateErr != "" {
 				ui.Text(c, cm.templateErr).TextColor(t.Danger).Selectable()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					cm.naming = false
 				}
-				label := "保存"
+				label := locales.Save()
 				if exists {
-					label = "替换"
+					label = locales.TemplatesReplace()
 				}
 				if ui.PrimaryButton(c.Key("save-template"), label).Disabled(name == "").Clicked() {
 					a.saveTemplate(cm, name)
@@ -98,11 +99,11 @@ func (a *App) templateDialog(c *ui.Context, cm *composer) {
 func (a *App) saveTemplate(cm *composer, name string) {
 	a.templates.Put(config.Template{Name: name, Subject: strings.TrimSpace(cm.subject), HTML: templateHTML(cm)})
 	if err := a.templates.Save(); err != nil {
-		cm.templateErr = "没能保存：" + err.Error()
+		cm.templateErr = locales.CouldNotSave(err.Error())
 		return
 	}
 	cm.naming, cm.templateErr = false, ""
-	a.toasts = append(a.toasts, ui.Toast{Title: "已存为模板“" + name + "”", Type: "success"})
+	a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.TemplatesSaved(name), Type: "success"} })
 }
 
 // templateSettings lists the templates, to delete them.
@@ -110,7 +111,7 @@ func (a *App) templateSettings(c *ui.Context) {
 	if len(a.templates.List) == 0 {
 		return
 	}
-	kit.Heading(c, "模板")
+	kit.Heading(c, locales.TemplatesTemplates())
 	kit.Panel(c, func() {
 		for _, tp := range a.templates.List {
 			detail := tp.Subject
@@ -118,10 +119,10 @@ func (a *App) templateSettings(c *ui.Context) {
 				detail = ""
 			}
 			kit.SettingRow(c.Key(tp.Name), tp.Name, detail, func() {
-				if kit.Button(c.Key("delete"), "删除").Clicked() {
+				if kit.Button(c.Key("delete"), locales.Delete()).Clicked() {
 					a.templates.Remove(tp.Name)
 					if err := a.templates.Save(); err != nil {
-						a.notice = "没能保存：" + err.Error()
+						a.fail(func() string { return locales.CouldNotSave(err.Error()) })
 					}
 				}
 			})

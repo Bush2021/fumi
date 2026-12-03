@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/Bush2021/fumi/internal/calendar"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/oauth"
+	"github.com/Bush2021/fumi/locales"
 )
 
 const navCalendar = "calendar"
@@ -33,7 +33,7 @@ type calRunning struct {
 	cals   []caldav.Calendar
 }
 
-// calendarPage is the state of the 日历 page.
+// calendarPage is the state of the Calendar page.
 type calendarPage struct {
 	mode     int       // 0 the week, 1 the month
 	day      time.Time // a day the page shows, at midnight
@@ -135,7 +135,7 @@ func (a *App) foundCalDAV(id, url string) {
 		if a.accounts.List[i].ID == id && a.accounts.List[i].CalDAV == "" {
 			a.accounts.List[i].CalDAV = url
 			if err := a.accounts.Save(); err != nil {
-				a.notice = "账户没能保存：" + err.Error()
+				a.fail(func() string { return locales.CalendarAccountSaveFailed(err.Error()) })
 			}
 		}
 	}
@@ -240,14 +240,14 @@ func (a *App) calendarPage(c *ui.Context) {
 	list := a.occurrences(start, end)
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), kit.PageSide, 12).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
-			kit.Title(c, "日历")
+			kit.Title(c, locales.CalendarTitle())
 			ui.Box(c).Width(16)
-			if kit.Button(c.Key("today"), "今天").Clicked() {
+			if kit.Button(c.Key("today"), locales.CalendarToday()).Clicked() {
 				p.day, p.scrolled = midnight(now), false
 			}
-			prev, next := "上一周", "下一周"
+			prev, next := locales.CalendarPreviousWeek(), locales.CalendarNextWeek()
 			if p.mode == 1 {
-				prev, next = "上个月", "下个月"
+				prev, next = locales.CalendarPreviousMonth(), locales.CalendarNextMonth()
 			}
 			if kit.IconButton(c, "prev", iconChevronLeft, prev, "").Clicked() {
 				p.move(-1)
@@ -257,7 +257,7 @@ func (a *App) calendarPage(c *ui.Context) {
 			}
 			ui.Text(c, p.title(start)).FontSize(16).FontWeight(600)
 			ui.Spacer(c)
-			kit.Segmented(c, "mode", &p.mode, "周", "月")
+			kit.Segmented(c, "mode", &p.mode, locales.CalendarWeek(), locales.CalendarMonth())
 		})
 		ui.Row(c).Grow(1).Basis(0).Children(func() {
 			a.calendarSide(c)
@@ -284,17 +284,16 @@ func (p *calendarPage) move(by int) {
 // title names what the page shows: the month, or the days of the week.
 func (p *calendarPage) title(start time.Time) string {
 	if p.mode == 1 {
-		d := midnight(p.day)
-		return fmt.Sprintf("%d年%d月", d.Year(), d.Month())
+		return formatDate(midnight(p.day), "yMMMM")
 	}
 	last := start.AddDate(0, 0, 6)
 	switch {
 	case start.Year() != last.Year():
-		return fmt.Sprintf("%d年%d月%d日 – %d年%d月%d日", start.Year(), start.Month(), start.Day(), last.Year(), last.Month(), last.Day())
+		return locales.CalendarWeekTitleAcrossYears(start, last)
 	case start.Month() != last.Month():
-		return fmt.Sprintf("%d年%d月%d日 – %d月%d日", start.Year(), start.Month(), start.Day(), last.Month(), last.Day())
+		return locales.CalendarWeekTitleAcrossMonths(start, last)
 	}
-	return fmt.Sprintf("%d年%d月%d日 – %d日", start.Year(), start.Month(), start.Day(), last.Day())
+	return locales.CalendarWeekTitle(start, last)
 }
 
 // calendarSide holds the month to go to a day, and the calendars to show.
@@ -320,7 +319,7 @@ func (a *App) calendarSide(c *ui.Context) {
 						ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
 							name := cal.Name
 							if name == "" {
-								name = "日历"
+								name = locales.CalendarUnnamed()
 							}
 							kit.Checkbox(c.Key("show"), &on, name).Grow(1).OnClick(func() { a.showCalendar(key, on) })
 							ui.Box(c).Size(10, 10).Radius(5).Background(color)
@@ -351,30 +350,30 @@ func (a *App) calendarStatus(c *ui.Context, acc config.Account, r *calRunning, t
 	switch {
 	case r.status.State == backend.Failed && acc.Kind == config.KindGmail &&
 		(errors.Is(err, caldav.ErrScope) || errors.Is(err, backend.ErrAuth) || errors.Is(err, oauth.ErrRevoked)):
-		text, signIn = "重新登录 Google 后才能读取日历。", true
+		text, signIn = locales.CalendarSignInGoogle(), true
 	case errors.Is(err, caldav.ErrDisabled):
-		text = "Fumi 的 Google Cloud 项目还没有启用 CalDAV API。"
+		text = locales.CalendarApiDisabled()
 	case errors.Is(err, caldav.ErrNoServer):
-		kit.Muted(c, "没有找到这个账户的日历服务器。").Selectable()
-		if kit.Button(c.Key("servers"), "服务器设置…").Clicked() {
+		kit.Muted(c, locales.CalendarNoServer()).Selectable()
+		if kit.Button(c.Key("servers"), locales.CalendarServerSettings()).Clicked() {
 			a.editServers(acc)
 		}
 		return
 	case r.status.State == backend.Failed:
 		text = errorText(err)
 	case r.status.State == backend.Offline:
-		text = "无法连接日历服务器。"
+		text = locales.CalendarOffline()
 	case err != nil:
-		text = "日历没能同步：" + errorText(err)
+		text = locales.CalendarSyncFailed(errorText(err))
 	case len(r.cals) == 0:
-		kit.Muted(c, "正在读取日历…")
+		kit.Muted(c, locales.CalendarLoading())
 		return
 	default:
 		return
 	}
 	ui.Text(c, text).FontSize(12).TextColor(t.Danger).Selectable()
 	if signIn {
-		if kit.Button(c.Key("sign-in"), "重新登录").Disabled(a.signing == acc.ID).Clicked() {
+		if kit.Button(c.Key("sign-in"), locales.SignInAgain()).Disabled(a.signing == acc.ID).Clicked() {
 			a.signIn(config.KindGmail, acc.ID)
 		}
 	}
@@ -398,7 +397,7 @@ func (a *App) weekView(c *ui.Context, start time.Time, list []shown, now time.Ti
 		ui.Row(c).PaddingStart(gutter).PaddingY(4).Children(func() {
 			for _, d := range days {
 				ui.Column(c.Key("head-" + d.Format("0102"))).Grow(1).Basis(0).AlignItems(ui.Center).Gap(2).Children(func() {
-					ui.Text(c, weekdays[d.Weekday()]).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, formatDate(d, "E")).FontSize(12).TextColor(t.TextMuted)
 					dayNumber(c, d, d.Equal(today), 28, 18)
 				})
 			}
@@ -431,7 +430,7 @@ func (a *App) weekView(c *ui.Context, start time.Time, list []shown, now time.Ti
 					for h := range 24 {
 						ui.Box(c.Key("hour-" + strconv.Itoa(h))).Height(hourHeight).Children(func() {
 							if h > 0 {
-								ui.Text(c, fmt.Sprintf("%02d:00", h)).FontSize(11).TextColor(t.TextMuted).Absolute().Top(-7).Right(8)
+								ui.Text(c, formatDate(time.Date(2000, 1, 1, h, 0, 0, 0, time.Local), "jm")).FontSize(11).TextColor(t.TextMuted).Absolute().Top(-7).Right(8)
 							}
 						})
 					}
@@ -588,18 +587,19 @@ func (a *App) eventDetails(c *ui.Context, b ui.Element, s shown, key string) {
 			ui.Column(c).Gap(6).PaddingStart(22).Children(func() {
 				when := span(s.Occurrence)
 				if s.Recurs {
-					when += "，重复"
+					when = locales.CalendarRepeats(when)
 				}
 				ui.Text(c, when).Selectable()
-				for _, f := range [][2]string{{"地点", s.Location}, {"组织者", s.Organizer}, {"日历", s.calendar}} {
-					if f[1] == "" {
-						continue
+				// The labels' column is as wide as the longest label.
+				ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).Gap(8).Children(func() {
+					for _, f := range [][2]string{{locales.CalendarLocation(), s.Location}, {locales.CalendarOrganizer(), s.Organizer}, {locales.CalendarCalendar(), s.calendar}} {
+						if f[1] == "" {
+							continue
+						}
+						ui.Text(c, f[0]).TextColor(t.TextMuted)
+						ui.Text(c, f[1]).Selectable()
 					}
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Text(c, f[0]).TextColor(t.TextMuted).Width(44)
-						ui.Text(c, f[1]).Selectable().Grow(1).Basis(0)
-					})
-				}
+				})
 			})
 			if d := strings.TrimSpace(s.Description); d != "" {
 				ui.Scroll(c.Key("description")).MaxHeight(220).Children(func() {
@@ -614,14 +614,12 @@ func summaryOf(e *calendar.Event) string {
 	if s := strings.TrimSpace(e.Summary); s != "" {
 		return s
 	}
-	return "（无标题）"
+	return locales.CalendarNoTitle()
 }
 
-func clock(t time.Time) string { return t.Local().Format("15:04") }
+func clock(t time.Time) string { return formatDate(t.Local(), "jm") }
 
-func dayName(t time.Time) string {
-	return fmt.Sprintf("%d月%d日 %s", t.Month(), t.Day(), weekdays[t.Weekday()])
-}
+func dayName(t time.Time) string { return formatDate(t, "MMMEd") }
 
 // span says when an occurrence is, as its details show it.
 func span(o calendar.Occurrence) string {
@@ -635,14 +633,16 @@ func span(o calendar.Occurrence) string {
 	}
 	if midnight(s).Equal(midnight(e)) || !e.After(s) {
 		if !e.After(s) {
-			return dayName(s) + " " + clock(s)
+			return formatDate(s, "MMMEdjm")
 		}
-		return dayName(s) + " " + clock(s) + " – " + clock(e)
+		return formatDate(s, "MMMEdjm") + " – " + clock(e)
 	}
-	return dayName(s) + " " + clock(s) + " – " + dayName(e) + " " + clock(e)
+	return formatDate(s, "MMMEdjm") + " – " + formatDate(e, "MMMEdjm")
 }
 
-func eventLabel(s shown) string { return summaryOf(s.Event) + "，" + span(s.Occurrence) }
+func eventLabel(s shown) string {
+	return locales.CalendarEventLabel(summaryOf(s.Event), span(s.Occurrence))
+}
 
 // dayNumber is the day of the month, in the accent on today.
 func dayNumber(c *ui.Context, d time.Time, today bool, size, font float32) {
@@ -670,7 +670,7 @@ func (a *App) monthView(c *ui.Context, start time.Time, list []shown, now time.T
 	ui.Column(c).Grow(1).Basis(0).Children(func() {
 		ui.Row(c).PaddingY(4).Children(func() {
 			for i := range 7 {
-				ui.Text(c, weekdays[start.AddDate(0, 0, i).Weekday()]).FontSize(12).TextColor(t.TextMuted).Grow(1).Basis(0).TextAlign(ui.Center)
+				ui.Text(c, formatDate(start.AddDate(0, 0, i), "E")).FontSize(12).TextColor(t.TextMuted).Grow(1).Basis(0).TextAlign(ui.Center)
 			}
 		})
 		ui.Column(c).Grow(1).Basis(0).Children(func() {
@@ -733,7 +733,7 @@ func (a *App) monthDay(c *ui.Context, day time.Time, inMonth, today, firstColumn
 			if i == monthChips && len(on) > monthChips+1 {
 				more := ui.ButtonBase(c.Key("more")).PaddingX(6).Radius(4)
 				more.Children(func() {
-					ui.Text(c, fmt.Sprintf("还有 %d 项", len(on)-monthChips)).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, locales.CalendarMore(len(on)-monthChips)).FontSize(12).TextColor(t.TextMuted)
 				})
 				if more.Clicked() {
 					p.day, p.mode, p.scrolled = day, 0, false

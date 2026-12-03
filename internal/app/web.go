@@ -10,6 +10,8 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+
+	"github.com/Bush2021/fumi/locales"
 )
 
 // maxWebViews is how many HTML messages show at once. Each is a web view,
@@ -85,7 +87,7 @@ func (a *App) makeWebView() {
 		})
 		if err != nil {
 			log.Printf("web view: %v", err)
-			a.notice = "没法显示 HTML 邮件：" + err.Error()
+			a.fail(func() string { return locales.WebCannotShowHTML(err.Error()) })
 			return
 		}
 		s := &webSlot{view: v, seen: -10}

@@ -22,6 +22,7 @@ import (
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 const (
@@ -366,7 +367,7 @@ func (a *App) editDraft(m store.Message, thread int64) {
 		}
 		a.update(func() {
 			if err != nil {
-				a.notice = "草稿没能打开：" + errorText(err)
+				a.fail(func() string { return locales.DraftsCouldNotOpen(errorText(err)) })
 				return
 			}
 			if !slices.Contains(cm.onServers, m.Account) {

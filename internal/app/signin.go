@@ -18,6 +18,7 @@ import (
 	"github.com/Bush2021/fumi/internal/graph"
 	"github.com/Bush2021/fumi/internal/imapsync"
 	"github.com/Bush2021/fumi/internal/oauth"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // provider is the sign-in of an account kind, with the client the user
@@ -61,7 +62,7 @@ func kindName(kind string) string {
 func (a *App) newEngine(acc config.Account, r *running) backend.Engine {
 	status := func(s backend.Status) { a.update(func() { r.status = s }) }
 	refused := func(err error) {
-		a.update(func() { a.notice = "服务器没有接受这个改动：" + errorText(err) })
+		a.update(func() { a.fail(func() string { return locales.AccountChangeRefused(errorText(err)) }) })
 	}
 	metered := func() bool { return mygo.Network.Status().Metered }
 	switch acc.Kind {
@@ -128,7 +129,7 @@ func (a *App) signIn(kind, id string) {
 	f := &a.form
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	if id == "" {
-		f.busy, f.err, f.step, f.cancel = true, "", "在浏览器里登录…", cancel
+		f.busy, f.err, f.step, f.cancel = true, "", locales.SignInInBrowser(), cancel
 	} else {
 		a.signing = id
 	}
@@ -152,7 +153,7 @@ func (a *App) signIn(kind, id string) {
 					err = a.signedInAgain(id, prof.Email, p, tok)
 				}
 				if err != nil {
-					a.notice = "没能重新登录：" + signInError(err)
+					a.fail(func() string { return locales.SignInAgainFailed(signInError(err)) })
 				}
 				return
 			}
@@ -172,11 +173,11 @@ func (a *App) signIn(kind, id string) {
 func signInError(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
-		return "登录取消了。"
+		return locales.SignInCanceled()
 	case errors.Is(err, context.DeadlineExceeded):
-		return "等了 5 分钟，浏览器里的登录还没有完成。"
+		return locales.SignInTimedOut()
 	case errors.Is(err, oauth.ErrDenied):
-		return "登录被拒绝了：" + err.Error()
+		return locales.SignInDenied(err.Error())
 	}
 	return errorText(err)
 }
@@ -184,20 +185,20 @@ func signInError(err error) string {
 // addSignedIn keeps an account just signed in.
 func (a *App) addSignedIn(kind string, prof graph.Profile, p oauth.Provider, tok *oauth2.Token) error {
 	if prof.Email == "" {
-		return errors.New("没有拿到这个账户的邮箱地址。")
+		return errors.New(locales.SignInNoEmail())
 	}
 	if slices.ContainsFunc(a.accounts.List, func(acc config.Account) bool { return strings.EqualFold(acc.Email, prof.Email) && acc.Kind == kind }) {
-		return errors.New(prof.Email + " 已经添加过了。")
+		return errors.New(locales.SignInAlreadyAdded(prof.Email))
 	}
 	acc := a.accounts.Add(config.Account{Kind: kind, Name: prof.Name, Email: prof.Email, Username: prof.Email})
 	if err := a.saveToken(acc, p, tok); err != nil {
 		a.accounts.Remove(acc.ID)
-		return fmt.Errorf("登录凭据没能保存：%w", err)
+		return errors.New(locales.SignInTokenNotSaved(err.Error()))
 	}
 	if err := a.accounts.Save(); err != nil {
 		a.accounts.Remove(acc.ID)
 		a.secrets.Delete(acc.SecretKey())
-		return fmt.Errorf("账户没能保存：%w", err)
+		return errors.New(locales.AccountNotSaved(err.Error()))
 	}
 	a.startEngine(acc)
 	a.nav = ""
@@ -210,10 +211,10 @@ func (a *App) addSignedIn(kind string, prof graph.Profile, p oauth.Provider, tok
 func (a *App) signedInAgain(id, email string, p oauth.Provider, tok *oauth2.Token) error {
 	acc, ok := a.account(id)
 	if !ok {
-		return errors.New("这个账户已经移除了。")
+		return errors.New(locales.SignInAccountRemoved())
 	}
 	if !strings.EqualFold(email, acc.Email) {
-		return fmt.Errorf("登录的是 %s，不是 %s。", email, acc.Email)
+		return errors.New(locales.SignInWrongAccount(email, acc.Email))
 	}
 	if err := a.saveToken(acc, p, tok); err != nil {
 		return err

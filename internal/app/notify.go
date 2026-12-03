@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -11,9 +10,10 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
-// Notifications of new mail: only of the 重要 tab, only of mail that
+// Notifications of new mail: only of the Important tab, only of mail that
 // arrived in the last day, as a new account's first sync or a mailbox
 // synced again brings old mail in as new.
 const (
@@ -47,7 +47,7 @@ func (a *App) kickNotifier() {
 	}
 }
 
-// notify shows the arrivals of 重要, on the main thread.
+// notify shows the arrivals of Important, on the main thread.
 func (a *App) notify(arrived []store.Arrival) {
 	if a.settings.Quiet {
 		return
@@ -76,8 +76,8 @@ func (a *App) notify(arrived []store.Arrival) {
 		}
 		latest := important[0]
 		log.Printf("notify: %d messages", len(important))
-		a.showNotification(mygo.NotificationOptions{ID: notificationID(latest), Title: fmt.Sprintf("%d 封新邮件", len(important)),
-			Body: strings.Join(names, "、")})
+		a.showNotification(mygo.NotificationOptions{ID: notificationID(latest), Title: locales.NotifyNewMail(len(important)),
+			Body: strings.Join(names, locales.NotifyNameSeparator())})
 		return
 	}
 	for _, m := range important {
@@ -122,7 +122,7 @@ func (a *App) OpenNotification(id string) {
 	a.reveal(mailbox, thread)
 }
 
-// reveal shows a thread of an inbox in 重要, its row chosen and open.
+// reveal shows a thread of an inbox in Important, its row chosen and open.
 func (a *App) reveal(mailbox, thread int64) {
 	nav := "m" + strconv.FormatInt(mailbox, 10)
 	b, ok := a.mailbox(nav)

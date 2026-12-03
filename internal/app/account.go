@@ -17,11 +17,21 @@ import (
 	"github.com/Bush2021/fumi/internal/discover"
 	"github.com/Bush2021/fumi/internal/imapsync"
 	"github.com/Bush2021/fumi/internal/mailout"
+	"github.com/Bush2021/fumi/locales"
 )
 
-var securityNames = []string{"SSL/TLS", "STARTTLS", "不加密"}
+// securityNames are the choices of a server's encryption, as a form keeps
+// them; securityLabel names them for the user.
+var securityNames = []string{"SSL/TLS", "STARTTLS", "none"}
 
-var securities = map[string]config.Security{"SSL/TLS": config.TLS, "STARTTLS": config.StartTLS, "不加密": config.Plain}
+var securities = map[string]config.Security{"SSL/TLS": config.TLS, "STARTTLS": config.StartTLS, "none": config.Plain}
+
+func securityLabel(name string) string {
+	if securities[name] == config.Plain {
+		return locales.AccountNoEncryption()
+	}
+	return name
+}
 
 // protocol is what the fields of a server need to know of what it serves.
 type protocol struct {
@@ -75,7 +85,7 @@ func (f serverFields) server(p protocol) (config.Server, error) {
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || n < 1 || n > 65535 {
-		return s, errors.New(p.name + " 端口要填 1 到 65535 之间的数字。")
+		return s, errors.New(locales.AccountPortInvalid(p.name))
 	}
 	s.Port = n
 	return s, nil
@@ -89,12 +99,20 @@ func serverInputs(c *ui.Context, p protocol, f *serverFields, placeholder string
 		key = strings.ToLower(p.name) + "-"
 	}
 	ui.Row(c).Gap(8).Children(func() {
-		ui.Field(c, p.name+" 服务器", func() {
+		ui.Field(c, locales.AccountServer(p.name), func() {
 			ui.TextInput(c.Key(key+"host"), &f.host).Placeholder(placeholder).Disabled(busy)
 		}).Grow(1)
-		ui.Field(c, "端口", func() { ui.TextInput(c.Key(key+"port"), &f.port).Width(64).Disabled(busy) })
-		ui.Field(c, "加密", func() {
-			kit.Select(c.Key(key+"security"), &f.security, securityNames, func() { f.port = p.port(f.security) }).Width(120).Disabled(busy)
+		ui.Field(c, locales.AccountPort(), func() { ui.TextInput(c.Key(key+"port"), &f.port).Width(64).Disabled(busy) })
+		ui.Field(c, locales.AccountSecurity(), func() {
+			labels := make([]string, len(securityNames))
+			for i, name := range securityNames {
+				labels[i] = securityLabel(name)
+			}
+			label := securityLabel(f.security)
+			kit.Select(c.Key(key+"security"), &label, labels, func() {
+				f.security = securityNames[max(slices.Index(labels, label), 0)]
+				f.port = p.port(f.security)
+			}).Width(120).Disabled(busy)
 		})
 	})
 }
@@ -103,18 +121,18 @@ func serverInputs(c *ui.Context, p protocol, f *serverFields, placeholder string
 func testServers(ctx context.Context, imap, smtp config.Server, username, password string) error {
 	if err := imapsync.Test(ctx, imap, username, password); err != nil {
 		if errors.Is(err, backend.ErrAuth) {
-			return errors.New("IMAP 服务器拒绝了用户名或密码。有的邮箱要用专门的应用密码登录。")
+			return errors.New(locales.AccountImapAuthFailed())
 		}
-		return errors.New("连不上 " + discover.Label(imap) + "：" + errorText(err))
+		return errors.New(locales.AccountCantConnect(discover.Label(imap), errorText(err)))
 	}
 	if smtp.Host == "" {
 		return nil
 	}
 	if err := mailout.Test(ctx, smtp, username, password); err != nil {
 		if errors.Is(err, mailout.ErrAuth) {
-			return errors.New("SMTP 服务器拒绝了用户名或密码。")
+			return errors.New(locales.AccountSmtpAuthFailed())
 		}
-		return errors.New("连不上发信服务器 " + discover.Label(smtp) + "：" + errorText(err))
+		return errors.New(locales.AccountCantConnectSmtp(discover.Label(smtp), errorText(err)))
 	}
 	return nil
 }
@@ -141,11 +159,11 @@ func (a *App) accountDialog(c *ui.Context) {
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(440).Gap(16).Children(func() {
-			ui.Text(c, "添加账户").FontSize(20).FontWeight(600)
+			ui.Text(c, locales.AccountAdd()).FontSize(20).FontWeight(600)
 			ui.Row(c).Gap(8).Children(func() {
 				for _, k := range []struct{ kind, label, missing string }{
-					{config.KindGmail, "用 Google 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Google 客户端 ID。"},
-					{config.KindGraph, "用 Microsoft 登录", "先在设置的「Gmail 和 Microsoft 登录」里填写 Microsoft 客户端 ID。"},
+					{config.KindGmail, locales.AccountSignInGoogle(), locales.AccountNoClientID("Google")},
+					{config.KindGraph, locales.AccountSignInMicrosoft(), locales.AccountNoClientID("Microsoft")},
 				} {
 					btn := kit.Button(c.Key("signin-"+k.kind), k.label).Grow(1).Disabled(f.busy || !a.provider(k.kind).Configured())
 					if !a.provider(k.kind).Configured() {
@@ -157,21 +175,21 @@ func (a *App) accountDialog(c *ui.Context) {
 				}
 			})
 			ui.Column(c).Gap(12).Children(func() {
-				ui.Field(c, "邮箱地址", func() {
+				ui.Field(c, locales.AccountEmail(), func() {
 					ui.TextInput(c.Key("email"), &f.email).AutoFocus().Placeholder("you@example.com").Disabled(f.busy)
 				})
-				ui.Field(c, "密码", func() {
+				ui.Field(c, locales.AccountPassword(), func() {
 					ui.TextInput(c.Key("password"), &f.password).Password().Disabled(f.busy)
 				})
-				ui.Field(c, "你的名字", func() {
-					ui.TextInput(c.Key("name"), &f.name).Placeholder("发信时显示").Disabled(f.busy)
+				ui.Field(c, locales.AccountYourName(), func() {
+					ui.TextInput(c.Key("name"), &f.name).Placeholder(locales.AccountYourNameHint()).Disabled(f.busy)
 				})
-				ui.Collapsible(c, "服务器设置", &f.server, func() {
+				ui.Collapsible(c, locales.AccountServerSettings(), &f.server, func() {
 					ui.Column(c).Gap(12).Padding(8, 0, 0).Children(func() {
-						serverInputs(c, imapProtocol, &f.imap, "自动查找", f.busy)
-						serverInputs(c, smtpProtocol, &f.smtp, "自动查找", f.busy)
-						ui.Field(c, "用户名", func() {
-							ui.TextInput(c.Key("username"), &f.username).Placeholder("与邮箱地址相同").Disabled(f.busy)
+						serverInputs(c, imapProtocol, &f.imap, locales.AccountAutomatic(), f.busy)
+						serverInputs(c, smtpProtocol, &f.smtp, locales.AccountAutomatic(), f.busy)
+						ui.Field(c, locales.AccountUsername(), func() {
+							ui.TextInput(c.Key("username"), &f.username).Placeholder(locales.AccountUsernameHint()).Disabled(f.busy)
 						})
 					})
 				})
@@ -184,13 +202,13 @@ func (a *App) accountDialog(c *ui.Context) {
 					ui.Spinner(c)
 					ui.Text(c, f.step).TextColor(t.TextMuted).Grow(1)
 				}
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					if f.cancel != nil {
 						f.cancel()
 					}
 					f.open = false
 				}
-				add := ui.PrimaryButton(c, "添加").Disabled(f.busy || !strings.Contains(f.email, "@") || f.password == "")
+				add := ui.PrimaryButton(c, locales.AccountAddButton()).Disabled(f.busy || !strings.Contains(f.email, "@") || f.password == "")
 				if add.Clicked() || (c.Shortcut(0, ui.KeyEnter) && !f.busy && f.password != "") {
 					a.addAccount()
 				}
@@ -213,9 +231,9 @@ func (a *App) addAccount() {
 		f.err = err.Error()
 		return
 	}
-	f.busy, f.err, f.step = true, "", "正在登录"
+	f.busy, f.err, f.step = true, "", locales.AccountSigningIn()
 	if server.Host == "" {
-		f.step = "正在查找服务器"
+		f.step = locales.AccountFindingServer()
 	}
 	form := *f
 	go func() {
@@ -227,14 +245,14 @@ func (a *App) addAccount() {
 			if err != nil {
 				a.update(func() {
 					f.busy, f.server = false, true
-					f.err = "没有找到这个地址的 IMAP 服务器，请在“服务器设置”里填写。"
+					f.err = locales.AccountNoImapServer()
 				})
 				return
 			}
 			server = found
 			a.update(func() {
 				f.imap.set(server, imapProtocol)
-				f.step = "正在登录"
+				f.step = locales.AccountSigningIn()
 			})
 		}
 		username := strings.TrimSpace(form.username)
@@ -252,13 +270,13 @@ func (a *App) addAccount() {
 			acc := a.accounts.Add(config.Account{Name: strings.TrimSpace(form.name), Email: email, Username: username, IMAP: server, SMTP: smtp})
 			if err := a.secrets.Set(acc.SecretKey(), []byte(form.password)); err != nil {
 				a.accounts.Remove(acc.ID)
-				f.err = "密码没能保存：" + err.Error()
+				f.err = locales.AccountPasswordNotSaved(err.Error())
 				return
 			}
 			if err := a.accounts.Save(); err != nil {
 				a.accounts.Remove(acc.ID)
 				a.secrets.Delete(acc.SecretKey())
-				f.err = "账户没能保存：" + err.Error()
+				f.err = locales.AccountNotSaved(err.Error())
 				return
 			}
 			f.open = false
@@ -298,20 +316,20 @@ func (a *App) serverDialog(c *ui.Context) {
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(440).Gap(16).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "服务器设置").FontSize(20).FontWeight(600)
+				ui.Text(c, locales.AccountServerSettings()).FontSize(20).FontWeight(600)
 				kit.Muted(c, f.label)
 			})
 			ui.Column(c).Gap(12).Children(func() {
 				serverInputs(c, imapProtocol, &f.imap, "imap.example.com", f.busy)
-				serverInputs(c, smtpProtocol, &f.smtp, "自动查找", f.busy)
-				ui.Field(c, "日历服务器", func() {
-					ui.TextInput(c.Key("caldav"), &f.caldav).Placeholder("自动查找").Disabled(f.busy)
+				serverInputs(c, smtpProtocol, &f.smtp, locales.AccountAutomatic(), f.busy)
+				ui.Field(c, locales.AccountCalendarServer(), func() {
+					ui.TextInput(c.Key("caldav"), &f.caldav).Placeholder(locales.AccountAutomatic()).Disabled(f.busy)
 				})
-				ui.Field(c, "用户名", func() {
-					ui.TextInput(c.Key("username"), &f.username).Placeholder("与邮箱地址相同").Disabled(f.busy)
+				ui.Field(c, locales.AccountUsername(), func() {
+					ui.TextInput(c.Key("username"), &f.username).Placeholder(locales.AccountUsernameHint()).Disabled(f.busy)
 				})
-				ui.Field(c, "密码", func() {
-					ui.TextInput(c.Key("password"), &f.password).Password().Placeholder("不改就留空").Disabled(f.busy)
+				ui.Field(c, locales.AccountPassword(), func() {
+					ui.TextInput(c.Key("password"), &f.password).Password().Placeholder(locales.AccountPasswordUnchanged()).Disabled(f.busy)
 				})
 			})
 			if f.err != "" {
@@ -321,10 +339,10 @@ func (a *App) serverDialog(c *ui.Context) {
 				if f.busy {
 					ui.Spinner(c)
 				}
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					f.open = false
 				}
-				if ui.PrimaryButton(c, "保存").Disabled(f.busy || f.imap.blank()).Clicked() {
+				if ui.PrimaryButton(c, locales.Save()).Disabled(f.busy || f.imap.blank()).Clicked() {
 					a.saveServers()
 				}
 			})
@@ -352,7 +370,7 @@ func (a *App) saveServers() {
 	}
 	caldav := strings.TrimSpace(f.caldav)
 	if u, err := url.Parse(caldav); caldav != "" && (err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http")) {
-		f.err = "日历服务器要填完整的地址，例如 https://dav.example.com/。"
+		f.err = locales.AccountCalendarServerInvalid()
 		return
 	}
 	username := strings.TrimSpace(f.username)
@@ -369,7 +387,7 @@ func (a *App) saveServers() {
 		if pw == "" {
 			var b []byte
 			if b, err = a.secrets.Get(acc.SecretKey()); err != nil {
-				err = errors.New("没能读出保存的密码，请重新填写：" + err.Error())
+				err = errors.New(locales.AccountPasswordNotRead(err.Error()))
 			}
 			pw = string(b)
 		}
@@ -392,12 +410,12 @@ func (a *App) saveServers() {
 			a.accounts.List[i].CalDAV = caldav
 			if err := a.accounts.Save(); err != nil {
 				a.accounts.List[i] = old
-				f.err = "没能保存：" + err.Error()
+				f.err = locales.CouldNotSave(err.Error())
 				return
 			}
 			if password != "" {
 				if err := a.secrets.Set(acc.SecretKey(), []byte(password)); err != nil {
-					f.err = "密码没能保存：" + err.Error()
+					f.err = locales.AccountPasswordNotSaved(err.Error())
 					return
 				}
 			}
@@ -435,7 +453,7 @@ func (a *App) removeAccount(id string) {
 	}
 	a.accounts.Remove(id)
 	if err := a.accounts.Save(); err != nil {
-		a.notice = "账户没能移除：" + err.Error()
+		a.fail(func() string { return locales.AccountNotRemoved(err.Error()) })
 		return
 	}
 	if key != "" {

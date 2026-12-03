@@ -30,6 +30,7 @@ import (
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/oauth"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // App is the state of Fumi's window. Its fields belong to the main thread.
@@ -57,9 +58,16 @@ type App struct {
 	form    accountForm
 	typed   string    // what the search field holds
 	typedAt time.Time // when it last changed
-	notice  string    // an error no page shows, for a toast
-	toasts  []ui.Toast
+	// toasts are to show, each made in the language shown when it shows;
+	// shown are those showing, by ID, made again when the language changes.
+	toasts  []func() ui.Toast
+	shown   map[string]func() ui.Toast
+	toastN  int
 	closing []string // the IDs of toasts to close
+	lang    string   // the language the window last showed
+	// language is the one the user chose in Settings, "" for the system's;
+	// languageName is its name in the list.
+	language, languageName string
 	// replyNext is a reply asked for a thread not yet open.
 	replyNext pendingReply
 	starAt    time.Time // when * was typed, which A or N may follow
@@ -106,7 +114,7 @@ type App struct {
 	// revealing is the thread of a notification clicked before the
 	// mailboxes were read, as one that started Fumi.
 	revealing   *[2]int64
-	loginItem   *mygo.MenuItem // the tray's 开机启动
+	loginItem   *mygo.MenuItem // the tray's Open at login
 	openAtLogin bool
 	// The tray's icons, plain and dotted, and the one it shows, and the
 	// count on the taskbar button; tests set the functions to see them
@@ -224,6 +232,8 @@ func (a *App) OpenWindow() *mygo.Window {
 
 // Start starts the engines of the accounts and follows the cache.
 func (a *App) Start() {
+	watchRegion()
+	a.language = mygo.App.ChosenLocale()
 	a.store.OnChange(func(store.Change) {
 		a.changed()
 		a.kickNotifier()
@@ -431,11 +441,11 @@ func (a *App) openSettings() {
 func (a *App) navName(nav string) string {
 	switch nav {
 	case navUnified:
-		return "所有收件箱"
+		return locales.ViewAllInboxes()
 	case navCalendar:
-		return "日历"
+		return locales.ViewCalendar()
 	case navOutbox:
-		return "发件箱"
+		return locales.ViewOutbox()
 	}
 	if b, ok := a.mailbox(nav); ok {
 		return mailboxName(b)
@@ -489,15 +499,15 @@ func errorText(err error) string {
 	case err == nil:
 		return ""
 	case errors.Is(err, oauth.ErrRevoked):
-		return "登录已经失效，在设置里重新登录。"
+		return locales.AppSignInExpired()
 	case errors.Is(err, gmail.ErrNoExpunge):
-		return "Gmail 会在 30 天后自动删除「已删除」里的邮件，不能提前删除。"
+		return locales.AppGmailNoExpunge()
 	case errors.Is(err, backend.ErrAuth):
-		return "服务器拒绝了用户名或密码。"
+		return locales.AppAuthRejected()
 	case errors.Is(err, backend.ErrNoSMTP):
-		return "还不知道发信服务器：在设置里填写 SMTP 服务器。"
+		return locales.AppNoSMTP()
 	case errors.Is(err, context.DeadlineExceeded):
-		return "服务器没有回应。"
+		return locales.AppNoResponse()
 	}
 	return err.Error()
 }

@@ -62,7 +62,7 @@ func TestSnooze(t *testing.T) {
 	}
 	h.settle()
 	box, ok := h.snoozeBox("a")
-	if !ok || len(f.boxes) != 1 || f.boxes[0] != "create 0 稍后处理" {
+	if !ok || len(f.boxes) != 1 || f.boxes[0] != "create 0 Snoozed" {
 		t.Fatalf("box %v %q", ok, f.boxes)
 	}
 	if len(h.settings.Snoozed) != 1 || !slices.Equal(h.settings.Snoozed[0].MessageIDs, []string{"w1", "w3"}) {
@@ -72,7 +72,7 @@ func TestSnooze(t *testing.T) {
 		t.Errorf("the thread is still listed: %q", h.tt.Texts())
 	}
 	h.shot(t, "snoozed")
-	// The engine makes the moves: the copies arrive in 稍后处理.
+	// The engine makes the moves: the copies arrive in Snoozed.
 	ops, _ := h.store.DueOps("a", time.Now().Add(undoWindow))
 	var moved []store.Message
 	for _, op := range ops {
@@ -91,7 +91,7 @@ func TestSnooze(t *testing.T) {
 	h.choose("m" + itoa(box.ID))
 	h.settle()
 	if !h.tt.HasText("本周周报") {
-		t.Errorf("not in 稍后处理: %q", h.tt.Texts())
+		t.Errorf("not in Snoozed: %q", h.tt.Texts())
 	}
 	h.shot(t, "snooze-box")
 

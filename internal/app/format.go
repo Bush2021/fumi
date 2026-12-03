@@ -3,12 +3,38 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
+
+// region is the user's regional formats, once the app runs: dates are
+// written in the app's language the way the user set them, as a 24-hour
+// clock in English.
+var region atomic.Pointer[i18n.Region]
+
+// watchRegion keeps region current. Main thread only.
+func watchRegion() {
+	r := mygo.App.Region()
+	region.Store(&r)
+	mygo.App.OnRegionChanged(func(r mygo.Region) { region.Store(&r) })
+}
+
+// formatDate writes t's fields that skeleton names, as CLDR's "MMMd", in
+// the app's language and the user's formats.
+func formatDate(t time.Time, skeleton string) string {
+	loc := i18n.Locale()
+	if r := region.Load(); r != nil {
+		loc = r.FormatLocale(loc)
+	}
+	return i18n.FormatDate(loc, t, i18n.DateOptions{Skeleton: skeleton})
+}
 
 // shortDate is a message's date in a list: the time today, the day this
 // year, the full date before.
@@ -20,13 +46,13 @@ func shortDate(t, now time.Time) string {
 	y, m, d := now.Date()
 	switch {
 	case t.Year() == y && t.Month() == m && t.Day() == d:
-		return t.Format("15:04")
+		return formatDate(t, "jm")
 	case now.Sub(t) < 6*24*time.Hour && t.Before(now):
-		return [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}[t.Weekday()]
+		return formatDate(t, "E")
 	case t.Year() == y:
-		return fmt.Sprintf("%d月%d日", t.Month(), t.Day())
+		return formatDate(t, "MMMd")
 	}
-	return t.Format("2006/1/2")
+	return formatDate(t, "yMd")
 }
 
 // longDate is a message's date in the reader.
@@ -34,8 +60,7 @@ func longDate(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	t = t.Local()
-	return fmt.Sprintf("%d年%d月%d日 %s", t.Year(), t.Month(), t.Day(), t.Format("15:04"))
+	return formatDate(t.Local(), "yMMMdjm")
 }
 
 // readerDate is a message's date in the reader: the year only when it is
@@ -45,12 +70,11 @@ func readerDate(t, now time.Time) string {
 		return ""
 	}
 	t = t.Local()
-	hm := t.Format("15:04")
 	switch {
 	case t.Year() == now.Year() && t.YearDay() == now.YearDay():
-		return "今天 " + hm
+		return locales.FormatToday(formatDate(t, "jm"))
 	case t.Year() == now.Year():
-		return fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], hm)
+		return formatDate(t, "MMMEdjm")
 	}
 	return longDate(t)
 }
@@ -60,7 +84,7 @@ func senders(names []string) string {
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		if n == "" {
-			n = "我"
+			n = locales.Me()
 		} else if len(names) > 1 {
 			n = firstName(n)
 		}
@@ -120,7 +144,7 @@ func css(c ui.Color) string {
 func subject(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return "（无主题）"
+		return locales.NoSubject()
 	}
 	return s
 }

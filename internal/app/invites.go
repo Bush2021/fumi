@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"fmt"
 	"html"
 	"log"
 	"os"
@@ -19,25 +18,38 @@ import (
 	"github.com/Bush2021/fumi/internal/invite"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
-// answers say an answer to an invitation: as a button, in the subject of
-// the reply, and in its text.
-var answers = []struct {
-	status, button, subject, done string
-}{
-	{invite.Accepted, "接受", "已接受：", "已接受"},
-	{invite.Tentative, "暂定", "暂定：", "暂定参加"},
-	{invite.Declined, "拒绝", "已拒绝：", "已拒绝"},
+// answerText says an answer to an invitation: as a button, in the subject
+// and text of the reply, as an attendee's on a reply, and as the user's
+// own, sent or still in the outbox.
+type answerText struct {
+	status  string
+	button  func() string
+	subject func(summary string) string
+	text    func(name, summary string) string
+	theirs  func(name string) string
+	yours   func() string
+	waiting func() string
 }
 
-func answerOf(status string) (string, string, string) {
+var answers = []answerText{
+	{invite.Accepted, locales.InvitesAccept, locales.InvitesAcceptedSubject, locales.InvitesAcceptedText,
+		locales.InvitesTheyAccepted, locales.InvitesYouAccepted, locales.InvitesYouAcceptedWaiting},
+	{invite.Tentative, locales.InvitesTentative, locales.InvitesTentativeSubject, locales.InvitesTentativeText,
+		locales.InvitesTheyTentative, locales.InvitesYouTentative, locales.InvitesYouTentativeWaiting},
+	{invite.Declined, locales.InvitesDecline, locales.InvitesDeclinedSubject, locales.InvitesDeclinedText,
+		locales.InvitesTheyDeclined, locales.InvitesYouDeclined, locales.InvitesYouDeclinedWaiting},
+}
+
+func answerOf(status string) (answerText, bool) {
 	for _, a := range answers {
 		if a.status == status {
-			return a.button, a.subject, a.done
+			return a, true
 		}
 	}
-	return "", "", ""
+	return answerText{}, false
 }
 
 // invitation returns the event a message carries, parsed once.
@@ -72,39 +84,42 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 			ui.Icon(c, iconCalendar).Size(18, 18).TextColor(t.Accent)
 			summary := inv.Summary
 			if summary == "" {
-				summary = "（无标题的日程）"
+				summary = locales.InvitesNoTitle()
 			}
 			title := ui.Text(c, summary).FontWeight(600).Grow(1).MinWidth(0).Selectable()
 			if inv.Cancelled {
 				title.TextColor(t.TextMuted).Strikethrough()
-				ui.Badge(c, "已取消")
+				ui.Badge(c, locales.InvitesCancelled())
 			}
 		})
 		when := eventTime(inv, time.Now())
 		if inv.Recurs {
-			when += " · 重复"
+			when = locales.InvitesRepeats(when)
 		}
 		ui.Text(c, when).Selectable()
 		if inv.Location != "" {
 			kit.Muted(c, inv.Location).Selectable()
 		}
 		people := ""
-		if inv.Organizer.Addr != "" {
-			people = "组织者 " + personName(inv.Organizer)
+		n := len(inv.Attendees)
+		if inv.Method == invite.Reply {
+			n = 0
 		}
-		if n := len(inv.Attendees); n > 0 && inv.Method != invite.Reply {
-			if people != "" {
-				people += " · "
-			}
-			people += fmt.Sprintf("%d 位参加者", n)
+		switch {
+		case inv.Organizer.Addr != "" && n > 0:
+			people = locales.InvitesOrganizerAndGuests(personName(inv.Organizer), n)
+		case inv.Organizer.Addr != "":
+			people = locales.InvitesOrganizer(personName(inv.Organizer))
+		case n > 0:
+			people = locales.InvitesGuests(n)
 		}
 		if people != "" {
 			kit.Muted(c, people)
 		}
 		if inv.Method == invite.Reply && len(inv.Attendees) > 0 {
 			who := inv.Attendees[0]
-			if _, _, done := answerOf(who.Status); done != "" {
-				ui.Text(c, personName(who)+" "+done).FontWeight(600)
+			if ans, ok := answerOf(who.Status); ok {
+				ui.Text(c, ans.theirs(personName(who))).FontWeight(600)
 			}
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
@@ -113,27 +128,27 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 				for _, ans := range answers {
 					var btn ui.Element
 					if answered == ans.status {
-						btn = ui.PrimaryButton(c.Key("answer-"+ans.status), ans.button)
+						btn = ui.PrimaryButton(c.Key("answer-"+ans.status), ans.button())
 					} else {
-						btn = kit.Button(c.Key("answer-"+ans.status), ans.button)
+						btn = kit.Button(c.Key("answer-"+ans.status), ans.button())
 					}
 					if btn.Clicked() && answered != ans.status {
 						a.answer(m, inv, acc, ans.status)
 					}
 				}
-				if _, _, done := answerOf(answered); done != "" {
+				if ans, ok := answerOf(answered); ok {
 					// The answer shows at once; until the reply leaves, the
 					// card says it has not.
 					waiting := slices.ContainsFunc(a.outgoing, func(it mailout.Item) bool { return it.Answers == m.ID && !it.Sent })
 					if waiting {
-						kit.Muted(c, "你"+done+"，回复还在发件箱里")
+						kit.Muted(c, ans.waiting())
 					} else {
-						kit.Muted(c, "你"+done)
+						kit.Muted(c, ans.yours())
 					}
 				}
 			}
 			ui.Spacer(c)
-			if kit.Button(c.Key("export"), "导出 .ics…").Clicked() {
+			if kit.Button(c.Key("export"), locales.InvitesExport()).Clicked() {
 				a.exportEvent(inv, b.Calendar)
 			}
 		})
@@ -172,21 +187,21 @@ func (a *App) answered(inv *invite.Invite, acc config.Account) string {
 
 // answer sends the organizer the account's answer to an invitation.
 func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, status string) {
-	_, subject, done := answerOf(status)
+	ans, _ := answerOf(status)
 	id, att, _ := invitee(inv, acc)
 	me := invite.Person{Name: cmp.Or(id.Name, att.Name), Addr: id.Email}
 	name := cmp.Or(me.Name, id.Email)
 	reply, err := inv.Reply(me, status, time.Now())
 	if err != nil {
-		a.notice = "回复没能生成：" + err.Error()
+		a.fail(func() string { return locales.InvitesReplyFailed(err.Error()) })
 		return
 	}
 	refs := append(store.MessageIDs(m.References), m.MessageID)
 	msg := mailout.Message{
 		From:     &mail.Address{Name: id.Name, Address: id.Email},
 		To:       []*mail.Address{{Name: inv.Organizer.Name, Address: inv.Organizer.Addr}},
-		Subject:  subject + inv.Summary,
-		Text:     name + " " + done + "：" + inv.Summary,
+		Subject:  ans.subject(inv.Summary),
+		Text:     ans.text(name, inv.Summary),
 		Calendar: reply, CalendarMethod: invite.Reply,
 		InReplyTo: m.MessageID, References: refs,
 	}
@@ -201,7 +216,7 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	a.saveSettings()
 	a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(_ mailout.Item, err error) {
 		if err != nil {
-			a.notice = "邮件没能放进发件箱：" + err.Error()
+			a.fail(func() string { return locales.InvitesQueueFailed(err.Error()) })
 		}
 	})
 }
@@ -220,7 +235,7 @@ func (a *App) exportEvent(inv *invite.Invite, data string) {
 	}
 	parent := a.win
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: "导出日程", DefaultPath: name + ".ics",
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: locales.InvitesExportTitle(), DefaultPath: name + ".ics",
 			Filters: []mygo.FileFilter{{Name: "iCalendar", Extensions: []string{"ics"}}}})
 		if err != nil || path == "" {
 			return
@@ -228,10 +243,10 @@ func (a *App) exportEvent(inv *invite.Invite, data string) {
 		err = os.WriteFile(path, []byte(data), 0o600)
 		a.update(func() {
 			if err != nil {
-				a.notice = "日程没能导出：" + err.Error()
+				a.fail(func() string { return locales.InvitesExportFailed(err.Error()) })
 				return
 			}
-			a.toasts = append(a.toasts, ui.Toast{ID: "export", Title: "日程已导出", Type: "success"})
+			a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{ID: "export", Title: locales.InvitesExported(), Type: "success"} })
 		})
 	}()
 }
@@ -243,31 +258,28 @@ func personName(p invite.Person) string {
 	return p.Addr
 }
 
-var weekdays = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-
 // eventTime says when an event is, in the local time.
 func eventTime(inv *invite.Invite, now time.Time) string {
-	day := func(t time.Time) string {
-		s := fmt.Sprintf("%d月%d日 %s", t.Month(), t.Day(), weekdays[t.Weekday()])
+	day := func(t time.Time, skeleton string) string {
 		if t.Year() != now.Year() {
-			s = fmt.Sprintf("%d年", t.Year()) + s
+			skeleton = "y" + skeleton
 		}
-		return s
+		return formatDate(t, skeleton)
 	}
 	if inv.AllDay {
 		last := inv.End.AddDate(0, 0, -1)
 		if !last.After(inv.Start) {
-			return day(inv.Start) + " · 全天"
+			return locales.InvitesAllDay(day(inv.Start, "MMMEd"))
 		}
-		return day(inv.Start) + " – " + day(last) + " · 全天"
+		return locales.InvitesAllDaySpan(day(inv.Start, "MMMEd"), day(last, "MMMEd"))
 	}
 	s := inv.Start.Local()
 	if !inv.End.After(inv.Start) {
-		return day(s) + " " + s.Format("15:04")
+		return day(s, "MMMEdjm")
 	}
 	e := inv.End.Local()
-	if day(s) == day(e) {
-		return day(s) + " " + s.Format("15:04") + " – " + e.Format("15:04")
+	if midnight(s).Equal(midnight(e)) {
+		return day(s, "MMMEdjm") + " – " + formatDate(e, "jm")
 	}
-	return day(s) + " " + s.Format("15:04") + " – " + day(e) + " " + e.Format("15:04")
+	return day(s, "MMMEdjm") + " – " + day(e, "MMMEdjm")
 }

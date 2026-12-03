@@ -1,0 +1,1237 @@
+{
+  "@@locale": "en",
+  "cancel": "Cancel",
+  "save": "Save",
+  "ok": "OK",
+  "delete": "Delete",
+  "remove": "Remove",
+  "archive": "Archive",
+  "markRead": "Mark as read",
+  "markUnread": "Mark as unread",
+  "star": "Star",
+  "unstar": "Remove star",
+  "reportSpam": "Report spam",
+  "notSpam": "Not spam",
+  "snooze": "Snooze",
+  "moveTo": "Move to",
+  "reply": "Reply",
+  "replyAll": "Reply all",
+  "forward": "Forward",
+  "undo": "Undo",
+  "compose": "Compose",
+  "loading": "Loading",
+  "noSubject": "(no subject)",
+  "date": "Date",
+  "time": "Time",
+  "pickDateTime": "Pick date & time…",
+  "signInAgain": "Sign in again",
+  "me": "me",
+  "from": "From",
+  "to": "To",
+  "cc": "Cc",
+  "bcc": "Bcc",
+  "subject": "Subject",
+  "couldNotSave": "Couldn't save: {err}",
+  "@me": {
+    "description": "Stands for the user among the senders of a thread in the list."
+  },
+  "accountAdd": "Add account",
+  "@accountAdd": {
+    "description": "The title of the add-account dialog, and the row in Settings that opens it."
+  },
+  "accountAddButton": "Add",
+  "@accountAddButton": {
+    "description": "The button that adds the account in the add-account dialog."
+  },
+  "accountSignInGoogle": "Sign in with Google",
+  "accountSignInMicrosoft": "Sign in with Microsoft",
+  "accountNoClientID": "First enter a {provider} client ID in Settings, under “Gmail and Microsoft sign-in”.",
+  "@accountNoClientID": {
+    "description": "Why the Sign in with Google or Microsoft button is disabled.",
+    "placeholders": {
+      "provider": {
+        "type": "String",
+        "example": "Google"
+      }
+    }
+  },
+  "accountEmail": "Email address",
+  "accountPassword": "Password",
+  "accountYourName": "Your name",
+  "accountYourNameHint": "Shown on mail you send",
+  "accountServerSettings": "Server settings",
+  "accountServer": "{protocol} server",
+  "@accountServer": {
+    "placeholders": {
+      "protocol": {
+        "type": "String",
+        "example": "IMAP"
+      }
+    }
+  },
+  "accountPort": "Port",
+  "accountSecurity": "Security",
+  "@accountSecurity": {
+    "description": "The field of a server's connection security: SSL/TLS, STARTTLS or none."
+  },
+  "accountNoEncryption": "None",
+  "@accountNoEncryption": {
+    "description": "The choice of no encryption in a server's Security field."
+  },
+  "accountAutomatic": "Automatic",
+  "@accountAutomatic": {
+    "description": "The placeholder of a server field left blank, which Fumi then finds by itself."
+  },
+  "accountUsername": "Username",
+  "accountUsernameHint": "Same as email address",
+  "accountCalendarServer": "Calendar server",
+  "accountPasswordUnchanged": "Leave blank to keep the current one",
+  "@accountPasswordUnchanged": {
+    "description": "The placeholder of the password field in server settings."
+  },
+  "accountPortInvalid": "{protocol} port must be a number from 1 to 65535.",
+  "@accountPortInvalid": {
+    "placeholders": {
+      "protocol": {
+        "type": "String",
+        "example": "IMAP"
+      }
+    }
+  },
+  "accountImapAuthFailed": "The IMAP server didn't accept the username or password. Some providers require an app password.",
+  "accountSmtpAuthFailed": "The SMTP server didn't accept the username or password.",
+  "accountCantConnect": "Couldn't connect to {server}: {err}",
+  "@accountCantConnect": {
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "imap.example.com:993"
+      },
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "accountCantConnectSmtp": "Couldn't connect to the outgoing mail server {server}: {err}",
+  "@accountCantConnectSmtp": {
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "smtp.example.com:465"
+      },
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "accountSigningIn": "Signing in…",
+  "accountFindingServer": "Finding server…",
+  "accountNoImapServer": "Couldn't find an IMAP server for this address. Enter one under “Server settings”.",
+  "accountPasswordNotSaved": "Couldn't save the password: {err}",
+  "accountNotSaved": "Couldn't save the account: {err}",
+  "accountCalendarServerInvalid": "Enter the calendar server's full address, like https://dav.example.com/.",
+  "accountPasswordNotRead": "Couldn't read the saved password. Enter it again: {err}",
+  "accountNotRemoved": "Couldn't remove the account: {err}",
+  "accountChangeRefused": "The server didn't accept this change: {err}",
+  "@accountChangeRefused": {
+    "description": "A notice when the server refuses an action on mail, such as a move or a flag."
+  },
+  "signInInBrowser": "Signing in with your browser…",
+  "signInAgainFailed": "Couldn't sign in again: {err}",
+  "signInCanceled": "Sign-in canceled.",
+  "signInTimedOut": "Sign-in in the browser didn't finish within 5 minutes.",
+  "signInDenied": "Sign-in was declined: {err}",
+  "signInNoEmail": "Couldn't get this account's email address.",
+  "signInAlreadyAdded": "{email} has already been added.",
+  "signInTokenNotSaved": "Couldn't save the sign-in: {err}",
+  "signInAccountRemoved": "This account has been removed.",
+  "signInWrongAccount": "You signed in as {email}, not {account}.",
+  "@signInWrongAccount": {
+    "description": "When signing in again with a different account than the one that needs it.",
+    "placeholders": {
+      "email": {
+        "type": "String",
+        "example": "lin@example.com"
+      },
+      "account": {
+        "type": "String",
+        "example": "mio@example.com"
+      }
+    }
+  },
+  "clientsTitle": "Gmail and Microsoft sign-in",
+  "clientsGoogleID": "Google client ID",
+  "clientsGoogleIDNote": "An OAuth client of type “Desktop app” in Google Cloud.",
+  "clientsGoogleSecret": "Google client secret",
+  "clientsMicrosoftID": "Microsoft client ID",
+  "clientsMicrosoftIDNote": "The “Application (client) ID” of the app you registered in Microsoft Entra.",
+  "clientsNote": "Changes here don't affect accounts that are already signed in.",
+  "settingsTitle": "Settings",
+  "settingsBack": "Back",
+  "@settingsBack": {
+    "description": "The accessible label of the link back from Settings."
+  },
+  "settingsTheme": "Theme",
+  "settingsThemeSystem": "System",
+  "settingsThemeLight": "Light",
+  "settingsThemeDark": "Dark",
+  "settingsInboxTabs": "Inbox categories",
+  "settingsInboxTabsNote": "Splits the inbox into four tabs: Primary, Updates, Newsletters and Other.",
+  "settingsNotify": "New mail notifications",
+  "settingsNotifyNote": "Only for new mail in Primary.",
+  "settingsRemoteImages": "Show remote images automatically",
+  "settingsRemoteImagesNote": "Images load from the sender's server, which lets the sender know you opened the message.",
+  "settingsUndoSend": "Undo send period",
+  "settingsUndoSendSeconds": "{count, plural, one {# second} other {# seconds}}",
+  "@settingsUndoSendSeconds": {
+    "description": "A choice of the undo send period.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "10"
+      }
+    }
+  },
+  "settingsOpenAtLogin": "Open at login",
+  "@settingsOpenAtLogin": {
+    "description": "The switch in Settings and the checkbox in the tray menu."
+  },
+  "settingsOpenAtLoginNoteTray": "Starts in the system tray without opening a window.",
+  "@settingsOpenAtLoginNoteTray": {
+    "description": "Under Open at login, on Windows and Linux."
+  },
+  "settingsOpenAtLoginNoteMenuBar": "Starts in the menu bar without opening a window.",
+  "@settingsOpenAtLoginNoteMenuBar": {
+    "description": "Under Open at login, on macOS."
+  },
+  "settingsAccounts": "Accounts",
+  "settingsNoSmtp": "No outgoing mail server yet",
+  "@settingsNoSmtp": {
+    "description": "After the incoming server under an account in Settings."
+  },
+  "settingsAccountColor": "Account color",
+  "settingsAccountColorTip": "Marks this account's mail in All Inboxes",
+  "settingsIdentitiesButton": "Send mail as…",
+  "@settingsIdentitiesButton": {
+    "description": "Opens the dialog of an account's sender name and aliases."
+  },
+  "settingsIdentitiesTitle": "Send mail as",
+  "@settingsIdentitiesTitle": {
+    "description": "The title of the dialog of an account's sender name and aliases."
+  },
+  "settingsSignatureButton": "Signature…",
+  "settingsServersButton": "Server settings…",
+  "settingsAddAccountButton": "Add…",
+  "@settingsAddAccountButton": {
+    "description": "The button of the Add account row in Settings."
+  },
+  "settingsDisplayName": "Display name",
+  "settingsDisplayNameHint": "The name recipients see",
+  "settingsAliases": "Aliases",
+  "settingsAliasesNote": "Set them up with your mail provider first, such as in Gmail's “Send mail as”.",
+  "settingsAliasName": "Name",
+  "@settingsAliasName": {
+    "description": "The placeholder of an alias's name."
+  },
+  "settingsAliasNameLabel": "Alias name",
+  "settingsAliasAddress": "Address",
+  "@settingsAliasAddress": {
+    "description": "The placeholder of an alias's address."
+  },
+  "settingsAliasAddressLabel": "Alias address",
+  "settingsRemoveAlias": "Remove alias",
+  "settingsAddAlias": "Add alias",
+  "settingsNotAnAddress": "“{address}” isn't an email address.",
+  "settingsSignature": "Signature",
+  "settingsSignatureHint": "Name, title, phone…",
+  "blockSender": "Block {name}…",
+  "@blockSender": {
+    "description": "An item of a message's menu.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Lin"
+      }
+    }
+  },
+  "blockUnblockSender": "Unblock {name}",
+  "@blockUnblockSender": {
+    "description": "An item of a message's menu.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Lin"
+      }
+    }
+  },
+  "blockTitle": "Block {name}?",
+  "@blockTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Lin"
+      }
+    }
+  },
+  "blockBody": "Messages from {address} will be moved to Spam, including the ones you already have. You can unblock them in Settings.",
+  "@blockBody": {
+    "placeholders": {
+      "address": {
+        "type": "String",
+        "example": "lin@example.com"
+      }
+    }
+  },
+  "blockButton": "Block",
+  "blockListTitle": "Blocked senders",
+  "blockUnblock": "Unblock",
+  "trayOpen": "Open Fumi",
+  "trayQuit": "Quit",
+  "trayOpenAtLoginFailed": "Couldn't change Open at login: {err}",
+  "startupFailed": "Fumi couldn't start",
+  "@startupFailed": {
+    "description": "The title of the error dialog when Fumi fails to start."
+  },
+  "oauthSignedIn": "Signed in",
+  "@oauthSignedIn": {
+    "description": "The title of the browser page after signing in."
+  },
+  "oauthSignedInBody": "You can close this page and go back to Fumi.",
+  "oauthNotSignedIn": "Not signed in",
+  "@oauthNotSignedIn": {
+    "description": "The title of the browser page after a declined sign-in."
+  },
+  "oauthNotSignedInBody": "You can close this page and try again in Fumi.",
+  "actionsFailed": "Action failed: {err}",
+  "actionsUndoFailed": "Couldn't undo: {err}",
+  "actionsUndoTooLate": "The change already reached the server and can't be undone.",
+  "actionsMarkAllReadFailed": "Couldn't mark all as read: {err}",
+  "actionsArchived": "{count, plural, one {Conversation archived.} other {# conversations archived.}}",
+  "@actionsArchived": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "actionsDeleted": "{count, plural, one {Conversation moved to Trash.} other {# conversations moved to Trash.}}",
+  "@actionsDeleted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "actionsMarkedSpam": "{count, plural, one {Conversation marked as spam.} other {# conversations marked as spam.}}",
+  "@actionsMarkedSpam": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "actionsNotSpam": "{count, plural, one {Conversation moved to Inbox.} other {# conversations moved to Inbox.}}",
+  "@actionsNotSpam": {
+    "description": "After Not spam moves conversations back to the inbox.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "actionsSnoozed": "{count, plural, one {Conversation snoozed until {when}.} other {# conversations snoozed until {when}.}}",
+  "@actionsSnoozed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "when": {
+        "example": "Tomorrow 08:00"
+      }
+    }
+  },
+  "actionsMoved": "{count, plural, one {Conversation moved to {folder}.} other {# conversations moved to {folder}.}}",
+  "@actionsMoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "folder": {
+        "example": "Work"
+      }
+    }
+  },
+  "actionsDeleteForeverTitle": "{count, plural, one {Delete this conversation forever?} other {Delete these # conversations forever?}}",
+  "@actionsDeleteForeverTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "actionsEmptyTitle": "Empty {folder}?",
+  "@actionsEmptyTitle": {
+    "description": "Confirms deleting everything in Trash or Spam for good.",
+    "placeholders": {
+      "folder": {
+        "example": "Trash"
+      }
+    }
+  },
+  "actionsDeleteForeverBody": "They'll be deleted from the server. You can't undo this.",
+  "actionsDeleteForever": "Delete forever",
+  "actionsShortcut": "{action} ({key})",
+  "@actionsShortcut": {
+    "description": "A toolbar button's tooltip: its label and its keyboard shortcut.",
+    "placeholders": {
+      "action": {
+        "example": "Archive"
+      },
+      "key": {
+        "example": "E"
+      }
+    }
+  },
+  "actionsFindFrom": "Find emails from {name}",
+  "viewInbox": "Inbox",
+  "@viewInbox": {
+    "description": "Mailbox name."
+  },
+  "viewStarred": "Starred",
+  "@viewStarred": {
+    "description": "Mailbox name."
+  },
+  "viewDrafts": "Drafts",
+  "@viewDrafts": {
+    "description": "Mailbox name."
+  },
+  "viewSent": "Sent",
+  "@viewSent": {
+    "description": "Mailbox name."
+  },
+  "viewArchive": "Archive",
+  "@viewArchive": {
+    "description": "Mailbox name."
+  },
+  "viewAllMail": "All Mail",
+  "@viewAllMail": {
+    "description": "Mailbox name."
+  },
+  "viewSpam": "Spam",
+  "@viewSpam": {
+    "description": "Mailbox name."
+  },
+  "viewTrash": "Trash",
+  "@viewTrash": {
+    "description": "Mailbox name."
+  },
+  "viewSnoozed": "Snoozed",
+  "@viewSnoozed": {
+    "description": "Name of the mailbox that holds snoozed conversations."
+  },
+  "viewCalendar": "Calendar",
+  "viewAllInboxes": "All Inboxes",
+  "viewOutbox": "Outbox",
+  "viewSynced": "Up to date",
+  "@viewSynced": {
+    "description": "Sync status at the foot of the sidebar."
+  },
+  "viewSyncing": "Syncing",
+  "viewOffline": "Can't connect",
+  "@viewOffline": {
+    "description": "Sync status at the foot of the sidebar."
+  },
+  "viewSignInFailed": "Sign-in failed",
+  "@viewSignInFailed": {
+    "description": "Sync status at the foot of the sidebar."
+  },
+  "viewAccountError": "{account}: {err}",
+  "@viewAccountError": {
+    "description": "Tooltip of the sync status: the account and what went wrong."
+  },
+  "viewSettings": "Settings",
+  "viewNoAccounts": "No email accounts yet",
+  "viewAddAccount": "Add account",
+  "viewSearchResults": "Search results",
+  "viewSelectAll": "Select all",
+  "viewMarkAllRead": "Mark all as read",
+  "viewRefresh": "Refresh",
+  "viewSearchMail": "Search mail",
+  "viewEmptySpam": "Delete all spam messages now",
+  "viewEmptyTrash": "Empty Trash now",
+  "viewNoResults": "No messages matched your search",
+  "viewEmpty": "No mail here",
+  "@viewEmpty": {
+    "description": "An empty mailbox."
+  },
+  "viewSelectThread": "Select {subject}",
+  "@viewSelectThread": {
+    "description": "Accessible label of a conversation's checkbox in the list."
+  },
+  "viewTo": "To: {names}",
+  "@viewTo": {
+    "description": "In the list of Sent or Drafts, in place of the sender."
+  },
+  "viewDraft": "Draft",
+  "@viewDraft": {
+    "description": "Marks a conversation in the list that has a draft."
+  },
+  "viewHasAttachment": "Has attachment",
+  "@viewHasAttachment": {
+    "description": "Accessible label of the paperclip icon in the list."
+  },
+  "viewIsStarred": "Starred",
+  "@viewIsStarred": {
+    "description": "Accessible label of the star icon in the list."
+  },
+  "paletteToggleStar": "Star or unstar",
+  "paletteMoveTo": "Move to…",
+  "paletteMoveToTab": "Move to {tab} tab",
+  "@paletteMoveToTab": {
+    "description": "Moves the senders of the conversations, and their future mail, to an inbox tab.",
+    "placeholders": {
+      "tab": {
+        "example": "Notifications"
+      }
+    }
+  },
+  "paletteNewFolder": "New folder…",
+  "paletteGoTo": "Go to {mailbox}",
+  "paletteSyncNow": "Sync now",
+  "palettePlaceholder": "Type a command or mailbox name",
+  "paletteCommand": "Command",
+  "@paletteCommand": {
+    "description": "Accessible label of the command palette's field."
+  },
+  "paletteMovePlaceholder": "Move to which mailbox?",
+  "paletteNoMatch": "No matching commands",
+  "categoriesImportant": "Primary",
+  "@categoriesImportant": {
+    "description": "Inbox tab."
+  },
+  "categoriesNotifications": "Updates",
+  "@categoriesNotifications": {
+    "description": "Inbox tab."
+  },
+  "categoriesNewsletters": "Newsletters",
+  "@categoriesNewsletters": {
+    "description": "Inbox tab."
+  },
+  "categoriesOther": "Other",
+  "@categoriesOther": {
+    "description": "Inbox tab."
+  },
+  "categoriesMoveTo": "Move to tab",
+  "@categoriesMoveTo": {
+    "description": "Submenu of the inbox tabs, which moves the senders' mail there from now on."
+  },
+  "categoriesMoved": "{count, plural, one {Mail from {sender} will now go to {tab}.} other {Mail from # senders will now go to {tab}.}}",
+  "@categoriesMoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "sender": {
+        "example": "news@example.com"
+      },
+      "tab": {
+        "example": "Newsletters"
+      }
+    }
+  },
+  "searchUnread": "Is unread",
+  "@searchUnread": {
+    "description": "Search filter chip."
+  },
+  "searchStarred": "Is starred",
+  "@searchStarred": {
+    "description": "Search filter chip."
+  },
+  "searchHasAttachment": "Has attachment",
+  "@searchHasAttachment": {
+    "description": "Search filter chip."
+  },
+  "searchOnServer": "Search on server",
+  "searchOnServerTip": "Searching here only covers messages already downloaded",
+  "searchSearching": "Searching on server…",
+  "searchFailed": "Server search failed: {err}",
+  "searchIncludesServer": "Includes results from the server",
+  "appSignInExpired": "Your sign-in has expired. Sign in again in Settings.",
+  "appGmailNoExpunge": "Gmail deletes messages in Trash after 30 days and can't delete them sooner.",
+  "appAuthRejected": "The server rejected the username or password.",
+  "appNoSMTP": "The outgoing mail server isn't known yet. Enter the SMTP server in Settings.",
+  "appNoResponse": "The server didn't respond.",
+  "snoozePastTime": "Choose a time in the future.",
+  "snoozeCreateFailed": "Couldn't create the “{folder}” folder: {err}",
+  "snoozeBack": "Back from snooze",
+  "@snoozeBack": {
+    "description": "Notification title when a snoozed conversation returns to the inbox; its subject is the body."
+  },
+  "snoozeBackWithSubject": "Back from snooze: {subject}",
+  "unsubscribeDone": "Unsubscribed",
+  "@unsubscribeDone": {
+    "description": "Shown beside the sender in place of the Unsubscribe button."
+  },
+  "unsubscribeButton": "Unsubscribe",
+  "unsubscribeByMail": "Fumi will send an unsubscribe email for you.",
+  "unsubscribeOneClick": "Fumi will ask the sender to stop sending you these emails.",
+  "unsubscribeByWeb": "The unsubscribe page will open in your browser.",
+  "unsubscribeTitle": "Unsubscribe from {sender}?",
+  "unsubscribeConfirm": "Unsubscribe",
+  "@unsubscribeConfirm": {
+    "description": "The confirming button of the unsubscribe dialog."
+  },
+  "unsubscribeFailed": "Couldn't unsubscribe: {err}",
+  "unsubscribeDoneFrom": "Unsubscribed from {sender}",
+  "unsubscribeBadAddress": "The unsubscribe address isn't valid.",
+  "unsubscribeServerSaid": "The sender's server replied {status}",
+  "@unsubscribeServerSaid": {
+    "placeholders": {
+      "status": {
+        "example": "404 Not Found"
+      }
+    }
+  },
+  "notifyNewMail": "{count, plural, one {# new message} other {# new messages}}",
+  "@notifyNewMail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notifyNameSeparator": ", ",
+  "@notifyNameSeparator": {
+    "description": "Joins the senders' names in the body of a notification of several new messages."
+  },
+  "editorStyleBody": "Body",
+  "@editorStyleBody": {
+    "description": "A paragraph style in the format toolbar."
+  },
+  "editorStyleTitle": "Title",
+  "@editorStyleTitle": {
+    "description": "A paragraph style in the format toolbar."
+  },
+  "editorStyleHeading": "Heading",
+  "@editorStyleHeading": {
+    "description": "A paragraph style in the format toolbar."
+  },
+  "editorStyleSubheading": "Subheading",
+  "@editorStyleSubheading": {
+    "description": "A paragraph style in the format toolbar."
+  },
+  "editorParagraphStyle": "Paragraph style",
+  "editorBold": "Bold",
+  "editorItalic": "Italic",
+  "editorUnderline": "Underline",
+  "editorStrikethrough": "Strikethrough",
+  "editorLink": "Link",
+  "editorBulletedList": "Bulleted list",
+  "editorNumberedList": "Numbered list",
+  "editorQuote": "Quote",
+  "editorRemoveFormatting": "Remove formatting",
+  "editorInsertPhoto": "Insert photo",
+  "@editorInsertPhoto": {
+    "description": "The toolbar button, and the title of the file dialog it opens."
+  },
+  "editorImages": "Images",
+  "@editorImages": {
+    "description": "The file type filter of the Insert photo dialog."
+  },
+  "editorLinkText": "Text",
+  "@editorLinkText": {
+    "description": "The field of a link's text, in the link popover."
+  },
+  "editorLinkTextPlaceholder": "Text to display",
+  "editorLinkAddress": "Web address",
+  "editorRemoveLink": "Remove link",
+  "editorPastedImageName": "image.png",
+  "@editorPastedImageName": {
+    "description": "The file name of a pasted picture, which recipients see."
+  },
+  "editorCouldNotPasteImage": "Couldn't paste the image: {err}",
+  "composeNewMessage": "New message",
+  "@composeNewMessage": {
+    "description": "The title of a compose window with no subject yet."
+  },
+  "composeNotAddress": "“{address}” isn't an email address.",
+  "composeForwardIntro": "---------- Forwarded message ----------\nFrom: {sender}\nDate: {date}\nSubject: {subject}\nTo: {recipients}",
+  "@composeForwardIntro": {
+    "description": "The header of a forwarded message, written into the mail sent.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String",
+        "example": "2026年11月20日 14:00"
+      },
+      "subject": {
+        "type": "String"
+      },
+      "recipients": {
+        "type": "String"
+      }
+    }
+  },
+  "composeReplyIntro": "On {date}, {sender} wrote:",
+  "@composeReplyIntro": {
+    "description": "The line above the quoted message in a reply, written into the mail sent.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "2026年11月20日 14:00"
+      },
+      "sender": {
+        "type": "String",
+        "example": "Lin <lin@example.com>"
+      }
+    }
+  },
+  "composeQuoteNotLoaded": "Couldn't load the original message. It won't be included in what you send.",
+  "composeQuoteImagesNotLoaded": "Couldn't load all images in the original message: {err}",
+  "composeAttachmentNotLoaded": "Couldn't load the attachment “{name}”: {err}",
+  "@composeAttachmentNotLoaded": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "composeBody": "Message body",
+  "@composeBody": {
+    "description": "The accessible label of the composer's editor."
+  },
+  "composeBodyPlaceholder": "Write something…",
+  "composeRemoveFile": "Remove {name}",
+  "@composeRemoveFile": {
+    "description": "The accessible label of the button that removes an attachment."
+  },
+  "composeLoadingAttachments": "Loading attachments",
+  "composeSend": "Send",
+  "composeScheduleSend": "Schedule send",
+  "composeAttachFiles": "Attach files",
+  "@composeAttachFiles": {
+    "description": "The composer button, and the title of the file dialog it opens."
+  },
+  "composeFormatting": "Formatting options",
+  "composePopOut": "Pop out",
+  "@composePopOut": {
+    "description": "Moves a reply below its thread into a window of its own."
+  },
+  "composeDiscard": "Discard",
+  "composeDiscardDraft": "Discard draft",
+  "@composeDiscardDraft": {
+    "description": "The tooltip of the Discard button."
+  },
+  "composeTimePassed": "That time has already passed.",
+  "composeScheduleNoteMenuBar": "Fumi needs to be running then, even if only in the menu bar.",
+  "@composeScheduleNoteMenuBar": {
+    "description": "Under the time of a scheduled send, on macOS."
+  },
+  "composeScheduleNoteTray": "Fumi needs to be running then, even if only in the system tray.",
+  "@composeScheduleNoteTray": {
+    "description": "Under the time of a scheduled send, on Windows and Linux."
+  },
+  "composeRecipientsAndSubject": "Recipients and subject",
+  "@composeRecipientsAndSubject": {
+    "description": "The accessible label of the folded recipients line of a reply."
+  },
+  "composeSendTo": "To",
+  "@composeSendTo": {
+    "description": "Before the recipients on the folded recipients line of a reply."
+  },
+  "composeListSeparator": ", ",
+  "@composeListSeparator": {
+    "description": "Goes between names in a list of recipients."
+  },
+  "composeRecipientsMore": "{count, plural, offset:3 one {{names} and # other} other {{names} and # others}}",
+  "@composeRecipientsMore": {
+    "description": "The first three recipients, and how many more there are. count is all of them.",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "Lin, Mio, Bob"
+      },
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "composeLoadingOriginal": "Loading original message",
+  "composeShowOriginal": "Show original message",
+  "composeShowForwarded": "Show forwarded message",
+  "composeHideOriginal": "Hide original message",
+  "composeFolderNotAttachable": "Folders can't be attached",
+  "composeTooLarge": "Attachments and images add up to more than 25 MB, which most servers won't accept",
+  "composeFileError": "{name}: {err}",
+  "@composeFileError": {
+    "description": "Why a file could not be attached or put in the text.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "photo.png"
+      },
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "composeAccountRemoved": "This account has been removed.",
+  "composeNoRecipients": "Add at least one recipient.",
+  "composeCouldNotQueue": "Couldn't put the message in the Outbox: {err}",
+  "composeSent": "Message sent.",
+  "composeScheduled": "Send scheduled for {when}.",
+  "@composeScheduled": {
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "明天 08:00"
+      }
+    }
+  },
+  "templatesTemplates": "Templates",
+  "templatesSaveAs": "Save as template…",
+  "templatesSaveAsTitle": "Save as template",
+  "templatesName": "Name",
+  "templatesReplaceNote": "This replaces the template with the same name.",
+  "templatesReplace": "Replace",
+  "templatesSaved": "Template “{name}” saved.",
+  "sendFailed": "Couldn't send message",
+  "sendWillRetry": "{err}. Fumi will try again later.",
+  "@sendWillRetry": {
+    "description": "Why a message was not sent, when Fumi tries again by itself."
+  },
+  "sendView": "View",
+  "@sendView": {
+    "description": "The action of the toast of a failed send, which opens the Outbox."
+  },
+  "sendCouldNotUndo": "Couldn't undo: {err}",
+  "sendAlreadySent": "The message was already sent and can't be undone.",
+  "draftsCouldNotOpen": "Couldn't open the draft: {err}",
+  "webCannotShowHTML": "Can't show HTML messages: {err}",
+  "outgoingTitle": "Outbox",
+  "outgoingEmpty": "Everything's been sent",
+  "outgoingSending": "Sending",
+  "outgoingScheduled": "Scheduled for {when}",
+  "@outgoingScheduled": {
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "明天 08:00"
+      }
+    }
+  },
+  "outgoingNotSent": "Couldn't send: {err}",
+  "outgoingSavingToSent": "Sent, saving a copy to Sent",
+  "outgoingWillRetry": "Will try again later: {err}",
+  "outgoingDetail": "To {recipients} · {state}",
+  "@outgoingDetail": {
+    "description": "Under the subject of a message in the Outbox.",
+    "placeholders": {
+      "recipients": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String",
+        "example": "Sending"
+      }
+    }
+  },
+  "outgoingRetry": "Retry",
+  "outgoingSendNow": "Send now",
+  "outgoingCancelSend": "Cancel send",
+  "outgoingCancelSendTip": "Moves it back to Drafts so you can keep editing",
+  "readerNoneOpen": "Select a message to read",
+  "readerGone": "This message no longer exists",
+  "readerSendFailed": "Couldn't send: {err}",
+  "@readerSendFailed": {
+    "description": "Below a thread, on a reply that failed to leave the outbox."
+  },
+  "readerSending": "Sending",
+  "readerSelected": "{count, plural, one {# conversation selected} other {# conversations selected}}",
+  "@readerSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerDraft": "Draft",
+  "readerTo": "to {to}",
+  "@readerTo": {
+    "description": "Under the sender of an open message: its recipients, the user's own address as \"me\"."
+  },
+  "readerToCc": "to {to}, cc {cc}",
+  "@readerToCc": {
+    "description": "Under the sender of an open message: its recipients, the user's own address as \"me\".",
+    "placeholders": {
+      "to": {
+        "type": "String"
+      },
+      "cc": {
+        "type": "String"
+      }
+    }
+  },
+  "readerHasAttachments": "Has attachment",
+  "readerMore": "More",
+  "readerEditDraft": "Continue editing",
+  "readerBodyFailed": "Couldn't load the message: {err}",
+  "readerRetry": "Retry",
+  "readerLoadingBody": "Loading message",
+  "readerNoBody": "(No message text)",
+  "readerShowQuote": "Show trimmed content",
+  "readerHideQuote": "Hide trimmed content",
+  "readerRemoteHidden": "Remote images aren't shown. Showing them lets the sender know you read this message.",
+  "readerShowImages": "Show images",
+  "readerAlwaysShowImages": "Always show images from this sender",
+  "readerPreparing": "Preparing message",
+  "readerAttachmentNumber": "Attachment {number}",
+  "@readerAttachmentNumber": {
+    "description": "The name of an attachment that has none.",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "readerOpenAttachment": "Open {name}",
+  "readerOpen": "Open",
+  "readerSaveAs": "Save as…",
+  "readerSaveAttachmentAs": "Save {name} as…",
+  "readerOpenFailed": "Couldn't open the attachment: {err}",
+  "readerSaveAttachment": "Save attachment",
+  "@readerSaveAttachment": {
+    "description": "The title of the save dialog for an attachment."
+  },
+  "readerSaveFailed": "Couldn't save the attachment: {err}",
+  "readerSavedTo": "Saved to {path}",
+  "originalShow": "Show original",
+  "originalSaveEml": "Save as .eml…",
+  "originalPrint": "Print…",
+  "originalWindowTitle": "Original message: {subject}",
+  "originalNoAccount": "This account no longer exists.",
+  "originalTitle": "Original message",
+  "originalLoadFailed": "Couldn't load: {err}",
+  "originalFileName": "message",
+  "@originalFileName": {
+    "description": "The file name, before .eml, of a saved message that has no subject."
+  },
+  "originalSaveEmlTitle": "Save as .eml",
+  "@originalSaveEmlTitle": {
+    "description": "The title of the save dialog for a message."
+  },
+  "originalEmlFilter": "Email message",
+  "@originalEmlFilter": {
+    "description": "The name of the .eml file type in the save dialog."
+  },
+  "originalPrintFrom": "From: {people}",
+  "@originalPrintFrom": {
+    "description": "A line above a printed message."
+  },
+  "originalPrintTo": "To: {people}",
+  "@originalPrintTo": {
+    "description": "A line above a printed message."
+  },
+  "originalPrintCc": "Cc: {people}",
+  "@originalPrintCc": {
+    "description": "A line above a printed message."
+  },
+  "originalPrintDate": "Date: {date}",
+  "@originalPrintDate": {
+    "description": "A line above a printed message."
+  },
+  "originalPrintFailed": "Couldn't print: {err}",
+  "foldersNameEmpty": "Enter a name.",
+  "foldersNameSeparator": "Names can't contain “{char}”.",
+  "foldersNameTaken": "“{name}” already exists here.",
+  "foldersNewFolderTitle": "New folder",
+  "foldersNewLabelTitle": "New label",
+  "foldersRenameTitle": "Rename “{name}”",
+  "foldersNewFolderInTitle": "New folder in “{name}”",
+  "foldersNewLabelInTitle": "New label under “{name}”",
+  "foldersName": "Name",
+  "foldersCreate": "Create",
+  "foldersRename": "Rename",
+  "foldersNotConnected": "This account isn't connected yet.",
+  "foldersServerRefused": "The server didn't accept the change: {err}",
+  "foldersDeleteFolderTitle": "Delete folder “{name}”?",
+  "foldersDeleteLabelTitle": "Delete label “{name}”?",
+  "foldersDeleteFolderDetail": "Its messages and subfolders will be deleted from the server too. This can't be undone.",
+  "foldersDeleteLabelDetail": "Sublabels are deleted too. Messages aren't deleted. They stay in All Mail and under their other labels.",
+  "foldersDeleteOutlookDetail": "The folder and its messages will be moved to Deleted Items.",
+  "foldersDeleteFailed": "Couldn't delete “{name}”: {err}",
+  "@foldersDeleteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "foldersMarkAllRead": "Mark all as read",
+  "foldersNewFolderItem": "New folder…",
+  "foldersNewLabelItem": "New label…",
+  "foldersNewSubfolderItem": "New subfolder…",
+  "foldersNewSublabelItem": "New nested label…",
+  "foldersRenameItem": "Rename…",
+  "foldersDeleteFolderItem": "Delete folder…",
+  "foldersDeleteLabelItem": "Delete label…",
+  "calendarAccountSaveFailed": "Couldn't save the account: {err}",
+  "calendarTitle": "Calendar",
+  "@calendarTitle": {
+    "description": "The title of the calendar page."
+  },
+  "calendarToday": "Today",
+  "calendarPreviousWeek": "Previous week",
+  "calendarNextWeek": "Next week",
+  "calendarPreviousMonth": "Previous month",
+  "calendarNextMonth": "Next month",
+  "calendarWeekTitle": "{start, date, ::MMMd} – {end, date, ::d}, {end, date, ::y}",
+  "calendarMonth": "Month",
+  "calendarUnnamed": "Calendar",
+  "@calendarUnnamed": {
+    "description": "The name of a calendar the server gives no name."
+  },
+  "calendarSignInGoogle": "Sign in to Google again to see your calendars.",
+  "calendarApiDisabled": "Fumi's Google Cloud project doesn't have the CalDAV API turned on yet.",
+  "calendarNoServer": "Couldn't find a calendar server for this account.",
+  "calendarServerSettings": "Server settings…",
+  "calendarOffline": "Can't connect to the calendar server.",
+  "calendarSyncFailed": "Couldn't sync calendars: {err}",
+  "calendarLoading": "Loading calendars…",
+  "calendarRepeats": "{when}, repeats",
+  "@calendarRepeats": {
+    "description": "In an event's details: when it is, for an event that repeats."
+  },
+  "calendarLocation": "Location",
+  "@calendarLocation": {
+    "description": "A field of an event's details."
+  },
+  "calendarOrganizer": "Organizer",
+  "@calendarOrganizer": {
+    "description": "A field of an event's details."
+  },
+  "calendarCalendar": "Calendar",
+  "@calendarCalendar": {
+    "description": "A field of an event's details: the calendar it is in."
+  },
+  "calendarNoTitle": "(No title)",
+  "@calendarNoTitle": {
+    "description": "An event without a title."
+  },
+  "calendarEventLabel": "{title}, {when}",
+  "@calendarEventLabel": {
+    "description": "What assistive technology reads for an event in the week or month.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "calendarMore": "{count} more",
+  "@calendarMore": {
+    "description": "A day of the month, below the events it lists: how many more it has.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "invitesAccept": "Accept",
+  "invitesTentative": "Tentative",
+  "invitesDecline": "Decline",
+  "invitesAcceptedSubject": "Accepted: {summary}",
+  "@invitesAcceptedSubject": {
+    "description": "The subject of the reply to an invitation; summary is the event title."
+  },
+  "invitesTentativeSubject": "Tentative: {summary}",
+  "@invitesTentativeSubject": {
+    "description": "The subject of the reply to an invitation; summary is the event title."
+  },
+  "invitesDeclinedSubject": "Declined: {summary}",
+  "@invitesDeclinedSubject": {
+    "description": "The subject of the reply to an invitation; summary is the event title."
+  },
+  "invitesAcceptedText": "{name} accepted: {summary}",
+  "@invitesAcceptedText": {
+    "description": "The text of the reply to an invitation; name is the user's.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "invitesTentativeText": "{name} tentatively accepted: {summary}",
+  "@invitesTentativeText": {
+    "description": "The text of the reply to an invitation; name is the user's.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "invitesDeclinedText": "{name} declined: {summary}",
+  "@invitesDeclinedText": {
+    "description": "The text of the reply to an invitation; name is the user's.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "invitesTheyAccepted": "{name} accepted",
+  "@invitesTheyAccepted": {
+    "description": "On an attendee's reply to an invitation."
+  },
+  "invitesTheyTentative": "{name} tentatively accepted",
+  "@invitesTheyTentative": {
+    "description": "On an attendee's reply to an invitation."
+  },
+  "invitesTheyDeclined": "{name} declined",
+  "@invitesTheyDeclined": {
+    "description": "On an attendee's reply to an invitation."
+  },
+  "invitesYouAccepted": "You accepted",
+  "invitesYouTentative": "You tentatively accepted",
+  "invitesYouDeclined": "You declined",
+  "invitesYouAcceptedWaiting": "You accepted. Your reply is still in the Outbox.",
+  "invitesYouTentativeWaiting": "You tentatively accepted. Your reply is still in the Outbox.",
+  "invitesYouDeclinedWaiting": "You declined. Your reply is still in the Outbox.",
+  "invitesNoTitle": "(No title)",
+  "@invitesNoTitle": {
+    "description": "An invitation to an event without a title."
+  },
+  "invitesCancelled": "Canceled",
+  "@invitesCancelled": {
+    "description": "A badge on an invitation to an event that was called off."
+  },
+  "invitesRepeats": "{when} · Repeats",
+  "invitesOrganizer": "Organized by {name}",
+  "invitesGuests": "{count, plural, one {# guest} other {# guests}}",
+  "@invitesGuests": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "invitesOrganizerAndGuests": "Organized by {name} · {count, plural, one {# guest} other {# guests}}",
+  "@invitesOrganizerAndGuests": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "invitesExport": "Export .ics…",
+  "invitesExportTitle": "Export event",
+  "@invitesExportTitle": {
+    "description": "The title of the save dialog for an event."
+  },
+  "invitesExportFailed": "Couldn't export the event: {err}",
+  "invitesExported": "Event exported",
+  "invitesReplyFailed": "Couldn't create the reply: {err}",
+  "invitesQueueFailed": "Couldn't put the reply in the Outbox: {err}",
+  "invitesAllDay": "{day} · All day",
+  "invitesAllDaySpan": "{start} – {end} · All day",
+  "@invitesAllDaySpan": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "formatToday": "Today, {time}",
+  "@formatToday": {
+    "description": "A time of today, as the reader shows when a message came.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "3:04 PM"
+      }
+    }
+  },
+  "scheduleToday": "today at {time}",
+  "@scheduleToday": {
+    "description": "When a message will be sent or a snoozed conversation comes back, inside a sentence.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "8:00 AM"
+      }
+    }
+  },
+  "scheduleTomorrow": "tomorrow at {time}",
+  "@scheduleTomorrow": {
+    "description": "As scheduleToday, for tomorrow.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "8:00 AM"
+      }
+    }
+  },
+  "@calendarWeekTitle": {
+    "description": "The calendar's heading for a week within one month.",
+    "placeholders": {
+      "start": {
+        "type": "DateTime"
+      },
+      "end": {
+        "type": "DateTime"
+      }
+    }
+  },
+  "calendarWeekTitleAcrossMonths": "{start, date, ::MMMd} – {end, date, ::MMMd}, {end, date, ::y}",
+  "@calendarWeekTitleAcrossMonths": {
+    "placeholders": {
+      "start": {
+        "type": "DateTime"
+      },
+      "end": {
+        "type": "DateTime"
+      }
+    }
+  },
+  "calendarWeekTitleAcrossYears": "{start, date, ::yMMMd} – {end, date, ::yMMMd}",
+  "@calendarWeekTitleAcrossYears": {
+    "placeholders": {
+      "start": {
+        "type": "DateTime"
+      },
+      "end": {
+        "type": "DateTime"
+      }
+    }
+  },
+  "calendarWeek": "Week",
+  "readerCc": "cc {cc}",
+  "settingsLanguage": "Language",
+  "settingsLanguageSystem": "System default"
+}

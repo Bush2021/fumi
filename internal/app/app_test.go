@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,17 +124,32 @@ func seed(t *testing.T, st *store.Store) {
 	}
 }
 
+// shot writes the window to FUMI_SHOTS, and again in each language of
+// FUMI_SHOTS_LANG (as "en"), as name.en.png.
 func (h *harness) shot(t *testing.T, name string) {
 	dir := os.Getenv("FUMI_SHOTS")
 	if dir == "" {
 		return
 	}
-	f, err := os.Create(filepath.Join(dir, name+".png"))
-	if err != nil {
-		t.Fatal(err)
+	write := func(name string) {
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		png.Encode(f, h.tt.Image())
 	}
-	defer f.Close()
-	png.Encode(f, h.tt.Image())
+	write(name)
+	for lang := range strings.FieldsSeq(os.Getenv("FUMI_SHOTS_LANG")) {
+		testLocale.Store(lang)
+		h.tt.SetLocale(lang)
+		// Controls whose size follows their labels animate to it.
+		h.tt.Advance(time.Second)
+		write(name + "." + lang)
+		testLocale.Store("zh-Hans")
+		h.tt.SetLocale("zh-Hans")
+		h.tt.Advance(time.Second)
+	}
 }
 
 func TestMailbox(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // maxAttachments is how much a message may carry: about what servers take
@@ -120,7 +122,7 @@ func parseToken(s string) (*mail.Address, error) {
 	if strings.Count(s, "@") == 1 && !strings.ContainsAny(s, " <>,;") {
 		return &mail.Address{Address: s}, nil
 	}
-	return nil, fmt.Errorf("“%s”不是邮件地址。", s)
+	return nil, errors.New(locales.ComposeNotAddress(s))
 }
 
 func parseTokens(list []string) ([]*mail.Address, error) {
@@ -165,8 +167,8 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	}
 	if kind == forward {
 		cm.subject = mailout.ForwardSubject(m.Subject)
-		cm.quote = mailout.Quote{Forward: true, Intro: "---------- 转发的邮件 ----------\n发件人：" + addressToken(m.From) +
-			"\n日期：" + longDate(m.Date) + "\n主题：" + m.Subject + "\n收件人：" + addressList(m.Recipients.To)}
+		cm.quote = mailout.Quote{Forward: true,
+			Intro: locales.ComposeForwardIntro(addressToken(m.From), longDate(m.Date), m.Subject, addressList(m.Recipients.To))}
 		return cm
 	}
 	cm.subject = mailout.ReplySubject(m.Subject)
@@ -204,7 +206,7 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 		add(&cm.cc, m.Recipients.Cc)
 		cm.showCc = len(cm.cc) > 0
 	}
-	cm.quote = mailout.Quote{Intro: longDate(m.Date) + "，" + addressToken(m.From) + " 写道："}
+	cm.quote = mailout.Quote{Intro: locales.ComposeReplyIntro(longDate(m.Date), addressToken(m.From))}
 	return cm
 }
 
@@ -286,13 +288,13 @@ func (a *App) reply(kind replyKind) {
 		a.update(func() {
 			if err != nil || !ok {
 				cm.quoting = false
-				cm.err = "原文没能载入，发出的信里不会带上它。"
+				cm.err = locales.ComposeQuoteNotLoaded()
 				return
 			}
 			cm.withBody(b)
 			cm.quote.Inline = inline
 			if imgErr != nil {
-				cm.err = "原文的图片没能全部载入：" + errorText(imgErr)
+				cm.err = locales.ComposeQuoteImagesNotLoaded(errorText(imgErr))
 			}
 		})
 	}()
@@ -306,7 +308,7 @@ func (a *App) reply(kind replyKind) {
 				a.update(func() {
 					cm.fetching--
 					if err != nil {
-						cm.err = "附件“" + p.Name + "”没能载入：" + errorText(err)
+						cm.err = locales.ComposeAttachmentNotLoaded(p.Name, errorText(err))
 						return
 					}
 					cm.files = append(cm.files, attachment{p.Name, p.Type, data})
@@ -377,12 +379,14 @@ func (a *App) openComposer(cm *composer) {
 		cm.win.Focus()
 		return
 	}
-	title := cm.subject
-	if title == "" {
-		title = "写邮件"
+	title := func() string {
+		if cm.subject == "" {
+			return locales.ComposeNewMessage()
+		}
+		return cm.subject
 	}
 	cm.win = mygo.NewWindow(kitWindow(mygo.WindowOptions{
-		Title: title, Width: 760, Height: 680, MinWidth: 480, MinHeight: 420,
+		Title: title(), Width: 760, Height: 680, MinWidth: 480, MinHeight: 420,
 		Content: ui.View(func(c *ui.Context) {
 			kit.Apply(c)
 			ui.Column(c).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
@@ -395,7 +399,9 @@ func (a *App) openComposer(cm *composer) {
 			}
 		}),
 	}))
+	relabel := mygo.App.OnLocaleChanged(func(string) { cm.win.SetTitle(title()) })
 	cm.win.OnClosed(func() {
+		relabel()
 		cm.win = nil
 		a.composers = slices.DeleteFunc(a.composers, func(x *composer) bool { return x == cm })
 		a.keepDraft(cm)
@@ -457,7 +463,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			a.recipientLine(c, cm)
 		} else {
 			if len(senders) > 1 {
-				headerRow(c, "发件人", func() {
+				headerRow(c, locales.From(), func() {
 					kit.Select(c.Key("from"), &from, labels, func() {
 						s := senders[slices.Index(labels, from)]
 						changed := s.account != cm.account
@@ -468,25 +474,25 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 					}).Grow(1)
 				})
 			}
-			headerRow(c, "收件人", func() {
-				a.addressField(c, cm, 0, "收件人", &cm.to).Grow(1)
-				if !cm.showCc && textButton(c, "show-cc", "抄送").Clicked() {
+			headerRow(c, locales.To(), func() {
+				a.addressField(c, cm, 0, locales.To(), &cm.to).Grow(1)
+				if !cm.showCc && textButton(c, "show-cc", locales.Cc()).Clicked() {
 					cm.showCc = true
 				}
-				if !cm.showBcc && textButton(c, "show-bcc", "密送").Clicked() {
+				if !cm.showBcc && textButton(c, "show-bcc", locales.Bcc()).Clicked() {
 					cm.showBcc = true
 				}
 			})
 			if cm.showCc {
-				headerRow(c, "抄送", func() { a.addressField(c, cm, 1, "抄送", &cm.cc).Grow(1) })
+				headerRow(c, locales.Cc(), func() { a.addressField(c, cm, 1, locales.Cc(), &cm.cc).Grow(1) })
 			}
 			if cm.showBcc {
-				headerRow(c, "密送", func() { a.addressField(c, cm, 2, "密送", &cm.bcc).Grow(1) })
+				headerRow(c, locales.Bcc(), func() { a.addressField(c, cm, 2, locales.Bcc(), &cm.bcc).Grow(1) })
 			}
 			if bad := badAddress(cm); bad != "" {
 				ui.Text(c, bad).TextColor(t.Danger).Selectable().PaddingStart(56)
 			}
-			headerRow(c, "主题", func() { ui.TextInput(c.Key("subject"), &cm.subject).Label("主题").Grow(1) })
+			headerRow(c, locales.Subject(), func() { ui.TextInput(c.Key("subject"), &cm.subject).Label(locales.Subject()).Grow(1) })
 		}
 		// Ctrl+K opens the link popover of the toolbar, which shows for it.
 		if !inline || cm.showFormat || cm.bar.linkOpen {
@@ -494,7 +500,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		}
 		svc := c.Services()
 		body := richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{
-			Label: "正文", Placeholder: "写点什么…",
+			Label: locales.ComposeBody(), Placeholder: locales.ComposeBodyPlaceholder(),
 			OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
 			OnKey: func(key ui.Key, mods ui.Modifiers) bool {
 				return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, svc)
@@ -515,7 +521,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 						ui.Icon(c, iconPaperclip).Size(14, 14).TextColor(t.TextMuted)
 						ui.Text(c, f.name).SingleLine().MaxWidth(220)
 						kit.Muted(c, size(uint32(len(f.data))))
-						if kit.IconButton(c, "remove", iconClose, "移除 "+f.name, "").Clicked() {
+						if kit.IconButton(c, "remove", iconClose, locales.ComposeRemoveFile(f.name), "").Clicked() {
 							cm.files = slices.Delete(slices.Clone(cm.files), i, i+1)
 						}
 					})
@@ -523,7 +529,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 				if cm.fetching > 0 {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c)
-						kit.Muted(c, "正在载入附件")
+						kit.Muted(c, locales.ComposeLoadingAttachments())
 					})
 				}
 			})
@@ -533,9 +539,9 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			busy := cm.quoting || cm.fetching > 0 || cm.queuing
-			send := ui.PrimarySplitButton(c.Key("send"), "发送")
+			send := ui.PrimarySplitButton(c.Key("send"), locales.ComposeSend())
 			send.Button.Disabled(busy).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter))
-			send.Arrow.Label("定时发送").Disabled(busy).Menu(func(m *ui.Menu) {
+			send.Arrow.Label(locales.ComposeScheduleSend()).Disabled(busy).Menu(func(m *ui.Menu) {
 				now := time.Now()
 				for _, t := range laterTimes(now) {
 					if m.Item(scheduleText(t, now)).Chosen() {
@@ -543,7 +549,7 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 					}
 				}
 				m.Separator()
-				if m.Item("选择时间…").Chosen() {
+				if m.Item(locales.PickDateTime()).Chosen() {
 					cm.when = laterTimes(now)[0]
 					cm.scheduling = true
 				}
@@ -551,18 +557,18 @@ func (a *App) composerView(c *ui.Context, cm *composer) {
 			if send.Button.Clicked() {
 				a.send(cm, time.Time{})
 			}
-			if kit.IconButton(c, "attach", iconPaperclip, "添加附件", "添加附件").Clicked() {
+			if kit.IconButton(c, "attach", iconPaperclip, locales.ComposeAttachFiles(), locales.ComposeAttachFiles()).Clicked() {
 				a.pickFiles(cm)
 			}
-			if inline && kit.IconButton(c, "format", iconFormat, "格式", "").Clicked() {
+			if inline && kit.IconButton(c, "format", iconFormat, locales.ComposeFormatting(), "").Clicked() {
 				cm.showFormat = !cm.showFormat
 			}
 			a.templateButton(c, cm)
 			ui.Spacer(c)
-			if inline && kit.IconButton(c, "pop-out", iconPopOut, "在新窗口中写", "在新窗口中写").Clicked() {
+			if inline && kit.IconButton(c, "pop-out", iconPopOut, locales.ComposePopOut(), locales.ComposePopOut()).Clicked() {
 				a.openComposer(cm)
 			}
-			if kit.IconButton(c, "discard", iconTrash, "放弃", "放弃这封信").Clicked() {
+			if kit.IconButton(c, "discard", iconTrash, locales.ComposeDiscard(), locales.ComposeDiscardDraft()).Clicked() {
 				a.discard(cm)
 			}
 		})
@@ -577,22 +583,26 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 	t := c.Theme()
 	ui.Modal(c, &cm.scheduling, func() {
 		ui.Column(c).Width(360).Gap(16).Children(func() {
-			ui.Text(c, "定时发送").FontSize(20).FontWeight(600)
+			ui.Text(c, locales.ComposeScheduleSend()).FontSize(20).FontWeight(600)
 			ui.Row(c).Gap(12).Children(func() {
-				ui.Field(c, "日期", func() { ui.DateInput(c.Key("day"), &cm.when).Label("日期") }).Grow(1)
-				ui.Field(c, "时间", func() { ui.TimeInput(c.Key("time"), &cm.when).Label("时间") })
+				ui.Field(c, locales.Date(), func() { ui.DateInput(c.Key("day"), &cm.when).Label(locales.Date()) }).Grow(1)
+				ui.Field(c, locales.Time(), func() { ui.TimeInput(c.Key("time"), &cm.when).Label(locales.Time()) })
 			})
 			past := !cm.when.After(time.Now())
 			if past {
-				ui.Text(c, "这个时间已经过去了。").TextColor(t.Danger)
+				ui.Text(c, locales.ComposeTimePassed()).TextColor(t.Danger)
 			} else {
-				kit.Muted(c, "到时 Fumi 需要在运行，"+trayPlace()+"里的也行。")
+				note := locales.ComposeScheduleNoteTray()
+				if runtime.GOOS == "darwin" {
+					note = locales.ComposeScheduleNoteMenuBar()
+				}
+				kit.Muted(c, note)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					cm.scheduling = false
 				}
-				if ui.PrimaryButton(c, "定时发送").Disabled(past).Clicked() {
+				if ui.PrimaryButton(c, locales.ComposeScheduleSend()).Disabled(past).Clicked() {
 					cm.scheduling = false
 					a.send(cm, cm.when)
 				}
@@ -606,12 +616,12 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 func (a *App) recipientLine(c *ui.Context, cm *composer) {
 	t := c.Theme()
 	line := ui.Row(c.Key("recipients")).Gap(8).AlignItems(ui.Center).MinHeight(34).Padding(0, 8).Radius(t.Radius).
-		Cursor(ui.CursorPointer).Focusable().Label("收件人和主题")
+		Cursor(ui.CursorPointer).Focusable().Label(locales.ComposeRecipientsAndSubject())
 	if line.Hovered() {
 		line.Background(t.SurfaceHover)
 	}
 	line.Children(func() {
-		kit.Muted(c, "发给").Shrink(0)
+		kit.Muted(c, locales.ComposeSendTo()).Shrink(0)
 		ui.Text(c, recipientSummary(slices.Concat(cm.to, cm.cc, cm.bcc))).SingleLine().MinWidth(0)
 	})
 	if line.Clicked() || line.Shortcut(0, ui.KeyEnter) {
@@ -633,9 +643,9 @@ func recipientSummary(tokens []string) string {
 		}
 		names = append(names, name)
 	}
-	s := strings.Join(names, "、")
+	s := strings.Join(names, locales.ComposeListSeparator())
 	if len(tokens) > 3 {
-		s += fmt.Sprintf(" 等 %d 人", len(tokens))
+		s = locales.ComposeRecipientsMore(s, len(tokens))
 	}
 	return s
 }
@@ -777,16 +787,16 @@ func (a *App) quoteView(c *ui.Context, cm *composer) {
 	if cm.quoting {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c)
-			kit.Muted(c, "正在载入原文")
+			kit.Muted(c, locales.ComposeLoadingOriginal())
 		})
 		return
 	}
-	label := "显示原文"
+	label := locales.ComposeShowOriginal()
 	if cm.quote.Forward {
-		label = "显示转发的邮件"
+		label = locales.ComposeShowForwarded()
 	}
 	if cm.showQuote {
-		label = "隐藏原文"
+		label = locales.ComposeHideOriginal()
 	}
 	if kit.Button(c.Key("quote"), label).AlignSelf(ui.Start).Clicked() {
 		cm.showQuote = !cm.showQuote
@@ -806,7 +816,7 @@ func (a *App) pickFiles(cm *composer) {
 		parent = a.win
 	}
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "添加附件", Multiple: true})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: locales.ComposeAttachFiles(), Multiple: true})
 		if err != nil || len(paths) == 0 {
 			return
 		}
@@ -825,17 +835,17 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 		for _, p := range paths {
 			fi, err := os.Stat(p)
 			if err == nil && fi.IsDir() {
-				err = errors.New("文件夹不能作附件")
+				err = errors.New(locales.ComposeFolderNotAttachable())
 			}
 			if err == nil && total+int(fi.Size()) > maxAttachments {
-				err = errors.New("附件和图片加起来超过 25 MB，服务器多半不收")
+				err = errors.New(locales.ComposeTooLarge())
 			}
 			var data []byte
 			if err == nil {
 				data, err = os.ReadFile(p)
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("%s：%w", filepath.Base(p), err))
+				errs = append(errs, errors.New(locales.ComposeFileError(filepath.Base(p), err.Error())))
 				continue
 			}
 			total += len(data)
@@ -864,7 +874,7 @@ func (a *App) send(cm *composer, at time.Time) {
 	}
 	acc, ok := a.account(cm.account)
 	if !ok {
-		cm.err = "这个账户已经移除了。"
+		cm.err = locales.ComposeAccountRemoved()
 		return
 	}
 	// An address typed and not yet made a chip goes too, as Gmail sends it;
@@ -884,7 +894,7 @@ func (a *App) send(cm *composer, at time.Time) {
 	id := acc.Identity(cm.from)
 	m, err := a.messageOf(cm, id.Name, id.Email)
 	if err == nil && len(m.Recipients()) == 0 {
-		err = errors.New("还没有收件人。")
+		err = errors.New(locales.ComposeNoRecipients())
 	}
 	if err != nil {
 		cm.err = err.Error()
@@ -912,9 +922,9 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 	return func(it mailout.Item, err error) {
 		cm.queuing = false
 		if err != nil {
-			cm.err = "邮件没能放进发件箱：" + err.Error()
+			cm.err = locales.ComposeCouldNotQueue(err.Error())
 			if cm.win == nil && a.inline != cm {
-				a.notice = cm.err
+				a.fail(func() string { return locales.ComposeCouldNotQueue(err.Error()) })
 			}
 			return
 		}
@@ -922,15 +932,20 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		a.unsent[it.ID] = cm
 		a.dropServerDraft(cm)
 		a.closeComposer(cm)
-		title, timeout := "邮件已发送", a.undoSend()
+		timeout, now := a.undoSend(), time.Now()
 		if scheduled {
-			title, timeout = "将在"+scheduleText(at, time.Now())+"发送", 8*time.Second
-		}
-		if !scheduled {
+			timeout = 8 * time.Second
+		} else {
 			a.undoing[it.ID] = true
 		}
-		a.toasts = append(a.toasts, ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: "撤销",
-			OnAction: func() { a.unsend(it.ID) }, OnClose: func() { delete(a.undoing, it.ID) }})
+		a.toasts = append(a.toasts, func() ui.Toast {
+			title := locales.ComposeSent()
+			if scheduled {
+				title = locales.ComposeScheduled(scheduleText(at, now))
+			}
+			return ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: locales.Undo(),
+				OnAction: func() { a.unsend(it.ID) }, OnClose: func() { delete(a.undoing, it.ID) }}
+		})
 	}
 }
 
@@ -966,13 +981,13 @@ func scheduleText(t, now time.Time) string {
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	switch day := t.Sub(today); {
 	case day >= 0 && day < 24*time.Hour:
-		return "今天 " + t.Format("15:04")
+		return locales.ScheduleToday(formatDate(t, "jm"))
 	case day >= 24*time.Hour && day < 48*time.Hour:
-		return "明天 " + t.Format("15:04")
+		return locales.ScheduleTomorrow(formatDate(t, "jm"))
 	case t.Year() == now.Year():
-		return fmt.Sprintf("%d月%d日 %s %s", t.Month(), t.Day(), weekdays[t.Weekday()], t.Format("15:04"))
+		return formatDate(t, "MMMEdjm")
 	}
-	return fmt.Sprintf("%d年%d月%d日 %s", t.Year(), t.Month(), t.Day(), t.Format("15:04"))
+	return formatDate(t, "yMMMdjm")
 }
 
 // laterTimes are the times the send button's menu offers: tomorrow

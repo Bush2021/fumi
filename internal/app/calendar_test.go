@@ -74,7 +74,7 @@ func TestCalendarWeek(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.settle()
-		for _, s := range []string{"11月25日 周三 14:00 – 15:00", "3 楼会议室", "林晓", "看一下日历页的设计稿。"} {
+		for _, s := range []string{"11月25日周三 14:00 – 15:00", "3 楼会议室", "林晓", "看一下日历页的设计稿。"} {
 			if !h.tt.HasText(s) {
 				t.Errorf("details lack %q: %q", s, h.tt.Texts())
 			}

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // unsubscription is the question an unsubscribe asks first.
@@ -58,11 +58,13 @@ func (a *App) unsubscribeButton(c *ui.Context, m store.Message) {
 		return
 	}
 	if a.unsubscribed(m.From.Addr) {
-		kit.Muted(c, "已退订").Shrink(0)
+		kit.Muted(c, locales.UnsubscribeDone()).Shrink(0)
 		return
 	}
-	btn := ui.ButtonBase(c.Key("unsubscribe")).Label("退订").Padding(0, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
-	btn.Children(func() { ui.Text(c, "退订").FontSize(12).TextColor(c.Theme().TextMuted).Underline() })
+	btn := ui.ButtonBase(c.Key("unsubscribe")).Label(locales.UnsubscribeButton()).Padding(0, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
+	btn.Children(func() {
+		ui.Text(c, locales.UnsubscribeButton()).FontSize(12).TextColor(c.Theme().TextMuted).Underline()
+	})
 	if btn.Clicked() {
 		a.unsub = unsubscription{open: true, m: m, u: u}
 	}
@@ -74,14 +76,14 @@ func (a *App) unsubscribeDialog(c *ui.Context) {
 		return
 	}
 	who := f.m.From.Label()
-	how := "Fumi 会替你发一封退订邮件。"
+	how := locales.UnsubscribeByMail()
 	switch {
 	case f.u.OneClick:
-		how = "Fumi 会替你通知发件人，以后不再收到这类邮件。"
+		how = locales.UnsubscribeOneClick()
 	case f.u.Mail == "":
-		how = "退订页面会在浏览器里打开。"
+		how = locales.UnsubscribeByWeb()
 	}
-	switch ui.AlertDialog(c, &f.open, "退订 "+who+"？", how, "取消", "确认退订") {
+	switch ui.AlertDialog(c, &f.open, locales.UnsubscribeTitle(who), how, locales.Cancel(), locales.UnsubscribeConfirm()) {
 	case 1:
 		a.unsubscribe(f.m, f.u)
 		*f = unsubscription{}
@@ -96,12 +98,12 @@ func (a *App) unsubscribe(m store.Message, u mailmime.Unsubscribe) {
 	done := func(err error) {
 		if err != nil {
 			log.Printf("unsubscribe %s: %v", m.From.Addr, err)
-			a.notice = "没能退订：" + errorText(err)
+			a.fail(func() string { return locales.UnsubscribeFailed(errorText(err)) })
 			return
 		}
 		a.settings.Unsubscribed = append(a.settings.Unsubscribed, strings.ToLower(m.From.Addr))
 		a.saveSettings()
-		a.toasts = append(a.toasts, ui.Toast{Title: "已退订 " + m.From.Label(), Type: "success"})
+		a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.UnsubscribeDoneFrom(m.From.Label()), Type: "success"} })
 	}
 	switch {
 	case u.OneClick:
@@ -117,7 +119,7 @@ func (a *App) unsubscribe(m store.Message, u mailmime.Unsubscribe) {
 		addr, subject, body, ok := mailmime.MailTo(u.Mail)
 		acc, found := a.account(m.Account)
 		if !ok || !found {
-			done(errors.New("退订地址看不懂"))
+			done(errors.New(locales.UnsubscribeBadAddress()))
 			return
 		}
 		id := acc.Identity("")
@@ -150,7 +152,7 @@ func postUnsubscribe(client *http.Client, url string) error {
 	}
 	resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("发件人的服务器回答 %s", resp.Status)
+		return errors.New(locales.UnsubscribeServerSaid(resp.Status))
 	}
 	return nil
 }

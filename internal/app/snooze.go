@@ -8,18 +8,19 @@ import (
 	"strconv"
 	"time"
 
+	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	kit "github.com/Bush2021/mygo-kit"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // snoozeName names the mailbox, made where there is none, that keeps the
 // threads put away until later.
-const snoozeName = "稍后处理"
+const snoozeName = "Snoozed"
 
 // snoozeGrace is how long after its time a snoozed thread may take to show
 // in the mailbox, as a move still to be made, before it is given up as
@@ -81,7 +82,7 @@ func (a *App) snoozeMenu(m *ui.Menu, threads []int64, run *func()) {
 		}
 	}
 	m.Separator()
-	if m.Item("选择时间…").Chosen() {
+	if m.Item(locales.PickDateTime()).Chosen() {
 		a.snoozeQ = snoozing{open: true, threads: threads, when: snoozeTimes(now)[0]}
 	}
 }
@@ -102,21 +103,21 @@ func (a *App) snoozeDialog(c *ui.Context) {
 	t := c.Theme()
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(360).Gap(16).Children(func() {
-			ui.Text(c, "稍后处理").FontSize(20).FontWeight(600)
+			ui.Text(c, locales.Snooze()).FontSize(20).FontWeight(600)
 			ui.Row(c).Gap(12).Children(func() {
-				ui.Field(c, "日期", func() { ui.DateInput(c.Key("snooze-day"), &f.when).Label("日期") }).Grow(1)
-				ui.Field(c, "时间", func() { ui.TimeInput(c.Key("snooze-time"), &f.when).Label("时间") })
+				ui.Field(c, locales.Date(), func() { ui.DateInput(c.Key("snooze-day"), &f.when).Label(locales.Date()) }).Grow(1)
+				ui.Field(c, locales.Time(), func() { ui.TimeInput(c.Key("snooze-time"), &f.when).Label(locales.Time()) })
 			})
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					*f = snoozing{}
 				}
-				if ui.PrimaryButton(c.Key("snooze-ok"), "确定").Clicked() {
+				if ui.PrimaryButton(c.Key("snooze-ok"), locales.Ok()).Clicked() {
 					if !f.when.After(time.Now()) {
-						f.err = "要选以后的时间。"
+						f.err = locales.SnoozePastTime()
 						return
 					}
 					threads, when := f.threads, f.when
@@ -128,7 +129,7 @@ func (a *App) snoozeDialog(c *ui.Context) {
 	})
 }
 
-// snooze puts threads away in the 稍后处理 mailbox of their accounts until
+// snooze puts threads away in the Snoozed mailbox of their accounts until
 // a time, making that mailbox first where there is none.
 func (a *App) snooze(threads []int64, until time.Time) {
 	var missing []string
@@ -165,7 +166,7 @@ func (a *App) snooze(threads []int64, until time.Time) {
 		a.update(func() {
 			if err != nil {
 				log.Printf("snooze: %v", err)
-				a.notice = "没能建立“" + snoozeName + "”文件夹：" + errorText(err)
+				a.fail(func() string { return locales.SnoozeCreateFailed(locales.ViewSnoozed(), errorText(err)) })
 				return
 			}
 			for account, b := range made {
@@ -234,7 +235,7 @@ func (a *App) scheduleWake() {
 	a.wakeTimer = time.AfterFunc(time.Until(next), func() { a.update(a.reload) })
 }
 
-// woken is a thread back from 稍后处理, to tell of.
+// woken is a thread back from Snoozed, to tell of.
 type woken struct {
 	inbox, thread int64
 	subject       string
@@ -298,14 +299,13 @@ func (a *App) wakeSnoozed(snoozed []config.Snooze, boxes map[string][]store.Mail
 		a.saveSettings()
 		a.scheduleWake()
 		for _, w := range back {
-			title := "稍后处理的邮件回来了"
 			if a.win != nil && a.win.IsFocused() {
-				a.toasts = append(a.toasts, ui.Toast{Title: title + "：" + subject(w.subject)})
+				a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.SnoozeBackWithSubject(subject(w.subject))} })
 				continue
 			}
 			if !a.settings.Quiet {
 				a.showNotification(mygo.NotificationOptions{ID: "thread/" + strconv.FormatInt(w.inbox, 10) + "/" + strconv.FormatInt(w.thread, 10),
-					Title: title, Body: subject(w.subject)})
+					Title: locales.SnoozeBack(), Body: subject(w.subject)})
 			}
 		}
 	})

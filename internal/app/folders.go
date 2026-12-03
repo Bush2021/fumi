@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // folderForm is the dialog that names a new mailbox, or one renamed.
@@ -44,7 +46,7 @@ func (a *App) renameFolder(b store.Mailbox) {
 func (a *App) folderName(account, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("还没有名字。")
+		return "", errors.New(locales.FoldersNameEmpty())
 	}
 	seps := "/"
 	for _, b := range a.boxes[account] {
@@ -53,11 +55,11 @@ func (a *App) folderName(account, name string) (string, error) {
 		}
 	}
 	if i := strings.IndexAny(name, seps); i >= 0 {
-		return "", fmt.Errorf("名字里不能有“%c”。", name[i])
+		return "", errors.New(locales.FoldersNameSeparator(string([]rune(name[i:])[0])))
 	}
 	for _, b := range a.boxes[account] {
 		if b.ID != a.folder.box.ID && strings.EqualFold(b.Leaf(), name) && a.parentOf(b) == a.folderParent() {
-			return "", fmt.Errorf("这里已经有“%s”了。", name)
+			return "", errors.New(locales.FoldersNameTaken(name))
 		}
 	}
 	return name, nil
@@ -91,19 +93,24 @@ func (a *App) folderDialog(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	title := "新建文件夹"
-	if f.box.ID != 0 {
-		title = "重命名“" + mailboxName(f.box) + "”"
-	} else if p, ok := a.mailbox(fmt.Sprint("m", f.parent)); ok {
-		title = "在“" + mailboxName(p) + "”里新建文件夹"
+	acc, _ := a.account(f.account)
+	labels := acc.Kind == config.KindGmail
+	title := locales.FoldersNewFolderTitle()
+	if labels {
+		title = locales.FoldersNewLabelTitle()
 	}
-	if acc, ok := a.account(f.account); ok && acc.Kind == config.KindGmail {
-		title = strings.Replace(title, "文件夹", "标签", 1)
+	if f.box.ID != 0 {
+		title = locales.FoldersRenameTitle(mailboxName(f.box))
+	} else if p, ok := a.mailbox(fmt.Sprint("m", f.parent)); ok {
+		title = locales.FoldersNewFolderInTitle(mailboxName(p))
+		if labels {
+			title = locales.FoldersNewLabelInTitle(mailboxName(p))
+		}
 	}
 	ui.Modal(c, &f.open, func() {
 		ui.Column(c).Width(400).Gap(16).Children(func() {
 			ui.Text(c, title).FontSize(20).FontWeight(600)
-			field := ui.TextInput(c.Key("folder-name"), &f.name).AutoFocus().Placeholder("名字").Label("名字").Disabled(f.busy)
+			field := ui.TextInput(c.Key("folder-name"), &f.name).AutoFocus().Placeholder(locales.FoldersName()).Label(locales.FoldersName()).Disabled(f.busy)
 			if f.err != "" {
 				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
 			}
@@ -111,12 +118,12 @@ func (a *App) folderDialog(c *ui.Context) {
 				if f.busy {
 					ui.Spinner(c)
 				}
-				if kit.Button(c, "取消").Clicked() {
+				if kit.Button(c, locales.Cancel()).Clicked() {
 					f.open = false
 				}
-				label := "新建"
+				label := locales.FoldersCreate()
 				if f.box.ID != 0 {
-					label = "重命名"
+					label = locales.FoldersRename()
 				}
 				if ui.PrimaryButton(c, label).Disabled(f.busy).Clicked() || field.Submitted() {
 					a.saveFolder()
@@ -138,7 +145,7 @@ func (a *App) saveFolder() {
 	}
 	e := a.engine(f.account)
 	if e == nil {
-		f.err = "这个账户还没连上。"
+		f.err = locales.FoldersNotConnected()
 		return
 	}
 	f.busy, f.err = true, ""
@@ -156,7 +163,7 @@ func (a *App) saveFolder() {
 			f.busy = false
 			if err != nil {
 				log.Printf("folder: %v", err)
-				f.err = "服务器没有答应：" + errorText(err)
+				f.err = locales.FoldersServerRefused(errorText(err))
 				return
 			}
 			f.open = false
@@ -175,16 +182,16 @@ func (a *App) folderDeletionDialog(c *ui.Context) {
 		return
 	}
 	b := f.box
-	what, detail := "文件夹", "里面的邮件和子文件夹会从服务器上一起删除，不能撤销。"
+	title, detail := locales.FoldersDeleteFolderTitle(mailboxName(b)), locales.FoldersDeleteFolderDetail()
 	if acc, ok := a.account(b.Account); ok {
 		switch acc.Kind {
 		case config.KindGmail:
-			what, detail = "标签", "子标签也会删除。邮件不会删除，还在“所有邮件”和它们的其他标签里。"
+			title, detail = locales.FoldersDeleteLabelTitle(mailboxName(b)), locales.FoldersDeleteLabelDetail()
 		case config.KindGraph:
-			detail = "它和里面的邮件会移到“已删除邮件”。"
+			detail = locales.FoldersDeleteOutlookDetail()
 		}
 	}
-	switch ui.AlertDialog(c, &f.open, "删除"+what+"“"+mailboxName(b)+"”？", detail, "取消", "删除") {
+	switch ui.AlertDialog(c, &f.open, title, detail, locales.Cancel(), locales.Delete()) {
 	case 1:
 		*f = folderDeletion{}
 		e := a.engine(b.Account)
@@ -198,7 +205,7 @@ func (a *App) folderDeletionDialog(c *ui.Context) {
 			a.update(func() {
 				if err != nil {
 					log.Printf("folder: %v", err)
-					a.notice = "没能删除“" + mailboxName(b) + "”：" + errorText(err)
+					a.fail(func() string { return locales.FoldersDeleteFailed(mailboxName(b), errorText(err)) })
 					return
 				}
 				a.reload()
@@ -246,26 +253,26 @@ func (a *App) canDrop(d threadDrag, b store.Mailbox) bool {
 
 // mailboxMenu is the context menu of a mailbox in the sidebar.
 func (a *App) mailboxMenu(m *ui.Menu, b store.Mailbox, run *func()) {
-	if m.Item("全部标为已读").Disabled(b.Unread == 0 && b.Role != store.RoleInbox).Chosen() {
+	if m.Item(locales.FoldersMarkAllRead()).Disabled(b.Unread == 0 && b.Role != store.RoleInbox).Chosen() {
 		*run = func() { a.markMailboxRead(b) }
 	}
 	m.Separator()
 	acc, _ := a.account(b.Account)
-	folder := "文件夹"
+	newItem, subItem, deleteItem := locales.FoldersNewFolderItem(), locales.FoldersNewSubfolderItem(), locales.FoldersDeleteFolderItem()
 	if acc.Kind == config.KindGmail {
-		folder = "标签"
+		newItem, subItem, deleteItem = locales.FoldersNewLabelItem(), locales.FoldersNewSublabelItem(), locales.FoldersDeleteLabelItem()
 	}
-	if m.Item("新建" + folder + "…").Chosen() {
+	if m.Item(newItem).Chosen() {
 		*run = func() { a.newFolder(b.Account, 0) }
 	}
-	if a.canNest(b) && m.Item("新建子"+folder+"…").Chosen() {
+	if a.canNest(b) && m.Item(subItem).Chosen() {
 		*run = func() { a.newFolder(b.Account, b.ID) }
 	}
 	own := b.Role == "" && !b.NoSelect
-	if m.Item("重命名…").Disabled(!own).Chosen() {
+	if m.Item(locales.FoldersRenameItem()).Disabled(!own).Chosen() {
 		*run = func() { a.renameFolder(b) }
 	}
-	if m.Item("删除" + folder + "…").Disabled(!own).Chosen() {
+	if m.Item(deleteItem).Disabled(!own).Chosen() {
 		*run = func() { a.deleteFolder(b) }
 	}
 }

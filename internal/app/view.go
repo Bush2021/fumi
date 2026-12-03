@@ -7,10 +7,12 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // searchDelay is how long typing pauses before the list shows what it
@@ -33,12 +35,16 @@ func (a *App) view(c *ui.Context) {
 	a.folderDeletionDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
-	if a.notice != "" {
-		c.AddToast(ui.Toast{Title: a.notice, Type: "error"})
-		a.notice = ""
+	if l := i18n.Locale(); l != a.lang {
+		if a.lang != "" {
+			for _, mk := range a.shown {
+				a.showToast(c, mk)
+			}
+		}
+		a.lang = l
 	}
-	for _, t := range a.toasts {
-		c.AddToast(t)
+	for _, mk := range a.toasts {
+		a.showToast(c, mk)
 	}
 	a.toasts = nil
 	for _, id := range a.closing {
@@ -51,16 +57,31 @@ func (a *App) view(c *ui.Context) {
 var roleOrder = map[string]int{store.RoleInbox: 0, store.RoleFlagged: 1, store.RoleDrafts: 2, store.RoleSent: 3,
 	store.RoleArchive: 4, store.RoleAll: 5, store.RoleJunk: 6, store.RoleTrash: 7, "": 8}
 
-var roleNames = map[string]string{store.RoleInbox: "收件箱", store.RoleFlagged: "已加星标", store.RoleDrafts: "草稿",
-	store.RoleSent: "已发送", store.RoleArchive: "归档", store.RoleAll: "所有邮件", store.RoleJunk: "垃圾邮件", store.RoleTrash: "已删除"}
-
 var roleIcons = map[string]*ui.SVG{store.RoleInbox: iconInbox, store.RoleFlagged: iconStar, store.RoleDrafts: iconDraft,
 	store.RoleSent: iconSend, store.RoleArchive: iconArchive, store.RoleAll: iconMail, store.RoleJunk: iconJunk, store.RoleTrash: iconTrash}
 
 // mailboxName is how the sidebar and the title name a mailbox.
 func mailboxName(b store.Mailbox) string {
-	if n, ok := roleNames[b.Role]; ok {
-		return n
+	switch b.Role {
+	case store.RoleInbox:
+		return locales.ViewInbox()
+	case store.RoleFlagged:
+		return locales.ViewStarred()
+	case store.RoleDrafts:
+		return locales.ViewDrafts()
+	case store.RoleSent:
+		return locales.ViewSent()
+	case store.RoleArchive:
+		return locales.ViewArchive()
+	case store.RoleAll:
+		return locales.ViewAllMail()
+	case store.RoleJunk:
+		return locales.ViewSpam()
+	case store.RoleTrash:
+		return locales.ViewTrash()
+	}
+	if isSnooze(b) {
+		return locales.ViewSnoozed()
 	}
 	return b.Leaf()
 }
@@ -69,7 +90,7 @@ func mailboxName(b store.Mailbox) string {
 // others by name, each after its parent.
 func sorted(boxes []store.Mailbox) []store.Mailbox {
 	out := slices.Clone(boxes)
-	// 稍后处理 comes after the inbox.
+	// Snoozed comes after the inbox.
 	rank := func(b store.Mailbox) int {
 		if isSnooze(b) {
 			return 1
@@ -95,7 +116,7 @@ func (a *App) sidebar(c *ui.Context) {
 	kit.SidebarHeader(c, "Fumi", "")
 	if len(a.accounts.List) > 0 {
 		ui.Row(c).Padding(0, 12, 8).Children(func() {
-			compose := ui.PrimaryButton(c.Key("compose"), "写邮件").Grow(1).Tooltip("C")
+			compose := ui.PrimaryButton(c.Key("compose"), locales.Compose()).Grow(1).Tooltip("C")
 			if compose.Clicked() {
 				a.compose()
 			}
@@ -105,7 +126,7 @@ func (a *App) sidebar(c *ui.Context) {
 	var menuRun func()
 	side := ui.Sidebar(c, &nav, func() {
 		if slices.ContainsFunc(a.accounts.List, hasCalendars) {
-			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, "日历", a.nav == navCalendar, nil)
+			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, locales.ViewCalendar(), a.nav == navCalendar, nil)
 		}
 		if len(a.accounts.List) > 1 {
 			n := a.unread()
@@ -113,7 +134,7 @@ func (a *App) sidebar(c *ui.Context) {
 			if n > 0 {
 				badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(n))) }
 			}
-			kit.NavItem(c.Key(navUnified), navUnified, iconInboxes, "所有收件箱", a.nav == navUnified, badge)
+			kit.NavItem(c.Key(navUnified), navUnified, iconInboxes, locales.ViewAllInboxes(), a.nav == navUnified, badge)
 		}
 		for _, acc := range a.accounts.List {
 			open, ok := a.open[acc.ID]
@@ -149,7 +170,7 @@ func (a *App) sidebar(c *ui.Context) {
 		}
 		if waiting := len(a.outgoing) - len(a.undoing); waiting > 0 {
 			n := strconv.Itoa(waiting)
-			kit.NavItem(c.Key(navOutbox), navOutbox, iconSend, "发件箱", a.nav == navOutbox, func() { kit.Figure(ui.Badge(c, n)) })
+			kit.NavItem(c.Key(navOutbox), navOutbox, iconSend, locales.ViewOutbox(), a.nav == navOutbox, func() { kit.Figure(ui.Badge(c, n)) })
 		}
 	}).Grow(1).Background(ui.Transparent)
 	if side.Changed() {
@@ -172,20 +193,20 @@ func (a *App) statusFoot(c *ui.Context) {
 		if r == nil {
 			continue
 		}
-		rank, w, col := 0, "已同步", t.Success
+		rank, w, col := 0, locales.ViewSynced(), t.Success
 		switch r.status.State {
 		case backend.Connecting, backend.Syncing:
-			rank, w, col = 1, "正在同步", t.Warning
+			rank, w, col = 1, locales.ViewSyncing(), t.Warning
 		case backend.Offline:
-			rank, w, col = 2, "无法连接", t.Danger
+			rank, w, col = 2, locales.ViewOffline(), t.Danger
 		case backend.Failed:
-			rank, w, col = 3, "登录失败", t.Danger
+			rank, w, col = 3, locales.ViewSignInFailed(), t.Danger
 		}
 		if rank > worst {
 			worst, word, color = rank, w, col
 			tip = ""
 			if r.status.Err != nil {
-				tip = acc.Label() + "：" + errorText(r.status.Err)
+				tip = locales.ViewAccountError(acc.Label(), errorText(r.status.Err))
 			}
 		}
 	}
@@ -201,7 +222,7 @@ func (a *App) statusFoot(c *ui.Context) {
 		} else {
 			ui.Spacer(c)
 		}
-		gear := kit.IconButton(c, "settings", iconSettings, "设置", "")
+		gear := kit.IconButton(c, "settings", iconSettings, locales.ViewSettings(), "")
 		if a.nav == navSettings {
 			gear.Background(t.Accent.Alpha(.12)).TextColor(t.Accent)
 		}
@@ -222,8 +243,8 @@ func (a *App) page(c *ui.Context) {
 	case len(a.accounts.List) == 0:
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).DragWindow().Children(func() { kit.Title(c, "Fumi") })
-			kit.Empty(c, iconMail, "还没有邮箱账户", "", func() {
-				if ui.PrimaryButton(c, "添加账户").Clicked() {
+			kit.Empty(c, iconMail, locales.ViewNoAccounts(), "", func() {
+				if ui.PrimaryButton(c, locales.ViewAddAccount()).Clicked() {
 					a.form.start()
 				}
 			})
@@ -244,10 +265,10 @@ func (a *App) listPane(c *ui.Context) {
 		title = mailboxName(b)
 	}
 	if l.unified {
-		title = "所有收件箱"
+		title = locales.ViewAllInboxes()
 	}
 	if l.query != "" {
-		title = "搜索结果"
+		title = locales.ViewSearchResults()
 	}
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
@@ -261,12 +282,12 @@ func (a *App) listPane(c *ui.Context) {
 				default:
 					all = ui.CheckMixed
 				}
-				kit.CheckboxState(c.Key("check-all"), &all, "").Label("全选").Tooltip("全选").OnClick(func() { l.checkAll(all == ui.CheckOn) })
+				kit.CheckboxState(c.Key("check-all"), &all, "").Label(locales.ViewSelectAll()).Tooltip(locales.ViewSelectAll()).OnClick(func() { l.checkAll(all == ui.CheckOn) })
 			}
-			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, "全部标为已读", "全部标为已读").Clicked() {
+			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, locales.ViewMarkAllRead(), locales.ViewMarkAllRead()).Clicked() {
 				a.markAllRead()
 			}
-			if kit.IconButton(c, "refresh", iconRefresh, "刷新", "").Clicked() {
+			if kit.IconButton(c, "refresh", iconRefresh, locales.ViewRefresh(), "").Clicked() {
 				for id, r := range a.engines {
 					if l.unified || (hasBox && id == b.Account) {
 						r.engine.Wake()
@@ -275,7 +296,7 @@ func (a *App) listPane(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
-			search := kit.SearchField(c.Key("search"), &a.typed).Placeholder("搜索邮件").Label("搜索邮件").Grow(1).Bind(&a.searchField)
+			search := kit.SearchField(c.Key("search"), &a.typed).Placeholder(locales.ViewSearchMail()).Label(locales.ViewSearchMail()).Grow(1).Bind(&a.searchField)
 			if search.Changed() {
 				a.typedAt = time.Now()
 				c.After(searchDelay)
@@ -309,9 +330,9 @@ func (a *App) emptyRow(c *ui.Context, hasBox bool, b store.Mailbox) {
 	label := ""
 	switch {
 	case b.Role == store.RoleJunk:
-		label = "清空垃圾邮件"
+		label = locales.ViewEmptySpam()
 	case b.Role == store.RoleTrash && a.canIn(verbDelete, b.Account, b.ID):
-		label = "清空已删除"
+		label = locales.ViewEmptyTrash()
 	default:
 		return
 	}
@@ -326,17 +347,17 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 	l := &a.list
 	t := c.Theme()
 	if !l.loaded {
-		ui.Column(c).Grow(1).Padding(24).AlignItems(ui.Center).Children(func() { ui.Spinner(c).Label("正在载入") })
+		ui.Column(c).Grow(1).Padding(24).AlignItems(ui.Center).Children(func() { ui.Spinner(c).Label(locales.Loading()) })
 		return
 	}
 	if len(l.threads) == 0 {
 		switch {
 		case l.query != "":
-			kit.Empty(c, iconSearch, "没有找到邮件", "", func() { a.serverSearchRow(c) })
+			kit.Empty(c, iconSearch, locales.ViewNoResults(), "", func() { a.serverSearchRow(c) })
 		case hasBox && a.syncing(b.Account):
-			kit.Empty(c, iconInbox, "正在同步", "", nil)
+			kit.Empty(c, iconInbox, locales.ViewSyncing(), "", nil)
 		default:
-			kit.Empty(c, iconInbox, "这里没有邮件", "", nil)
+			kit.Empty(c, iconInbox, locales.ViewEmpty(), "", nil)
 		}
 		return
 	}
@@ -392,7 +413,7 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 				}
 			}
 			on := l.checked() && l.picks.Has(id)
-			kit.Checkbox(rc.Key("check"), &on, "").Label("选择 " + subjectOf(r)).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
+			kit.Checkbox(rc.Key("check"), &on, "").Label(locales.ViewSelectThread(subjectOf(r))).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
 			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
 			if r.Unread {
 				mark.Background(dot)
@@ -401,11 +422,11 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 				ui.Row(rc).Gap(6).AlignItems(ui.Baseline).PaddingEnd(room).Children(func() {
 					who := senders(r.Senders)
 					if outgoing && len(r.To) > 0 {
-						who = "收件人：" + strings.Join(names(r.To), ", ")
+						who = locales.ViewTo(strings.Join(names(r.To), ", "))
 					}
 					ui.Text(rc, who).SingleLine().MinWidth(0).FontWeight(weight).TextColor(fg)
 					if r.Draft {
-						ui.Text(rc, "草稿").TextColor(t.Warning).Shrink(0)
+						ui.Text(rc, locales.ViewDraft()).TextColor(t.Warning).Shrink(0)
 					}
 					if r.Count > 1 {
 						kit.Figure(ui.Text(rc, strconv.Itoa(r.Count)).FontSize(12).TextColor(muted)).Shrink(0)
@@ -418,10 +439,10 @@ func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
 				ui.Row(rc).Gap(6).AlignItems(ui.Center).PaddingEnd(room).Children(func() {
 					ui.Text(rc, subjectOf(r)).SingleLine().Grow(1).MinWidth(0).FontWeight(weight).TextColor(fg)
 					if r.Attachments && !hover {
-						ui.Icon(rc, iconPaperclip).Size(13, 13).TextColor(muted).Label("有附件")
+						ui.Icon(rc, iconPaperclip).Size(13, 13).TextColor(muted).Label(locales.ViewHasAttachment())
 					}
 					if r.Flagged && !hover {
-						ui.Icon(rc, iconStarred).Size(13, 13).TextColor(fg).Label("已加星标")
+						ui.Icon(rc, iconStarred).Size(13, 13).TextColor(fg).Label(locales.ViewIsStarred())
 					}
 				})
 				ui.Text(rc, r.Snippet+" ").FontSize(12).TextColor(muted).SingleLine()
@@ -455,23 +476,23 @@ func (a *App) rowActions(c *ui.Context, id int64, r store.ThreadRow, run *func()
 	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
 	ui.Row(c.Key("actions")).Absolute().Right(10).Top(19).Gap(2).Children(func() {
 		if can(verbArchive) {
-			rowButton(c, "archive", iconArchive, "归档").OnClick(do(verbArchive))
+			rowButton(c, "archive", iconArchive, locales.Archive()).OnClick(do(verbArchive))
 		}
 		if can(verbDelete) {
-			rowButton(c, "delete", iconTrash, "删除").OnClick(do(verbDelete))
+			rowButton(c, "delete", iconTrash, locales.Delete()).OnClick(do(verbDelete))
 		}
 		if r.Unread {
-			rowButton(c, "read", iconMailOpen, "标为已读").OnClick(do(verbRead))
+			rowButton(c, "read", iconMailOpen, locales.MarkRead()).OnClick(do(verbRead))
 		} else {
-			rowButton(c, "read", iconMail, "标为未读").OnClick(do(verbUnread))
+			rowButton(c, "read", iconMail, locales.MarkUnread()).OnClick(do(verbUnread))
 		}
 		if r.Flagged {
-			rowButton(c, "star", iconStarred, "取消星标").OnClick(do(verbStar))
+			rowButton(c, "star", iconStarred, locales.Unstar()).OnClick(do(verbStar))
 		} else {
-			rowButton(c, "star", iconStar, "加星标").OnClick(do(verbStar))
+			rowButton(c, "star", iconStar, locales.Star()).OnClick(do(verbStar))
 		}
 		if can(verbSnooze) {
-			rowButton(c, "snooze", iconClock, "稍后处理").Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, run) })
+			rowButton(c, "snooze", iconClock, locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, run) })
 		}
 	})
 }
@@ -497,4 +518,32 @@ func subjectOf(r store.ThreadRow) string {
 func (a *App) syncing(account string) bool {
 	r := a.engines[account]
 	return r != nil && (r.status.State == backend.Syncing || r.status.State == backend.Connecting)
+}
+
+// fail tells of an error no page shows, in a toast.
+func (a *App) fail(say func() string) {
+	a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: say(), Type: "error"} })
+}
+
+// showToast shows the toast mk makes, and keeps mk while it shows.
+func (a *App) showToast(c *ui.Context, mk func() ui.Toast) {
+	t := mk()
+	if t.ID == "" {
+		a.toastN++
+		t.ID = "fumi-" + strconv.Itoa(a.toastN)
+		id, made := t.ID, mk
+		mk = func() ui.Toast { t := made(); t.ID = id; return t }
+	}
+	if a.shown == nil {
+		a.shown = map[string]func() ui.Toast{}
+	}
+	id, closed := t.ID, t.OnClose
+	t.OnClose = func() {
+		delete(a.shown, id)
+		if closed != nil {
+			closed()
+		}
+	}
+	a.shown[id] = mk
+	c.AddToast(t)
 }

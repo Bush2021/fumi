@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
@@ -14,6 +13,7 @@ import (
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // verb is what the user does to threads.
@@ -309,7 +309,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 		a.update(func() {
 			if err != nil {
 				log.Printf("act: %v", err)
-				a.notice = "没能完成：" + errorText(err)
+				a.fail(func() string { return locales.ActionsFailed(errorText(err)) })
 			}
 			if len(snoozed) > 0 {
 				a.settings.Snoozed = append(a.settings.Snoozed, snoozed...)
@@ -322,18 +322,21 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			undoID++
 			a.undo = undoable{undoID, parts}
 			u := a.undo
-			to := a.boxName(dest)
-			if v == verbSnooze {
-				to = scheduleText(until, now)
-			}
-			a.toasts = append(a.toasts, ui.Toast{ID: "moved", Title: movedText(v, len(threads), to),
-				Timeout: undoWindow, Action: "撤销", OnAction: func() { a.takeBack(u) },
-				OnClose: func() {
-					// Its time is over, and so is the move's wait.
-					if a.undo.id == u.id {
-						a.undo = undoable{}
-					}
-				}})
+			n := len(threads)
+			a.toasts = append(a.toasts, func() ui.Toast {
+				to := a.boxName(dest)
+				if v == verbSnooze {
+					to = scheduleText(until, now)
+				}
+				return ui.Toast{ID: "moved", Title: movedText(v, n, to),
+					Timeout: undoWindow, Action: locales.Undo(), OnAction: func() { a.takeBack(u) },
+					OnClose: func() {
+						// Its time is over, and so is the move's wait.
+						if a.undo.id == u.id {
+							a.undo = undoable{}
+						}
+					}}
+			})
 		})
 	}()
 }
@@ -407,26 +410,19 @@ func latest(targets []store.Target) []store.Target {
 }
 
 func movedText(v verb, n int, to string) string {
-	what := "会话"
-	if n > 1 {
-		what = fmt.Sprintf(" %d 个会话", n)
-	}
 	switch v {
 	case verbArchive:
-		return "已归档" + what
+		return locales.ActionsArchived(n)
 	case verbDelete:
-		return "已删除" + what
+		return locales.ActionsDeleted(n)
 	case verbJunk:
-		return "已将" + what + "标为垃圾邮件"
+		return locales.ActionsMarkedSpam(n)
 	case verbNotJunk:
-		return "已将" + what + "移回收件箱"
+		return locales.ActionsNotSpam(n)
 	case verbSnooze:
-		return strings.TrimSpace(what) + "会在" + to + " 回到收件箱"
+		return locales.ActionsSnoozed(n, to)
 	}
-	if n > 1 {
-		what += " "
-	}
-	return "已将" + what + "移到“" + to + "”"
+	return locales.ActionsMoved(n, to)
 }
 
 func (a *App) boxName(id int64) string {
@@ -458,9 +454,9 @@ func (a *App) takeBack(u undoable) {
 		a.update(func() {
 			switch {
 			case err != nil:
-				a.notice = "没能撤销：" + errorText(err)
+				a.fail(func() string { return locales.ActionsUndoFailed(errorText(err)) })
 			case short:
-				a.notice = "服务器上已经改好了，没法撤销。"
+				a.fail(func() string { return locales.ActionsUndoTooLate() })
 			}
 		})
 	}()
@@ -564,7 +560,7 @@ func (a *App) markMailboxRead(b store.Mailbox) {
 		a.update(func() {
 			if err != nil {
 				log.Printf("read all: %v", err)
-				a.notice = "没能全部标为已读：" + errorText(err)
+				a.fail(func() string { return locales.ActionsMarkAllReadFailed(errorText(err)) })
 				return
 			}
 			if e != nil {
@@ -587,14 +583,11 @@ func (a *App) confirmDialog(c *ui.Context) {
 		return
 	}
 	n := len(f.threads)
-	title := "永久删除这个会话？"
-	switch {
-	case f.box != "":
-		title = fmt.Sprintf("清空“%s”？", f.box)
-	case n > 1:
-		title = fmt.Sprintf("永久删除这 %d 个会话？", n)
+	title := locales.ActionsDeleteForeverTitle(max(n, 1))
+	if f.box != "" {
+		title = locales.ActionsEmptyTitle(f.box)
 	}
-	switch ui.AlertDialog(c, &f.open, title, "它们会从服务器上删除，不能撤销。", "取消", "永久删除") {
+	switch ui.AlertDialog(c, &f.open, title, locales.ActionsDeleteForeverBody(), locales.Cancel(), locales.ActionsDeleteForever()) {
 	case 1:
 		threads := f.threads
 		*f = confirmation{}
@@ -730,37 +723,37 @@ func (a *App) actionButtons(c *ui.Context) {
 	can := func(v verb) bool { return a.canAll(v, groups) }
 	unread, starred := a.marks(threads)
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		if can(verbArchive) && kit.IconButton(c, "archive", iconArchive, "归档", "归档（E）").Clicked() {
+		if can(verbArchive) && kit.IconButton(c, "archive", iconArchive, locales.Archive(), locales.ActionsShortcut(locales.Archive(), "E")).Clicked() {
 			a.act(verbArchive, threads, 0)
 		}
-		if can(verbDelete) && kit.IconButton(c, "delete", iconTrash, "删除", "删除（#）").Clicked() {
+		if can(verbDelete) && kit.IconButton(c, "delete", iconTrash, locales.Delete(), locales.ActionsShortcut(locales.Delete(), "#")).Clicked() {
 			a.act(verbDelete, threads, 0)
 		}
-		if can(verbJunk) && kit.IconButton(c, "junk", iconJunk, "标为垃圾邮件", "标为垃圾邮件（!）").Clicked() {
+		if can(verbJunk) && kit.IconButton(c, "junk", iconJunk, locales.ReportSpam(), locales.ActionsShortcut(locales.ReportSpam(), "!")).Clicked() {
 			a.act(verbJunk, threads, 0)
 		}
-		if can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, "不是垃圾邮件", "不是垃圾邮件（!）").Clicked() {
+		if can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, locales.NotSpam(), locales.ActionsShortcut(locales.NotSpam(), "!")).Clicked() {
 			a.act(verbNotJunk, threads, 0)
 		}
 		if unread {
-			if kit.IconButton(c, "read", iconMailOpen, "标为已读", "标为已读（Shift+I）").Clicked() {
+			if kit.IconButton(c, "read", iconMailOpen, locales.MarkRead(), locales.ActionsShortcut(locales.MarkRead(), "Shift+I")).Clicked() {
 				a.act(verbRead, threads, 0)
 			}
-		} else if kit.IconButton(c, "read", iconMail, "标为未读", "标为未读（Shift+U）").Clicked() {
+		} else if kit.IconButton(c, "read", iconMail, locales.MarkUnread(), locales.ActionsShortcut(locales.MarkUnread(), "Shift+U")).Clicked() {
 			a.act(verbUnread, threads, 0)
 		}
 		if starred {
-			if kit.IconButton(c, "star", iconStarred, "取消星标", "取消星标（S）").Clicked() {
+			if kit.IconButton(c, "star", iconStarred, locales.Unstar(), locales.ActionsShortcut(locales.Unstar(), "S")).Clicked() {
 				a.act(verbStar, threads, 0)
 			}
-		} else if kit.IconButton(c, "star", iconStar, "加星标", "加星标（S）").Clicked() {
+		} else if kit.IconButton(c, "star", iconStar, locales.Star(), locales.ActionsShortcut(locales.Star(), "S")).Clicked() {
 			a.act(verbStar, threads, 0)
 		}
-		if can(verbMove) && kit.IconButton(c, "move", iconFolderInput, "移动到", "移动到（V）").Clicked() {
+		if can(verbMove) && kit.IconButton(c, "move", iconFolderInput, locales.MoveTo(), locales.ActionsShortcut(locales.MoveTo(), "V")).Clicked() {
 			a.openPalette(true)
 		}
 		if can(verbSnooze) {
-			kit.IconButton(c, "snooze", iconClock, "稍后处理", "稍后处理").Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, nil) })
+			kit.IconButton(c, "snooze", iconClock, locales.Snooze(), locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, nil) })
 		}
 	})
 }
@@ -778,45 +771,45 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
 			mods  ui.Modifiers
 			key   ui.Key
 			kind  replyKind
-		}{{"回复", 0, ui.KeyR, replyOne}, {"回复全部", 0, ui.KeyA, replyAll}, {"转发", 0, ui.KeyF, forward}} {
+		}{{locales.Reply(), 0, ui.KeyR, replyOne}, {locales.ReplyAll(), 0, ui.KeyA, replyAll}, {locales.Forward(), 0, ui.KeyF, forward}} {
 			if m.Item(r.label).Shortcut(r.mods, r.key).Chosen() {
 				kind := r.kind
 				*run = func() { a.replyTo(id, kind) }
 			}
 		}
 		if row := a.list.rows[id]; row.From != "" {
-			if m.Item("查找来自 " + row.FromName + " 的邮件").Chosen() {
+			if m.Item(locales.ActionsFindFrom(row.FromName)).Chosen() {
 				from := row.From
 				*run = func() { a.search("from:" + from) }
 			}
 		}
 		m.Separator()
 	}
-	if m.Item("归档").Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).Chosen() {
+	if m.Item(locales.Archive()).Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).Chosen() {
 		*run = do(verbArchive)
 	}
-	if m.Item("删除").Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).Chosen() {
+	if m.Item(locales.Delete()).Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).Chosen() {
 		*run = do(verbDelete)
 	}
 	if can(verbNotJunk) {
-		if m.Item("不是垃圾邮件").Shortcut(ui.Shift, ui.Key1).Chosen() {
+		if m.Item(locales.NotSpam()).Shortcut(ui.Shift, ui.Key1).Chosen() {
 			*run = do(verbNotJunk)
 		}
-	} else if m.Item("标为垃圾邮件").Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).Chosen() {
+	} else if m.Item(locales.ReportSpam()).Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).Chosen() {
 		*run = do(verbJunk)
 	}
 	m.Separator()
 	unread, starred := a.marks(threads)
 	if unread {
-		if m.Item("标为已读").Shortcut(ui.Shift, ui.KeyI).Chosen() {
+		if m.Item(locales.MarkRead()).Shortcut(ui.Shift, ui.KeyI).Chosen() {
 			*run = do(verbRead)
 		}
-	} else if m.Item("标为未读").Shortcut(ui.Shift, ui.KeyU).Chosen() {
+	} else if m.Item(locales.MarkUnread()).Shortcut(ui.Shift, ui.KeyU).Chosen() {
 		*run = do(verbUnread)
 	}
-	star := "加星标"
+	star := locales.Star()
 	if starred {
-		star = "取消星标"
+		star = locales.Unstar()
 	}
 	if m.Item(star).Shortcut(0, ui.KeyS).Chosen() {
 		*run = do(verbStar)
@@ -825,7 +818,7 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
 	if one {
 		account, mailbox = groups[0].account, groups[0].mailbox
 	}
-	m.Submenu("移动到", func(m *ui.Menu) {
+	m.Submenu(locales.MoveTo(), func(m *ui.Menu) {
 		if !one {
 			return
 		}
@@ -839,7 +832,7 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
 			}
 		}
 	})
-	m.Submenu("稍后处理", func(m *ui.Menu) {
+	m.Submenu(locales.Snooze(), func(m *ui.Menu) {
 		if can(verbSnooze) {
 			a.snoozeMenu(m, threads, run)
 		}

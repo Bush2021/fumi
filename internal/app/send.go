@@ -15,6 +15,7 @@ import (
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 // onMain runs fn on the main thread, which owns the app's state, and
@@ -103,9 +104,9 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		return found{acc, ok, a.engine(it.Account)}
 	})
 	fail := func(err error, stuck bool) error {
-		// The toast said 邮件已发送, so the first failure to send says so.
+		// The toast said Message sent, so the first failure to send says so.
 		if !it.Sent && it.Err == "" {
-			a.update(func() { a.sendFailed(it, errorText(err), stuck) })
+			a.update(func() { a.sendFailed(it, err, stuck) })
 		}
 		it.Err, it.Stuck = errorText(err), stuck
 		if err := a.outbox.Save(it); err != nil {
@@ -114,7 +115,7 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		return err
 	}
 	if !f.ok {
-		return fail(errors.New("这个账户已经移除了。"), true)
+		return fail(errors.New(locales.ComposeAccountRemoved()), true)
 	}
 	if f.engine == nil {
 		return errors.New("the account's engine is not running")
@@ -178,18 +179,21 @@ func (a *App) undoSend() time.Duration {
 
 // sendFailed tells that a message did not go: in a toast that stays, and
 // in a notification when the window is not in front.
-func (a *App) sendFailed(it mailout.Item, why string, stuck bool) {
-	if !stuck {
-		why += " 稍后会自动重试。"
-	}
-	a.toasts = append(a.toasts, ui.Toast{ID: "failed/" + it.ID, Title: "邮件没能发出", Description: why, Type: "error",
-		Timeout: -1, Action: "查看", OnAction: func() { a.nav = navOutbox }})
+func (a *App) sendFailed(it mailout.Item, err error, stuck bool) {
+	a.toasts = append(a.toasts, func() ui.Toast {
+		why := errorText(err)
+		if !stuck {
+			why = locales.SendWillRetry(why)
+		}
+		return ui.Toast{ID: "failed/" + it.ID, Title: locales.SendFailed(), Description: why, Type: "error",
+			Timeout: -1, Action: locales.SendView(), OnAction: func() { a.nav = navOutbox }}
+	})
 	if a.win == nil || !a.win.IsFocused() {
 		title := it.Subject
 		if title == "" {
-			title = "（无主题）"
+			title = locales.NoSubject()
 		}
-		a.showNotification(mygo.NotificationOptions{ID: navOutbox, Title: "邮件没能发出", Body: title})
+		a.showNotification(mygo.NotificationOptions{ID: navOutbox, Title: locales.SendFailed(), Body: title})
 	}
 }
 
@@ -210,9 +214,9 @@ func (a *App) unsend(id string) {
 			a.loadOutbox()
 			switch {
 			case err != nil:
-				a.notice = "没能撤销：" + errorText(err)
+				a.fail(func() string { return locales.SendCouldNotUndo(errorText(err)) })
 			case !ok:
-				a.notice = "邮件已经发出，没法撤销。"
+				a.fail(func() string { return locales.SendAlreadySent() })
 			case cm != nil:
 				cm.sent, cm.dropped = false, false
 				cm.seen = cm.state()
