@@ -277,7 +277,7 @@ func (e *Engine) discoverAt(ctx context.Context, start string) error {
 		e.endpoint, e.home, e.single = endpoint, home, false
 		return nil
 	}
-	if _, err := c.FindCalendar(ctx, h.last.Path); err == nil {
+	if _, err = c.FindCalendar(ctx, h.last.Path); err == nil {
 		e.endpoint, e.home, e.single = endpoint, h.last.Path, true
 		return nil
 	}

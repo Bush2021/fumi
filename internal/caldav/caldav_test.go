@@ -322,3 +322,25 @@ func TestSyncCollection(t *testing.T) {
 		t.Errorf("tokens sent %q, want the expired t2 followed by a full sync", got)
 	}
 }
+
+// A server that knows the user but finds no calendars of theirs is not
+// where they are, and the search goes on to the next one.
+func TestDiscoverWithoutCalendars(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, _ := io.ReadAll(r.Body); !bytes.Contains(b, []byte("current-user-principal")) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.WriteHeader(http.StatusMultiStatus)
+		io.WriteString(w, `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop>`+
+			`<d:current-user-principal><d:href>/me/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status>`+
+			`</d:propstat></d:response></d:multistatus>`)
+	}))
+	t.Cleanup(srv.Close)
+	e := New(Config{Account: config.Account{Email: "me@example.com"}, URL: srv.URL, HTTP: &http.Client{Timeout: 10 * time.Second},
+		Auth: func(*http.Request) error { return nil }})
+	if err := e.discoverAt(context.Background(), srv.URL); err == nil {
+		t.Errorf("found calendars at %q", e.home)
+	}
+}
