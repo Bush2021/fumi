@@ -3,6 +3,7 @@ package store
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ncruces/go-sqlite3"
 )
@@ -129,9 +130,11 @@ func (s *Store) RenameMailbox(account, old, name string) error {
 		if delim == "" {
 			return nil
 		}
+		// SQLite's substr counts characters.
 		prefix := old + delim
+		n := utf8.RuneCountInString(prefix)
 		return c.exec("UPDATE mailboxes SET name = ? || substr(name, ?) WHERE account = ? AND substr(name, 1, ?) = ?",
-			name+delim, len(prefix)+1, account, len(prefix), prefix)
+			name+delim, n+1, account, n, prefix)
 	})
 	if err == nil {
 		s.changed(Change{Account: account})

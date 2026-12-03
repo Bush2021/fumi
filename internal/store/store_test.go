@@ -190,3 +190,21 @@ func TestSearchAlso(t *testing.T) {
 		t.Errorf("terms %+v", got)
 	}
 }
+
+func TestRenameMailboxWithChildren(t *testing.T) {
+	s := open(t)
+	if _, err := s.SetMailboxes("a", []Mailbox{{Name: "项目", Delim: "/"}, {Name: "项目/甲", Delim: "/"}, {Name: "项目/甲/一", Delim: "/"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameMailbox("a", "项目", "工程"); err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ := s.Mailboxes("a")
+	var names []string
+	for _, b := range boxes {
+		names = append(names, b.Name)
+	}
+	if want := []string{"工程", "工程/甲", "工程/甲/一"}; !slices.Equal(names, want) {
+		t.Errorf("%q, want %q", names, want)
+	}
+}
