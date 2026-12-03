@@ -77,10 +77,35 @@ type Engine struct {
 	// home is the account's calendar home, or the one calendar URL names.
 	endpoint, home string
 	single         bool
+	// sites are the hosts whose registered domains get the credentials:
+	// the calendar server's, or while it is looked for, the mail server's
+	// and the one DNS names. The address's own domain may be a web host
+	// of another company.
+	sites      []string
+	challenged bool
+	reached    string // where discovery found the server, for Found
 }
 
 func New(cfg Config) *Engine {
-	return &Engine{cfg: cfg, wake: make(chan struct{}, 1)}
+	e := &Engine{cfg: cfg, wake: make(chan struct{}, 1)}
+	if cfg.URL != "" {
+		e.sites = []string{hostname(cfg.URL)}
+	} else {
+		e.sites, e.challenged = []string{cfg.Account.IMAP.Host}, true
+	}
+	return e
+}
+
+func hostname(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+func (e *Engine) trusted(u *url.URL) bool {
+	return slices.ContainsFunc(e.sites, func(h string) bool { return sameSite(u.Hostname(), h) })
 }
 
 // Wake syncs now.
@@ -135,7 +160,7 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 func (e *Engine) client(endpoint string) (*caldav.Client, *davHTTP, error) {
-	h := newDavHTTP(e.cfg.HTTP, e.cfg.Auth)
+	h := newDavHTTP(e.cfg.HTTP, e.cfg.Auth, e.trusted, e.challenged)
 	c, err := caldav.NewClient(h, endpoint)
 	return c, h, err
 }
@@ -227,6 +252,7 @@ func (e *Engine) discover(ctx context.Context) error {
 	var candidates []string
 	if u, err := caldav.DiscoverContextURL(ctx, domain); err == nil {
 		candidates = append(candidates, u)
+		e.sites = append(e.sites, hostname(u))
 	}
 	candidates = append(candidates, "https://"+domain+"/.well-known/caldav")
 	if h := e.cfg.Account.IMAP.Host; h != "" && h != domain {
@@ -236,7 +262,7 @@ func (e *Engine) discover(ctx context.Context) error {
 		err := e.discoverAt(ctx, u)
 		if err == nil {
 			if e.cfg.Found != nil {
-				e.cfg.Found(u)
+				e.cfg.Found(e.reached)
 			}
 			return nil
 		}
@@ -265,6 +291,7 @@ func (e *Engine) discoverAt(ctx context.Context, start string) error {
 	if err != nil {
 		return google(err)
 	}
+	e.reached = h.last.String()
 	// Later requests go where the redirects led, as the paths the server
 	// answers with are on that host.
 	at := *h.last
