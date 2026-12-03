@@ -39,7 +39,7 @@ const (
 
 // selected are the properties of a message the sync reads.
 const selected = "subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,isDraft,flag,hasAttachments," +
-	"internetMessageId,conversationId,bodyPreview,inferenceClassification"
+	"internetMessageId,conversationId,bodyPreview,inferenceClassification,lastModifiedDateTime"
 
 // Config is what an engine needs of its account.
 type Config struct {
@@ -299,6 +299,7 @@ type message struct {
 	Bcc      []recipient `json:"bccRecipients"`
 	ReplyTo  []recipient `json:"replyTo"`
 	Received time.Time   `json:"receivedDateTime"`
+	Modified time.Time   `json:"lastModifiedDateTime"`
 	IsRead   bool        `json:"isRead"`
 	IsDraft  bool        `json:"isDraft"`
 	Flag     struct {
@@ -331,6 +332,11 @@ func (e *Engine) convert(b store.Mailbox, m message) store.Message {
 	out := store.Message{Account: e.account(), Mailbox: b.ID, Remote: m.ID, Date: m.Received, Subject: m.Subject,
 		MessageID: strings.Trim(m.InternetMessageID, "<> "), Flags: m.flags(), Snippet: strings.Join(strings.Fields(m.BodyPreview), " "),
 		Attached: m.HasAttachments}
+	if m.IsDraft && !m.Modified.IsZero() {
+		// Outlook changes a draft in place: when it was saved tells
+		// another client's changes from Fumi's copy.
+		out.Date = m.Modified
+	}
 	if m.From != nil {
 		out.From = m.From.address()
 	}

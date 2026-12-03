@@ -24,6 +24,8 @@ type fakeEngine struct {
 	refuse error         // what Send returns
 	// created, when set, is told of the mailboxes it makes.
 	created func(parent int64, name string)
+	// st, when set, keeps the bodies of raw that FetchBody fetches.
+	st *store.Store
 }
 
 var _ backend.Engine = (*fakeEngine)(nil)
@@ -41,7 +43,15 @@ func (f *fakeEngine) Kick() {
 	f.kicks++
 	f.mu.Unlock()
 }
-func (f *fakeEngine) FetchBody(context.Context, store.Message) error { return nil }
+func (f *fakeEngine) FetchBody(_ context.Context, m store.Message) error {
+	f.mu.Lock()
+	raw := f.raw[m.ID]
+	f.mu.Unlock()
+	if raw == nil || f.st == nil {
+		return nil
+	}
+	return backend.SaveRaw(f.st, m, raw)
+}
 func (f *fakeEngine) FetchPart(_ context.Context, _ store.Message, p mailmime.Part) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

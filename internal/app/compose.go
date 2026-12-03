@@ -89,8 +89,9 @@ type composer struct {
 	messageID   string // the draft's and then the message's, without angle brackets
 	seen        string // the state of the composer last looked at
 	changedAt   time.Time
-	localDirty  bool // changed since the draft was last written to disk
-	serverDirty bool // changed since it was last put on the server
+	localDirty  bool      // changed since the draft was last written to disk
+	serverDirty bool      // changed since it was last put on the server
+	uploaded    time.Time // the date of the copy last put on the server
 	saving      bool
 	onServers   []string // accounts whose Drafts mailbox got a copy of the draft
 	sent        bool
@@ -287,6 +288,7 @@ func (a *App) reply(kind replyKind) {
 		if (!ok || err != nil) && e != nil {
 			if err = e.FetchBody(ctx, m); err == nil {
 				b, ok, err = a.store.Body(m.ID)
+				m = a.withParts(m)
 			}
 		}
 		var inline []mailout.Inline
@@ -295,6 +297,9 @@ func (a *App) reply(kind replyKind) {
 			inline, imgErr = a.quotedImages(ctx, e, m, b.HTML)
 		}
 		a.update(func() {
+			if kind == forward && e != nil {
+				a.forwardAttachments(cm, e, m)
+			}
 			if err != nil || !ok {
 				cm.quoting = false
 				cm.err = locales.ComposeQuoteNotLoaded()
@@ -307,23 +312,34 @@ func (a *App) reply(kind replyKind) {
 			}
 		})
 	}()
-	if kind == forward && e != nil {
-		for _, p := range m.Structure.Attachments {
-			cm.fetching++
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-				data, err := e.FetchPart(ctx, m, p)
-				cancel()
-				a.update(func() {
-					cm.fetching--
-					if err != nil {
-						cm.err = locales.ComposeAttachmentNotLoaded(p.Name, errorText(err))
-						return
-					}
-					cm.files = append(cm.files, attachment{p.Name, p.Type, data})
-				})
-			}()
-		}
+}
+
+// withParts returns m as the cache has it once its body is fetched: Gmail
+// and Graph list a message without its parts, which the body tells.
+func (a *App) withParts(m store.Message) store.Message {
+	if fresh, ok, err := a.store.Message(m.ID); err == nil && ok {
+		return fresh
+	}
+	return m
+}
+
+// forwardAttachments fetches the files of the message a forward carries.
+func (a *App) forwardAttachments(cm *composer, e backend.Engine, m store.Message) {
+	for _, p := range m.Structure.Attachments {
+		cm.fetching++
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			data, err := e.FetchPart(ctx, m, p)
+			cancel()
+			a.update(func() {
+				cm.fetching--
+				if err != nil {
+					cm.err = locales.ComposeAttachmentNotLoaded(p.Name, errorText(err))
+					return
+				}
+				cm.files = append(cm.files, attachment{p.Name, p.Type, data})
+			})
+		}()
 	}
 }
 

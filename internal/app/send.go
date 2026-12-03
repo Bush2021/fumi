@@ -220,6 +220,8 @@ func (a *App) unsend(id string) {
 			case cm != nil:
 				cm.sent, cm.dropped = false, false
 				cm.seen = cm.state()
+				// Sending deleted the server's copy.
+				cm.localDirty, cm.serverDirty = true, true
 				cm.body.Focus()
 				// A reply goes back below its thread, while it shows.
 				if cm.thread != 0 && cm.thread == a.reader.thread && a.inline == nil {

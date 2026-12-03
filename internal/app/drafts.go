@@ -54,6 +54,8 @@ type draft struct {
 	// Pending is a draft newer than its copy on the server, which a
 	// restart sends there.
 	Pending bool
+	// Uploaded is the date of the copy last put on the server.
+	Uploaded time.Time
 }
 
 // draftWrites lets one draft be written at a time: two saves of the same
@@ -111,7 +113,7 @@ func (a *App) autosave(c *ui.Context, cm *composer) {
 func (a *App) draftOf(cm *composer) draft {
 	return draft{Account: cm.account, From: cm.from, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
 		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig,
-		Servers: cm.onServers}
+		Servers: cm.onServers, Uploaded: cm.uploaded}
 }
 
 // saveLocal writes a composer's draft to disk, its files beside it, and
@@ -197,6 +199,7 @@ func (a *App) saveServer(cm *composer) {
 	m.MessageID = cm.messageID
 	account := acc.ID
 	state := cm.state()
+	date := m.Date
 	go func() {
 		raw, _, err := mailout.Build(m, true)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -211,8 +214,11 @@ func (a *App) saveServer(cm *composer) {
 				log.Printf("draft on the server: %v", err)
 				cm.serverDirty = true
 			default:
-				if err == nil && !slices.Contains(cm.onServers, account) {
-					cm.onServers = append(cm.onServers, account)
+				if err == nil {
+					cm.uploaded = date
+					if !slices.Contains(cm.onServers, account) {
+						cm.onServers = append(cm.onServers, account)
+					}
 				}
 				if cm.state() == state && !cm.sent && !cm.dropped {
 					a.saveLocal(cm, false, nil)
@@ -268,13 +274,25 @@ func (a *App) dropServerDraft(cm *composer) {
 	}()
 }
 
-// keepDraft saves a composer closed unsent, on disk and on the server.
+// keepDraft saves a composer closed unsent, on disk and on the server,
+// when it changed: a draft opened and closed as it was leaves the server's
+// copy alone, which another client may have changed since.
 func (a *App) keepDraft(cm *composer) {
-	if cm.empty() || cm.sent || cm.dropped || cm.messageID == "" {
+	if cm.empty() || cm.sent || cm.dropped || cm.messageID == "" || !cm.unsaved() {
 		return
 	}
 	a.saveLocal(cm, true, nil)
 	a.saveServer(cm)
+}
+
+// unsaved tells a composer with changes not yet saved on the server, or
+// on disk.
+func (cm *composer) unsaved() bool {
+	if s := cm.state(); s != cm.seen {
+		cm.seen = s
+		cm.localDirty, cm.serverDirty = true, true
+	}
+	return cm.localDirty || cm.serverDirty
 }
 
 // keepDrafts writes the drafts of the composers open to disk, as the app
@@ -285,7 +303,7 @@ func (a *App) keepDrafts() {
 		all = append(all, a.inline)
 	}
 	for _, cm := range all {
-		if cm.empty() || cm.sent || cm.dropped || cm.messageID == "" {
+		if cm.empty() || cm.sent || cm.dropped || cm.messageID == "" || !cm.unsaved() {
 			continue
 		}
 		done := make(chan struct{})
@@ -361,10 +379,7 @@ func (a *App) editDraft(m store.Message, thread int64) {
 	}
 	e := a.engine(m.Account)
 	go func() {
-		cm, err := a.loadDraft(m)
-		if err != nil {
-			cm, err = a.draftFromMessage(e, m)
-		}
+		cm, err := a.draftToEdit(e, m)
 		a.update(func() {
 			if err != nil {
 				a.fail(func() string { return locales.DraftsCouldNotOpen(errorText(err)) })
@@ -385,6 +400,29 @@ func (a *App) editDraft(m store.Message, thread int64) {
 			a.openComposer(cm)
 		})
 	}()
+}
+
+// draftToEdit makes the composer of a draft of the Drafts mailbox: from
+// what Fumi kept of it on disk, unless another client saved it since, or
+// else from the message itself.
+func (a *App) draftToEdit(e backend.Engine, m store.Message) (*composer, error) {
+	cm, err := a.loadDraft(m)
+	if err == nil && !changedElsewhere(cm, m) {
+		return cm, nil
+	}
+	fresh, ferr := a.draftFromMessage(e, m)
+	if ferr != nil && err == nil {
+		// Offline, the copy on disk is better than none.
+		return cm, nil
+	}
+	return fresh, ferr
+}
+
+// changedElsewhere tells a draft kept on disk that another client saved
+// on the server after Fumi last did. Servers date Fumi's own copy as they
+// receive it, up to minutes after Fumi does.
+func changedElsewhere(cm *composer, m store.Message) bool {
+	return !cm.serverDirty && m.Date.After(cm.uploaded.Add(5*time.Minute))
 }
 
 func (a *App) loadDraft(m store.Message) (*composer, error) {
@@ -411,7 +449,7 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	cm.doc.SetText(withImages(d.Body, imgs))
 	cm.sig = d.Signature
 	cm.quote, cm.inReplyTo, cm.refs, cm.answers = d.Quote, d.InReplyTo, d.References, d.Answers
-	cm.onServers = d.Servers
+	cm.onServers, cm.uploaded, cm.serverDirty = d.Servers, d.Uploaded, d.Pending
 	for _, di := range d.QuoteImages {
 		data, err := os.ReadFile(filepath.Join(dir, di.File))
 		if err != nil {
@@ -440,6 +478,7 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 	if (!ok || err != nil) && e != nil {
 		if err = e.FetchBody(ctx, m); err == nil {
 			b, ok, err = a.store.Body(m.ID)
+			m = a.withParts(m)
 		}
 	}
 	if err != nil {
