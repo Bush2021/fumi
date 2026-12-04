@@ -282,6 +282,40 @@ func TestThreadsOfSeveralMailboxes(t *testing.T) {
 	}
 }
 
+// A search narrowed to mailboxes, which may be the trash, and to dates.
+func TestSearchScope(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Trash", Role: RoleTrash}})
+	inbox, trash := boxes[0].ID, boxes[1].ID
+	day := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: inbox, UID: 1, MessageID: "1", Date: day, Subject: "Plan"},
+		{Account: "a", Mailbox: inbox, UID: 2, MessageID: "2", Date: day.Add(48 * time.Hour), Subject: "Plan B"},
+		{Account: "a", Mailbox: trash, UID: 1, MessageID: "3", Date: day.Add(24 * time.Hour), Subject: "Plan C"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	words := ParseQuery("plan")
+	inTrash := words
+	inTrash.Mailboxes = []int64{trash}
+	for name, c := range map[string]struct {
+		q    Query
+		want int
+	}{
+		"words":           {words, 2},
+		"words in trash":  {inTrash, 1},
+		"inbox":           {Query{Mailboxes: []int64{inbox}}, 2},
+		"since":           {Query{Since: day.Add(time.Hour)}, 1},
+		"until":           {Query{Until: day.Add(time.Hour)}, 1},
+		"since and until": {Query{Since: day.Add(time.Hour), Until: day.Add(30 * time.Hour), Mailboxes: []int64{inbox, trash}}, 1},
+		"nothing":         {Query{}, 0},
+	} {
+		if got, err := s.Search("a", c.q, 10); err != nil || len(got) != c.want {
+			t.Errorf("%s: %d threads, want %d (%v)", name, len(got), c.want, err)
+		}
+	}
+}
+
 // A reader in another process finds what Fumi writes, cannot write, and
 // leaves a cache it cannot read as it is.
 func TestOpenReadOnly(t *testing.T) {

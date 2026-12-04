@@ -105,6 +105,12 @@ type Query struct {
 	// Also are messages a search on the server found, which match as the
 	// index's do: the index has only the words of bodies fetched.
 	Also []int64
+	// Mailboxes, when there are any, are those the messages must be in;
+	// without them, they are in any but the trash and the junk.
+	Mailboxes []int64
+	// Since and Until, when not zero, bound the messages' dates: from
+	// Since, before Until.
+	Since, Until time.Time
 }
 
 // Term is a word of a search, with its key, as from:ada, or none.
@@ -128,18 +134,34 @@ func ParseQuery(s string) Query { return Query{Expr: Parse(s)} }
 // Search returns the threads of an account, or of every account when it is
 // "", with messages that match q, the latest first, at most limit of them.
 func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
-	cond, args, ok := q.Expr.where(compiling{now: time.Now(), also: q.Also})
-	if !ok {
+	cond, args, words := q.Expr.where(compiling{now: time.Now(), also: q.Also})
+	if !words && len(q.Mailboxes) == 0 && q.Since.IsZero() && q.Until.IsZero() {
 		return nil, nil
 	}
 	var where strings.Builder
-	where.WriteString(visible + " AND " + cond)
-	// As ThreadRows of a search, which shows none of the trash or the junk:
-	// a thread found only there would be a blank row.
-	where.WriteString(" AND x.role NOT IN ('trash', 'junk')")
+	where.WriteString(visible)
+	if words {
+		where.WriteString(" AND " + cond)
+	}
+	if len(q.Mailboxes) > 0 {
+		where.WriteString(" AND m.mailbox IN (" + placeholders(len(q.Mailboxes)) + ")")
+		args = append(args, anys(q.Mailboxes)...)
+	} else {
+		// As ThreadRows of a search, which shows none of the trash or the
+		// junk: a thread found only there would be a blank row.
+		where.WriteString(" AND x.role NOT IN ('trash', 'junk')")
+	}
 	if account != "" {
 		where.WriteString(" AND m.account = ?")
 		args = append(args, account)
+	}
+	if !q.Since.IsZero() {
+		where.WriteString(" AND m.date >= ?")
+		args = append(args, q.Since.Unix())
+	}
+	if !q.Until.IsZero() {
+		where.WriteString(" AND m.date < ?")
+		args = append(args, q.Until.Unix())
 	}
 	args = append(args, limit)
 	var hits []Hit

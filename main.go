@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/Bush2021/fumi/internal/app"
+	"github.com/Bush2021/fumi/internal/cli"
 	"github.com/Bush2021/fumi/locales"
 )
 
@@ -30,10 +31,21 @@ var (
 
 func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
+	// What the flags print, for a mistake or -help, shows in the console
+	// that started Fumi.
+	flag.CommandLine.SetOutput(consoleWriter{})
+	flag.Usage = func() { cli.Usage(flag.CommandLine.Output()) }
 	flag.Parse()
 	mygo.App.SetName("Fumi")
 	if *profile == "" {
 		*profile = portableData()
+	}
+	// Fumi takes no arguments but commands, which read the mail for a
+	// script or an assistant and end, beside a running Fumi or without
+	// one: they take neither the lock nor the log, which are the app's.
+	if flag.NArg() > 0 {
+		attachConsole()
+		os.Exit(cli.Run(flag.Args(), *profile, os.Stdout, os.Stderr))
 	}
 	if *profile != "" {
 		mygo.App.SetPath(mygo.PathUserData, *profile)
@@ -80,6 +92,15 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// consoleWriter writes to the standard error, once attached to the
+// console that started Fumi.
+type consoleWriter struct{}
+
+func (consoleWriter) Write(p []byte) (int, error) {
+	attachConsole()
+	return os.Stderr.Write(p)
 }
 
 // startLog writes the log to fumi.log too, started afresh when it grew
