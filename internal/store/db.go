@@ -265,11 +265,13 @@ func openConn(path string, readOnly bool) (*conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Before fts5.Register, which fails at once on a cache another
+	// connection holds locked without it.
+	db.BusyTimeout(10 * time.Second)
 	if err := fts5.Register(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	db.BusyTimeout(10 * time.Second)
 	if err := db.Exec("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;"); err != nil {
 		db.Close()
 		return nil, err

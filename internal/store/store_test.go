@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -273,5 +274,41 @@ func TestThreadsOfSeveralMailboxes(t *testing.T) {
 	}
 	if boxes[0].Threads != 2 {
 		t.Errorf("threads %d", boxes[0].Threads)
+	}
+}
+
+// Stores opening a closed cache at once, each with connections of its
+// own as in processes of their own, wait for each other's locks.
+func TestOpenAtOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	if err := s.AddMessages([]Message{{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1", Subject: "Hello"}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for range 20 {
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for range 8 {
+			wg.Go(func() {
+				s, err := Open(path)
+				if err == nil {
+					_, err = s.Search("a", ParseQuery("hello"), 10)
+					s.Close()
+				}
+				if err != nil {
+					errs <- err
+				}
+			})
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
 	}
 }
