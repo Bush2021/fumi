@@ -83,6 +83,24 @@ func TestCalendarWeek(t *testing.T) {
 	}
 }
 
+// An event that starts late in the day, as a deadline at 23:59 does,
+// shows inside its day.
+func TestCalendarLateEvent(t *testing.T) {
+	h := calendarHarness(t, false)
+	r := h.calendars["a"]
+	r.cals[0].Events = append(r.cals[0].Events, events(t, vevent("due", "截止", ":20261127T235900", ":20261127T235900"))...)
+	h.cal.version++
+	h.cal.hours.Y = 24 * hourHeight
+	h.settle()
+	ev, ok := h.tt.Find("截止")
+	end, ok2 := h.tt.Find("23:00")
+	midnight := end.Y + end.H/2 + hourHeight
+	if !ok || !ok2 || ev.Y+ev.H > midnight+1 || ev.Y < midnight-hourHeight/2 {
+		t.Errorf("the event at %+v, 23:00 at %+v", ev, end)
+	}
+	h.shot(t, "calendar-late-event")
+}
+
 func TestCalendarMonth(t *testing.T) {
 	h := calendarHarness(t, false)
 	h.cal.mode = 1

@@ -508,8 +508,11 @@ func (a *App) dayEvents(c *ui.Context, day time.Time, list []shown, index int) {
 		}
 		i = j
 	}
+	// A block is 20 pixels high at least: one that starts late in the day,
+	// as a deadline at 23:59 does, rises to stay inside the day.
+	lowest := 100 - float32(20)/(24*hourHeight)*100
 	for _, it := range items {
-		top := float32(it.from.Sub(day).Minutes()) / (24 * 60) * 100
+		top := min(float32(it.from.Sub(day).Minutes())/(24*60)*100, lowest)
 		height := float32(it.to.Sub(it.from).Minutes()) / (24 * 60) * 100
 		width := 100 / float32(it.wide)
 		a.eventBlock(c, it.s, it.s.key+"@"+strconv.Itoa(index), top, height, width*float32(it.lane), width)
