@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,38 @@ func TestCalendarLateEvent(t *testing.T) {
 		t.Errorf("the event at %+v, 23:00 at %+v", ev, end)
 	}
 	h.shot(t, "calendar-late-event")
+}
+
+// Long titles, as a Canvas feed has every day, stay inside their days:
+// the days keep their places, and the calendars beside them theirs.
+func TestCalendarLongTitles(t *testing.T) {
+	h := calendarHarness(t, false)
+	side, _ := h.tt.Find("工作")
+	holiday, _ := h.tt.Find("感恩节")
+	dinner, _ := h.tt.Find("晚餐")
+	r := h.calendars["a"]
+	for d := 23; d <= 29; d++ {
+		day := "202611" + strconv.Itoa(d)
+		for i := range 3 {
+			uid := day + "-" + strconv.Itoa(i)
+			r.cals[0].Events = append(r.cals[0].Events, events(t, vevent(uid, "Draft "+strconv.Itoa(i)+" Self Reflection, written in class with the Writing Center", ";VALUE=DATE:"+day, ";VALUE=DATE:"+day))...)
+		}
+	}
+	h.cal.version++
+	h.settle()
+	side2, ok := h.tt.Find("工作")
+	holiday2, ok2 := h.tt.Find("感恩节")
+	dinner2, ok3 := h.tt.Find("晚餐")
+	if !ok || !ok2 || !ok3 || side2 != side || holiday2.X != holiday.X || holiday2.W != holiday.W || dinner2.X != dinner.X {
+		t.Errorf("工作 at %+v, was %+v; 感恩节 at %+v, was %+v; 晚餐 at %+v, was %+v", side2, side, holiday2, holiday, dinner2, dinner)
+	}
+	h.shot(t, "calendar-long-titles")
+	h.cal.mode = 1
+	h.settle()
+	if side3, ok := h.tt.Find("工作"); !ok || side3 != side {
+		t.Errorf("in the month, 工作 at %+v, was %+v", side3, side)
+	}
+	h.shot(t, "calendar-long-titles-month")
 }
 
 func TestCalendarMonth(t *testing.T) {

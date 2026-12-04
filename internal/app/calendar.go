@@ -564,7 +564,9 @@ func (a *App) eventChip(c *ui.Context, s shown, key string, filled bool) {
 				ui.Box(c).Size(6, 6).Radius(3).Background(s.color)
 				ui.Text(c, clock(s.Start)).FontSize(12).TextColor(t.TextMuted).NoWrap()
 			}
-			ui.Text(c, summaryOf(s.Event)).FontSize(12).TextColor(t.Text).NoWrap().Grow(1).Basis(0)
+			// SingleLine, not NoWrap: a title cut short asks for no
+			// width, where a whole one would widen the week past the window.
+			ui.Text(c, summaryOf(s.Event)).FontSize(12).TextColor(t.Text).SingleLine().Grow(1).Basis(0)
 		})
 	})
 	a.eventDetails(c, b, s, key)
