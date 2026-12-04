@@ -439,7 +439,10 @@ type messageOut struct {
 	// is known, until the user opens the message in Fumi.
 	Downloaded bool   `json:"downloaded"`
 	Body       string `json:"body,omitempty"` // the plain text, or the text of the HTML
-	Snippet    string `json:"snippet,omitempty"`
+	// QuoteHidden tells a body that ends before the quotation of earlier
+	// messages it has, as Fumi's reader shows it; -quoted keeps it.
+	QuoteHidden bool   `json:"quote_hidden,omitempty"`
+	Snippet     string `json:"snippet,omitempty"`
 
 	date time.Time
 }
@@ -464,6 +467,7 @@ type invitationOut struct {
 }
 
 func showFlags(fs *flag.FlagSet) func(*env, []string) error {
+	quoted := fs.Bool("quoted", false, "also show quoted earlier messages (hidden by default, as in Fumi)")
 	return func(e *env, args []string) error {
 		if len(args) != 1 {
 			return usagef("show takes one thread, a number that fumi search lists")
@@ -472,7 +476,7 @@ func showFlags(fs *flag.FlagSet) func(*env, []string) error {
 		if err != nil {
 			return usagef("%q is not a thread: fumi search lists their numbers", args[0])
 		}
-		out, err := e.show(id)
+		out, err := e.show(id, *quoted)
 		if err != nil {
 			return err
 		}
@@ -484,7 +488,7 @@ func showFlags(fs *flag.FlagSet) func(*env, []string) error {
 	}
 }
 
-func (e *env) show(id int64) (messagesOut, error) {
+func (e *env) show(id int64, quoted bool) (messagesOut, error) {
 	out := messagesOut{Thread: id, Messages: []messageOut{}}
 	list, err := e.profile.accounts()
 	if err != nil {
@@ -541,11 +545,20 @@ func (e *env) show(id int64) (messagesOut, error) {
 			out.Messages = append(out.Messages, o)
 			continue
 		}
-		text := b.Text
-		if strings.TrimSpace(text) == "" && b.HTML != "" {
-			text = mailmime.HTMLText(b.HTML)
+		text, hidden := strings.ReplaceAll(b.Text, "\r\n", "\n"), false
+		switch {
+		case strings.TrimSpace(text) == "" && b.HTML != "":
+			html := b.HTML
+			if !quoted {
+				if d := mailmime.Prepare(html, mailmime.Options{Trim: true}); d.Trimmed {
+					html, hidden = d.HTML, true
+				}
+			}
+			text = mailmime.HTMLText(html)
+		case !quoted:
+			text, hidden = trimQuote(text, m.Structure.Text != nil && m.Structure.Text.Flowed)
 		}
-		o.Body, o.Downloaded = tidy(text), true
+		o.Body, o.QuoteHidden, o.Downloaded = tidy(text), hidden, true
 		if b.Calendar != "" {
 			if inv, err := invite.Parse(b.Calendar); err == nil {
 				o.Invitation = invitationOf(inv)
@@ -609,7 +622,31 @@ func writeThread(e *env, t messagesOut) {
 		if m.Body != "" {
 			fmt.Fprintf(e.out, "\n%s\n", m.Body)
 		}
+		if m.QuoteHidden {
+			fmt.Fprintln(e.out, "[quoted text hidden; -quoted shows it]")
+		}
 	}
+}
+
+// trimQuote leaves out the quotation of earlier messages that plain text
+// ends with, and the line introducing it, as Fumi's reader does until
+// asked.
+func trimQuote(text string, flowed bool) (string, bool) {
+	blocks, trimmed := mailmime.Trim(mailmime.Blocks(text, flowed))
+	if !trimmed {
+		return text, false
+	}
+	var b strings.Builder
+	for _, blk := range blocks {
+		prefix := ""
+		if blk.Depth > 0 {
+			prefix = strings.Repeat(">", blk.Depth) + " "
+		}
+		for line := range strings.SplitSeq(blk.Text, "\n") {
+			b.WriteString(prefix + line + "\n")
+		}
+	}
+	return b.String(), true
 }
 
 var blankLines = regexp.MustCompile(`\n[ \t\x{a0}]*(?:\n[ \t\x{a0}]*)+\n`)

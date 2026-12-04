@@ -125,12 +125,13 @@ func newFixture(t *testing.T) *fixture {
 	}
 	bodies := map[string]store.Body{
 		"lunch@friends": {Text: "Shall we meet at noon?\r\n\r\n\r\n\r\nAda"},
-		"invoice@shop":  {HTML: "<html><head><style>p{}</style></head><body><p>Total:</p><p>42 EUR</p></body></html>"},
+		"invoice@shop": {HTML: "<html><head><style>p{}</style></head><body><p>Total:</p><p>42 EUR</p>" +
+			"<div class=\"gmail_quote\">On Mon, Shop wrote:<blockquote>Invoice 41 was paid.</blockquote></div></body></html>"},
 		"review@work": {Text: "Join us.", Calendar: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n" +
 			"UID:review\r\nDTSTAMP:20261101T000000Z\r\nSUMMARY:Design review\r\nDTSTART:20261110T150000Z\r\nDTEND:20261110T160000Z\r\n" +
 			"LOCATION:Room 4\r\nORGANIZER;CN=Bo:mailto:bo@work.example\r\nATTENDEE;CN=Robin Vale;PARTSTAT=NEEDS-ACTION:mailto:robin@vale.example\r\n" +
 			"END:VEVENT\r\nEND:VCALENDAR\r\n"},
-		"order@store": {Text: "Your parcel is on its way."},
+		"order@store": {Text: "Your parcel is on its way.\r\n\r\nOn Tue, Robin Vale wrote:\r\n> Where is order 7?\r\n>> Ordered on Monday"},
 	}
 	for _, b := range []int64{ib["INBOX"], gb["INBOX"], gb["[Gmail]/All Mail"]} {
 		got, err := st.WithoutBodies(b, time.Time{}, 100)
@@ -417,8 +418,26 @@ func TestShow(t *testing.T) {
 		t.Errorf("invoice %+v", inv)
 	}
 	if text, _, _ := f.run(t, "show", thread(t, f, "invoice")); !strings.Contains(text, "Attachment: invoice-42.pdf (application/pdf, 18 KB)\n") ||
-		!strings.Contains(text, "\nTotal:\n42 EUR\n") {
+		!strings.Contains(text, "\nTotal:\n42 EUR\n[quoted text hidden; -quoted shows it]\n") {
 		t.Errorf("invoice:\n%s", text)
+	}
+	// The quotation a reply ends with shows with -quoted alone, as in
+	// Fumi's reader.
+	if first.QuoteHidden || !inv.QuoteHidden || strings.Contains(inv.Body, "Invoice 41") {
+		t.Errorf("hidden: %v %+v", first.QuoteHidden, inv)
+	}
+	out, _ = runJSON[messagesOut](t, f, "show", thread(t, f, "invoice"), "-quoted")
+	if m := out.Messages[0]; m.QuoteHidden || m.Body != "Total:\n42 EUR\nOn Mon, Shop wrote:\nInvoice 41 was paid." {
+		t.Errorf("-quoted %+v", m)
+	}
+	order := thread(t, f, "parcel")
+	out, _ = runJSON[messagesOut](t, f, "show", order)
+	if m := out.Messages[0]; !m.QuoteHidden || m.Body != "Your parcel is on its way." {
+		t.Errorf("plain text %+v", m)
+	}
+	if text, _, _ := f.run(t, "show", "-quoted", order); !strings.Contains(text,
+		"\nYour parcel is on its way.\n\nOn Tue, Robin Vale wrote:\n> Where is order 7?\n>> Ordered on Monday\n") || strings.Contains(text, "hidden") {
+		t.Errorf("-quoted:\n%s", text)
 	}
 	review := thread(t, f, "review")
 	out, _ = runJSON[messagesOut](t, f, "show", review)
