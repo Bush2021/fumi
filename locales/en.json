@@ -1048,6 +1048,35 @@
       }
     }
   },
+  "calendarSubscriptions": "Subscriptions",
+  "@calendarSubscriptions": {
+    "description": "The heading above the calendars the user subscribed to by their addresses (webcal or https)."
+  },
+  "calendarSubscribe": "Subscribe to calendar…",
+  "@calendarSubscribe": {
+    "description": "Opens the dialog that adds a calendar by its address."
+  },
+  "calendarUnsubscribeItem": "Unsubscribe…",
+  "@calendarUnsubscribeItem": {
+    "description": "A subscribed calendar's context menu item."
+  },
+  "calendarUnsubscribeTitle": "Unsubscribe from “{name}”?",
+  "calendarUnsubscribeDetail": "Its events leave Fumi. To subscribe again, you'll need its address.",
+  "calendarUnsubscribe": "Unsubscribe",
+  "subscribeTitle": "Subscribe to calendar",
+  "subscribeAddress": "Calendar address",
+  "subscribeName": "Name",
+  "subscribeNameHint": "The calendar's own name",
+  "@subscribeNameHint": {
+    "description": "The placeholder of the name field: left blank, the calendar keeps the name its address gives it."
+  },
+  "subscribeButton": "Subscribe",
+  "subscribeAddressInvalid": "Enter the calendar's full address, starting with https:// or webcal://.",
+  "subscribeAddressNotSaved": "Couldn't save the calendar's address: {err}",
+  "subscribeFailed": "Couldn't open the calendar: {err}",
+  "subscribeNotCalendar": "This address doesn't lead to a calendar.",
+  "subscribeNotFound": "No calendar is at this address.",
+  "subscribeRefused": "The server refused this address.",
   "invitesAccept": "Accept",
   "invitesTentative": "Tentative",
   "invitesDecline": "Decline",

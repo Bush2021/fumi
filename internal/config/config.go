@@ -140,12 +140,16 @@ func (a *Accounts) Save() error { return writeJSON(a.path, a.List) }
 
 // Add adds an account, giving it an ID.
 func (a *Accounts) Add(acc Account) Account {
-	var b [6]byte
-	rand.Read(b[:])
-	acc.ID = hex.EncodeToString(b[:])
+	acc.ID = newID()
 	acc.Color = a.nextColor()
 	a.List = append(a.List, acc)
 	return acc
+}
+
+func newID() string {
+	var b [6]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 // Remove removes the account of an ID.

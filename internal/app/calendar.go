@@ -25,10 +25,12 @@ import (
 
 const navCalendar = "calendar"
 
-// calRunning is the calendar engine of an account, as it goes.
+// calRunning is the calendar engine of an account or a subscription, as
+// it goes.
 type calRunning struct {
-	engine *caldav.Engine
+	engine interface{ Wake() }
 	cancel context.CancelFunc
+	done   chan struct{} // a subscription's: closed once its engine ended
 	status backend.Status
 	cals   []caldav.Calendar
 }
@@ -105,9 +107,10 @@ func (a *App) startCalendar(acc config.Account) {
 			a.cal.version++
 		})
 	}
-	r.engine = caldav.New(cfg)
+	e := caldav.New(cfg)
+	r.engine = e
 	a.calendars[acc.ID] = r
-	go r.engine.Run(ctx)
+	go e.Run(ctx)
 }
 
 func (a *App) stopCalendar(id string) {
@@ -188,6 +191,21 @@ func (a *App) occurrences(from, to time.Time) []shown {
 			for _, ev := range cal.Events {
 				for _, o := range ev.Between(from, to) {
 					key := acc.ID + "|" + cal.Path + "|" + o.UID + "|" + strconv.FormatInt(o.Start.Unix(), 10)
+					list = append(list, shown{Occurrence: o, key: key, color: color, calendar: name})
+				}
+			}
+		}
+	}
+	for _, sub := range a.settings.Subscriptions {
+		r := a.feeds[sub.ID]
+		if r == nil || slices.Contains(a.settings.HiddenCalendars, sub.ID) {
+			continue
+		}
+		color, name := subscriptionColor(sub), a.subscriptionName(sub)
+		for _, cal := range r.cals {
+			for _, ev := range cal.Events {
+				for _, o := range ev.Between(from, to) {
+					key := sub.ID + "|" + o.UID + "|" + strconv.FormatInt(o.Start.Unix(), 10)
 					list = append(list, shown{Occurrence: o, key: key, color: color, calendar: name})
 				}
 			}
@@ -328,6 +346,7 @@ func (a *App) calendarSide(c *ui.Context) {
 					a.calendarStatus(c, acc, r, t)
 				})
 			}
+			a.subscriptionsSide(c)
 		})
 	})
 }

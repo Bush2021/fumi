@@ -33,6 +33,8 @@ func (a *App) view(c *ui.Context) {
 	a.snoozeDialog(c)
 	a.folderDialog(c)
 	a.folderDeletionDialog(c)
+	a.subscriptionDialog(c)
+	a.unsubscribeCalendarDialog(c)
 	a.paletteView(c)
 	a.shortcuts(c)
 	if l := i18n.Locale(); l != a.lang {
@@ -125,7 +127,9 @@ func (a *App) sidebar(c *ui.Context) {
 	nav := a.nav
 	var menuRun func()
 	side := ui.Sidebar(c, &nav, func() {
-		if slices.ContainsFunc(a.accounts.List, hasCalendars) {
+		// Any account may subscribe to calendars, even one whose own the
+		// app does not read.
+		if len(a.accounts.List) > 0 || len(a.settings.Subscriptions) > 0 {
 			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, locales.ViewCalendar(), a.nav == navCalendar, nil)
 		}
 		if len(a.accounts.List) > 1 {

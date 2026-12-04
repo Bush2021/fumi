@@ -9,7 +9,9 @@ import (
 )
 
 // Secrets keeps the passwords and OAuth tokens of the accounts, by
-// Account.SecretKey. mygo.Secrets, the system's credential store, is one.
+// Account.SecretKey, and the addresses of subscribed calendars, by
+// Subscription.SecretKey. mygo.Secrets, the system's credential store, is
+// one.
 type Secrets interface {
 	Get(key string) ([]byte, error)
 	Set(key string, secret []byte) error

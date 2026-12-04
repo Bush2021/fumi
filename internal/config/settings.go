@@ -45,8 +45,27 @@ type Settings struct {
 	// Snoozed are the threads put away until a time.
 	Snoozed []Snooze `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
-	// account's ID and the calendar's path, a space between.
+	// account's ID and the calendar's path, a space between, or as a
+	// subscription's ID.
 	HiddenCalendars []string `json:",omitempty"`
+	// Subscriptions are the calendars read from an address, of no account.
+	Subscriptions []Subscription `json:",omitempty"`
+}
+
+// Subscription is a calendar read from an address. The address holds a
+// secret token, as Canvas's feeds do, and is kept with the passwords, by
+// SecretKey.
+type Subscription struct {
+	ID    string
+	Name  string `json:",omitempty"` // the user's; "" shows the calendar's own
+	Color string
+}
+
+func (s Subscription) SecretKey() string { return "subscription/" + s.ID }
+
+// NewSubscription makes a subscription with a new ID.
+func NewSubscription(name, color string) Subscription {
+	return Subscription{ID: newID(), Name: name, Color: color}
 }
 
 // Snooze is a thread put away in an account's Snoozed mailbox, by the

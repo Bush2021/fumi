@@ -46,7 +46,10 @@ type App struct {
 
 	engines   map[string]*running // by account ID
 	calendars map[string]*calRunning
+	feeds     map[string]*calRunning // the subscriptions', by ID
 	cal       calendarPage
+	subForm   subscriptionForm
+	leaving   unsubscribing
 	boxes     map[string][]store.Mailbox
 	nav       string           // the sidebar's choice: "m<mailbox ID>", or navSettings
 	back      string           // what Settings leads back to
@@ -195,7 +198,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 	a := &App{
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
-		unsent: map[string]*composer{}, undoing: map[string]bool{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
+		unsent: map[string]*composer{}, undoing: map[string]bool{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
 		post:             mygo.RunOnMain,
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
@@ -212,6 +215,9 @@ func (a *App) Close() {
 		r.cancel()
 	}
 	for _, r := range a.calendars {
+		r.cancel()
+	}
+	for _, r := range a.feeds {
 		r.cancel()
 	}
 	a.store.Close()
@@ -253,6 +259,9 @@ func (a *App) Start() {
 				for _, r := range a.calendars {
 					r.engine.Wake()
 				}
+				for _, r := range a.feeds {
+					r.engine.Wake()
+				}
 			})
 		}
 	})
@@ -261,6 +270,9 @@ func (a *App) Start() {
 		if acc.Kind == config.KindIMAP && acc.SMTP.Host == "" {
 			a.findSMTP(acc)
 		}
+	}
+	for _, sub := range a.settings.Subscriptions {
+		a.startSubscription(sub, nil)
 	}
 	a.reload()
 	a.scheduleWake()

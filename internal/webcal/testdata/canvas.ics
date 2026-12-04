@@ -1,0 +1,54 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:icalendar-ruby
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:Sam Doe Calendar (Canvas)
+X-WR-CALDESC:Calendar events for the user\, Sam Doe
+BEGIN:VEVENT
+DTSTAMP:20261120T153300Z
+UID:event-assignment-2847123
+DTSTART:20261205T045900Z
+DTEND:20261205T045900Z
+CLASS:PUBLIC
+DESCRIPTION:Submit the final draft as a PDF.
+LOCATION:
+SEQUENCE:0
+SUMMARY:Final Essay Draft [WRIT110-0101]
+URL;VALUE=URI:https://example.instructure.com/calendar?include_contexts=course_1
+ 1111&month=12&year=2026#assignment_2847123
+X-ALT-DESC;FMTTYPE=text/html:<p>Submit the final draft as a <strong>PDF</s
+ trong>.</p>
+END:VEVENT
+BEGIN:VEVENT
+DTSTAMP:20261118T120000Z
+UID:event-assignment-override-99120
+DTSTART;TZID=UTC:20261208T163000
+DTEND;TZID=UTC:20261208T163000
+CLASS:PUBLIC
+SEQUENCE:0
+SUMMARY:Project 6 (Section 0104) [COMP150]
+URL;VALUE=URI:https://example.instructure.com/calendar?include_contexts=course_2
+ 2222&month=12&year=2026#assignment_99120
+END:VEVENT
+BEGIN:VEVENT
+DTSTAMP:20261101T090000Z
+UID:event-calendar-event-551
+DTSTART;VALUE=DATE:20261209
+CLASS:PUBLIC
+SEQUENCE:0
+SUMMARY:Reading Day [SPCH120]
+URL;VALUE=URI:https://example.instructure.com/calendar?include_contexts=course_3
+ 3333&month=12&year=2026#calendar_event_551
+END:VEVENT
+BEGIN:VEVENT
+DTSTAMP:20261101T090000Z
+UID:event-calendar-event-552
+DTSTART:20261210T150000Z
+DTEND:20261210T170000Z
+CLASS:PUBLIC
+LOCATION:Room 120\, 1 Example Way
+SEQUENCE:0
+SUMMARY:Final Exam [COMP150]
+END:VEVENT
+END:VCALENDAR

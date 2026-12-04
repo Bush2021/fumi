@@ -4701,6 +4701,200 @@ func (msgs Messages) CalendarMore(count int) string {
 	return Catalog.Format(msgs.locale, "calendarMore", map[string]any{"count": count})
 }
 
+// CalendarSubscriptions says "Subscriptions"
+// in the language the app shows.
+//
+// The heading above the calendars the user subscribed to by their addresses
+// (webcal or https).
+func CalendarSubscriptions() string { return In(i18n.Locale()).CalendarSubscriptions() }
+
+// CalendarSubscriptions says "Subscriptions"
+// in the language of msgs.
+//
+// The heading above the calendars the user subscribed to by their addresses
+// (webcal or https).
+func (msgs Messages) CalendarSubscriptions() string {
+	return Catalog.Format(msgs.locale, "calendarSubscriptions", nil)
+}
+
+// CalendarSubscribe says "Subscribe to calendar…"
+// in the language the app shows.
+//
+// Opens the dialog that adds a calendar by its address.
+func CalendarSubscribe() string { return In(i18n.Locale()).CalendarSubscribe() }
+
+// CalendarSubscribe says "Subscribe to calendar…"
+// in the language of msgs.
+//
+// Opens the dialog that adds a calendar by its address.
+func (msgs Messages) CalendarSubscribe() string {
+	return Catalog.Format(msgs.locale, "calendarSubscribe", nil)
+}
+
+// CalendarUnsubscribeItem says "Unsubscribe…"
+// in the language the app shows.
+//
+// A subscribed calendar's context menu item.
+func CalendarUnsubscribeItem() string { return In(i18n.Locale()).CalendarUnsubscribeItem() }
+
+// CalendarUnsubscribeItem says "Unsubscribe…"
+// in the language of msgs.
+//
+// A subscribed calendar's context menu item.
+func (msgs Messages) CalendarUnsubscribeItem() string {
+	return Catalog.Format(msgs.locale, "calendarUnsubscribeItem", nil)
+}
+
+// CalendarUnsubscribeTitle says "Unsubscribe from “{name}”?"
+// in the language the app shows.
+func CalendarUnsubscribeTitle(name string) string {
+	return In(i18n.Locale()).CalendarUnsubscribeTitle(name)
+}
+
+// CalendarUnsubscribeTitle says "Unsubscribe from “{name}”?"
+// in the language of msgs.
+func (msgs Messages) CalendarUnsubscribeTitle(name string) string {
+	return Catalog.Format(msgs.locale, "calendarUnsubscribeTitle", map[string]any{"name": name})
+}
+
+// CalendarUnsubscribeDetail says "Its events leave Fumi. To subscribe again, you'll need its address."
+// in the language the app shows.
+func CalendarUnsubscribeDetail() string { return In(i18n.Locale()).CalendarUnsubscribeDetail() }
+
+// CalendarUnsubscribeDetail says "Its events leave Fumi. To subscribe again, you'll need its address."
+// in the language of msgs.
+func (msgs Messages) CalendarUnsubscribeDetail() string {
+	return Catalog.Format(msgs.locale, "calendarUnsubscribeDetail", nil)
+}
+
+// CalendarUnsubscribe says "Unsubscribe"
+// in the language the app shows.
+func CalendarUnsubscribe() string { return In(i18n.Locale()).CalendarUnsubscribe() }
+
+// CalendarUnsubscribe says "Unsubscribe"
+// in the language of msgs.
+func (msgs Messages) CalendarUnsubscribe() string {
+	return Catalog.Format(msgs.locale, "calendarUnsubscribe", nil)
+}
+
+// SubscribeTitle says "Subscribe to calendar"
+// in the language the app shows.
+func SubscribeTitle() string { return In(i18n.Locale()).SubscribeTitle() }
+
+// SubscribeTitle says "Subscribe to calendar"
+// in the language of msgs.
+func (msgs Messages) SubscribeTitle() string {
+	return Catalog.Format(msgs.locale, "subscribeTitle", nil)
+}
+
+// SubscribeAddress says "Calendar address"
+// in the language the app shows.
+func SubscribeAddress() string { return In(i18n.Locale()).SubscribeAddress() }
+
+// SubscribeAddress says "Calendar address"
+// in the language of msgs.
+func (msgs Messages) SubscribeAddress() string {
+	return Catalog.Format(msgs.locale, "subscribeAddress", nil)
+}
+
+// SubscribeName says "Name"
+// in the language the app shows.
+func SubscribeName() string { return In(i18n.Locale()).SubscribeName() }
+
+// SubscribeName says "Name"
+// in the language of msgs.
+func (msgs Messages) SubscribeName() string {
+	return Catalog.Format(msgs.locale, "subscribeName", nil)
+}
+
+// SubscribeNameHint says "The calendar's own name"
+// in the language the app shows.
+//
+// The placeholder of the name field: left blank, the calendar keeps the
+// name its address gives it.
+func SubscribeNameHint() string { return In(i18n.Locale()).SubscribeNameHint() }
+
+// SubscribeNameHint says "The calendar's own name"
+// in the language of msgs.
+//
+// The placeholder of the name field: left blank, the calendar keeps the
+// name its address gives it.
+func (msgs Messages) SubscribeNameHint() string {
+	return Catalog.Format(msgs.locale, "subscribeNameHint", nil)
+}
+
+// SubscribeButton says "Subscribe"
+// in the language the app shows.
+func SubscribeButton() string { return In(i18n.Locale()).SubscribeButton() }
+
+// SubscribeButton says "Subscribe"
+// in the language of msgs.
+func (msgs Messages) SubscribeButton() string {
+	return Catalog.Format(msgs.locale, "subscribeButton", nil)
+}
+
+// SubscribeAddressInvalid says "Enter the calendar's full address, starting with https:// or webcal://."
+// in the language the app shows.
+func SubscribeAddressInvalid() string { return In(i18n.Locale()).SubscribeAddressInvalid() }
+
+// SubscribeAddressInvalid says "Enter the calendar's full address, starting with https:// or webcal://."
+// in the language of msgs.
+func (msgs Messages) SubscribeAddressInvalid() string {
+	return Catalog.Format(msgs.locale, "subscribeAddressInvalid", nil)
+}
+
+// SubscribeAddressNotSaved says "Couldn't save the calendar's address: {err}"
+// in the language the app shows.
+func SubscribeAddressNotSaved(err string) string {
+	return In(i18n.Locale()).SubscribeAddressNotSaved(err)
+}
+
+// SubscribeAddressNotSaved says "Couldn't save the calendar's address: {err}"
+// in the language of msgs.
+func (msgs Messages) SubscribeAddressNotSaved(err string) string {
+	return Catalog.Format(msgs.locale, "subscribeAddressNotSaved", map[string]any{"err": err})
+}
+
+// SubscribeFailed says "Couldn't open the calendar: {err}"
+// in the language the app shows.
+func SubscribeFailed(err string) string { return In(i18n.Locale()).SubscribeFailed(err) }
+
+// SubscribeFailed says "Couldn't open the calendar: {err}"
+// in the language of msgs.
+func (msgs Messages) SubscribeFailed(err string) string {
+	return Catalog.Format(msgs.locale, "subscribeFailed", map[string]any{"err": err})
+}
+
+// SubscribeNotCalendar says "This address doesn't lead to a calendar."
+// in the language the app shows.
+func SubscribeNotCalendar() string { return In(i18n.Locale()).SubscribeNotCalendar() }
+
+// SubscribeNotCalendar says "This address doesn't lead to a calendar."
+// in the language of msgs.
+func (msgs Messages) SubscribeNotCalendar() string {
+	return Catalog.Format(msgs.locale, "subscribeNotCalendar", nil)
+}
+
+// SubscribeNotFound says "No calendar is at this address."
+// in the language the app shows.
+func SubscribeNotFound() string { return In(i18n.Locale()).SubscribeNotFound() }
+
+// SubscribeNotFound says "No calendar is at this address."
+// in the language of msgs.
+func (msgs Messages) SubscribeNotFound() string {
+	return Catalog.Format(msgs.locale, "subscribeNotFound", nil)
+}
+
+// SubscribeRefused says "The server refused this address."
+// in the language the app shows.
+func SubscribeRefused() string { return In(i18n.Locale()).SubscribeRefused() }
+
+// SubscribeRefused says "The server refused this address."
+// in the language of msgs.
+func (msgs Messages) SubscribeRefused() string {
+	return Catalog.Format(msgs.locale, "subscribeRefused", nil)
+}
+
 // InvitesAccept says "Accept"
 // in the language the app shows.
 func InvitesAccept() string { return In(i18n.Locale()).InvitesAccept() }
