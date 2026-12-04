@@ -218,7 +218,43 @@ func Open(path string) (*Store, error) {
 	return &Store{w: w, r: r, listeners: map[int]func(Change){}}, nil
 }
 
+// ErrVersion is a cache of another schema version, which OpenReadOnly
+// leaves alone.
+var ErrVersion = errors.New("store: the cache is of another version of Fumi")
+
+// OpenReadOnly opens the cache at path for reading alone, from another
+// process while Fumi may be writing it. It never makes, changes or
+// removes the cache, and refuses one of another schema version where Open
+// would drop it; as any connection does, SQLite makes the cache's -wal and
+// -shm files when they are not there. A Store it returns has no writing
+// connection: only its reading methods may be called.
+func OpenReadOnly(path string) (*Store, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	r, err := openConn(path, true)
+	if err != nil {
+		return nil, err
+	}
+	var v int64
+	err = r.db.Exec("PRAGMA query_only = ON")
+	if err == nil {
+		err = r.query("PRAGMA user_version", nil, func(s *sqlite3.Stmt) { v = s.ColumnInt64(0) })
+	}
+	if err == nil && v != version {
+		err = fmt.Errorf("%w: schema %d, this one reads %d", ErrVersion, v, version)
+	}
+	if err != nil {
+		r.close()
+		return nil, err
+	}
+	return &Store{r: r, listeners: map[int]func(Change){}}, nil
+}
+
 func (s *Store) Close() error {
+	if s.w == nil {
+		return s.r.close()
+	}
 	return errors.Join(s.w.close(), s.r.close())
 }
 

@@ -1,11 +1,16 @@
 package store
 
 import (
+	"bytes"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ncruces/go-sqlite3"
 )
 
 func open(t *testing.T) *Store {
@@ -277,8 +282,63 @@ func TestThreadsOfSeveralMailboxes(t *testing.T) {
 	}
 }
 
+// A reader in another process finds what Fumi writes, cannot write, and
+// leaves a cache it cannot read as it is.
+func TestOpenReadOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	if _, err := OpenReadOnly(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no cache: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the reader made a cache")
+	}
+	w, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ := w.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	if err := w.AddMessages([]Message{{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1", Subject: "Hello"}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Search("a", ParseQuery("hello"), 10); err != nil || len(got) != 1 {
+		t.Errorf("found %v, %v", got, err)
+	}
+	if err := w.AddMessages([]Message{{Account: "a", Mailbox: boxes[0].ID, UID: 2, MessageID: "2", Subject: "Hello again"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.Search("a", ParseQuery("again"), 10); len(got) != 1 {
+		t.Error("the reader misses what was written after it opened")
+	}
+	if err := r.r.exec("DELETE FROM messages"); err == nil {
+		t.Error("the reader deleted messages")
+	}
+	r.Close()
+	w.Close()
+
+	db, err := sqlite3.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	before, _ := os.ReadFile(path)
+	if _, err := OpenReadOnly(path); !errors.Is(err, ErrVersion) {
+		t.Errorf("another version: %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Error("the reader changed a cache of another version")
+	}
+}
+
 // Stores opening a closed cache at once, each with connections of its
-// own as in processes of their own, wait for each other's locks.
+// own as in processes of their own, wait for each other's locks: Fumi's
+// and those of readers.
 func TestOpenAtOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.db")
 	s, err := Open(path)
@@ -293,9 +353,13 @@ func TestOpenAtOnce(t *testing.T) {
 	for range 20 {
 		var wg sync.WaitGroup
 		errs := make(chan error, 8)
-		for range 8 {
+		for i := range 8 {
 			wg.Go(func() {
-				s, err := Open(path)
+				open := OpenReadOnly
+				if i%2 == 0 {
+					open = Open
+				}
+				s, err := open(path)
 				if err == nil {
 					_, err = s.Search("a", ParseQuery("hello"), 10)
 					s.Close()

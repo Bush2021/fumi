@@ -442,19 +442,36 @@ func (e *Engine) apply(ctx context.Context, c *caldav.Client, s *stored, updated
 
 // publish parses the calendars' objects and hands them to the app.
 func (e *Engine) publish() {
-	out := make([]Calendar, 0, len(e.data.Calendars))
-	for _, s := range e.data.Calendars {
+	e.cfg.Changed(e.data.calendars(func(p string, err error) {
+		log.Printf("calendar %s: %s: %v", e.cfg.Account.Label(), p, err)
+	}))
+}
+
+// Load reads the calendars an engine keeps in its cache file, as it last
+// synced them.
+func Load(path string) ([]Calendar, error) {
+	var c cache
+	if err := c.load(path); err != nil {
+		return nil, err
+	}
+	return c.calendars(func(string, error) {}), nil
+}
+
+// calendars parses the objects kept, telling bad of those it cannot read.
+func (c *cache) calendars(bad func(path string, err error)) []Calendar {
+	out := make([]Calendar, 0, len(c.Calendars))
+	for _, s := range c.Calendars {
 		cal := Calendar{Path: s.Path, Name: s.Name, Color: s.Color, ReadOnly: s.ReadOnly}
 		for p, o := range s.Objects {
 			evs, err := calendar.Parse(o.Data)
 			if err != nil && !errors.Is(err, calendar.ErrNoEvent) {
-				log.Printf("calendar %s: %s: %v", e.cfg.Account.Label(), p, err)
+				bad(p, err)
 			}
 			cal.Events = append(cal.Events, evs...)
 		}
 		out = append(out, cal)
 	}
-	e.cfg.Changed(out)
+	return out
 }
 
 // transient tells an error that trying again later may mend: the network,

@@ -235,6 +235,9 @@ func TestSyncByETag(t *testing.T) {
 		t.Errorf("after the change: %s", got)
 	}
 	r.until(t, backend.Ready)
+	if cals, err := Load(cache); err != nil || len(cals) != 1 || cals[0].Name != "工作" || summaries(cals) != "周会" {
+		t.Errorf("loaded %+v, %v", cals, err)
+	}
 
 	srv.Close()
 	again := start(t, srv.URL, "pw", cache)
