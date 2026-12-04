@@ -117,7 +117,7 @@ const fileName = "accounts.json"
 // Load reads the accounts in dir, none when the file is not there.
 func Load(dir string) (*Accounts, error) {
 	a := &Accounts{path: filepath.Join(dir, fileName)}
-	b, err := os.ReadFile(a.path)
+	b, err := ReadFile(a.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return a, nil
 	}

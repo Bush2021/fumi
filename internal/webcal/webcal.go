@@ -24,6 +24,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/calendar"
+	"github.com/Bush2021/fumi/internal/config"
 )
 
 // How often a calendar is checked: what it asks for with REFRESH-INTERVAL
@@ -279,7 +280,7 @@ func Load(path string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(path)
+	b, err := config.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +305,7 @@ func (s *Snapshot) Save(path string) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return config.Rename(tmp, path)
 }
 
 // sameAs tells a snapshot that differs from o only in when it was

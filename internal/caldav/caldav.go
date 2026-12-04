@@ -528,7 +528,7 @@ type object struct {
 }
 
 func (c *cache) load(path string) error {
-	b, err := os.ReadFile(path)
+	b, err := config.ReadFile(path)
 	if err != nil {
 		return err
 	}
@@ -556,5 +556,5 @@ func (c *cache) save(path string) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return config.Rename(tmp, path)
 }

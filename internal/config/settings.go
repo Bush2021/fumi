@@ -140,7 +140,7 @@ type Answer struct {
 // LoadSettings reads the settings in dir, the defaults when there are none.
 func LoadSettings(dir string) (*Settings, error) {
 	s := &Settings{path: filepath.Join(dir, "settings.json"), Theme: "system", ListWidth: 380}
-	b, err := os.ReadFile(s.path)
+	b, err := ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
