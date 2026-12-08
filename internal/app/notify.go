@@ -35,7 +35,7 @@ func (a *App) runNotifier(last int64) {
 			continue
 		}
 		last = top
-		a.update(func() { a.notify(got) })
+		a.post(func() { a.notify(got) })
 	}
 }
 
@@ -102,7 +102,7 @@ func notificationID(m store.Arrival) string {
 // OpenNotification opens the thread of a notification clicked.
 func (a *App) OpenNotification(id string) {
 	if id == navOutbox {
-		a.nav = navOutbox
+		a.nav.Set(navOutbox)
 		return
 	}
 	parts := strings.Split(id, "/")
@@ -133,18 +133,18 @@ func (a *App) reveal(mailbox, thread int64) {
 		nav = navUnified
 	}
 	a.choose(nav)
-	if a.list.query != "" || a.list.tab != store.Important {
-		src := a.list.source()
+	l := &a.list
+	if src := l.src.Peek(); src.query != "" || src.tab != store.Important {
 		src.query, src.tab = "", store.Important
-		a.list.show(src)
-		a.typed = ""
+		l.show(src)
+		a.typed.Set("")
 		a.reload()
 	}
-	if i := slices.Index(a.list.threads, thread); i >= 0 {
-		a.list.choose(i)
+	if slices.Contains(l.threads.Peek(), thread) {
+		l.choose(thread)
 	} else {
-		a.list.want = thread
+		l.want = thread
 	}
-	a.list.opened = thread
+	l.opened.Set(thread)
 	a.openThread(b.Account, thread, b.ID)
 }

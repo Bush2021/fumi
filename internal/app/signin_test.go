@@ -59,8 +59,8 @@ func TestGmailAccount(t *testing.T) {
 	}
 
 	// A sign-in gone: Settings offers to sign in again.
-	h.engines["g"] = &running{status: backend.Status{State: backend.Failed, Err: errors.Join(backend.ErrAuth, oauth.ErrRevoked)}}
-	h.nav = navSettings
+	h.engines["g"] = &running{status: ui.NewSignal(backend.Status{State: backend.Failed, Err: errors.Join(backend.ErrAuth, oauth.ErrRevoked)})}
+	h.nav.Set(navSettings)
 	h.settle()
 	if !h.tt.HasText("重新登录") || !h.tt.HasText("登录已经失效，在设置里重新登录。") {
 		t.Errorf("%q", h.tt.Texts())
@@ -74,7 +74,7 @@ func TestGmailAccount(t *testing.T) {
 	h.shot(t, "add-account-oauth")
 
 	// With a client ID in Settings, its button signs in.
-	h.form.open = false
+	h.form.open.Set(false)
 	h.settle()
 	if !h.tt.HasText("Google 客户端 ID") {
 		t.Fatalf("%q", h.tt.Texts())

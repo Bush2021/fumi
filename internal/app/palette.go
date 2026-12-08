@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	kit "github.com/Bush2021/mygo-kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
@@ -14,11 +15,17 @@ import (
 // palette is Ctrl+K's list of what the app can do, and V's of where the
 // threads picked can go.
 type palette struct {
-	open   bool
-	move   bool // it lists the mailboxes to move to
-	query  string
-	chosen int
-	list   ui.ListState
+	open   *ui.Signal[bool]
+	move   *ui.Signal[bool] // it lists the mailboxes to move to
+	query  *ui.Signal[string]
+	chosen *ui.Signal[int]
+}
+
+func (p *palette) init() {
+	if p.open == nil {
+		p.open, p.move = ui.NewSignal(false), ui.NewSignal(false)
+		p.query, p.chosen = ui.NewSignal(""), ui.NewSignal(0)
+	}
 }
 
 // command is a line of the palette.
@@ -31,7 +38,12 @@ type command struct {
 }
 
 func (a *App) openPalette(move bool) {
-	a.palette = palette{open: true, move: move}
+	p := &a.palette
+	p.init()
+	p.move.Set(move)
+	p.query.Set("")
+	p.chosen.Set(0)
+	p.open.Set(true)
 }
 
 // boxPath names a mailbox with its parents, for lists of every mailbox.
@@ -52,12 +64,14 @@ func boxIcon(b store.Mailbox) *ui.SVG {
 	return iconFolder
 }
 
-func (a *App) commands() []command {
+// commands are what the palette lists, as things are as it opens.
+func (a *App) commands(move bool) []command {
 	var out []command
 	account, mailbox, _ := a.pickedScope()
 	threads := a.picked()
-	if a.palette.move {
-		for _, b := range sorted(a.boxes[account]) {
+	boxes := a.boxes.Peek()
+	if move {
+		for _, b := range sorted(boxes[account]) {
 			if b.NoSelect || b.ID == mailbox {
 				continue
 			}
@@ -68,7 +82,7 @@ func (a *App) commands() []command {
 		return out
 	}
 	out = append(out, command{label: locales.Compose(), words: "compose new write xie", key: "C", icon: iconPen, run: a.compose})
-	if len(a.reader.msgs) > 0 && !a.list.checked() {
+	if len(a.reader.msgs.Peek()) > 0 && !a.list.checked() {
 		for _, r := range []struct {
 			label, words, key string
 			icon              *ui.SVG
@@ -77,6 +91,7 @@ func (a *App) commands() []command {
 			out = append(out, command{label: r.label, words: r.words, key: r.key, icon: r.icon, run: func() { a.reply(r.kind) }})
 		}
 	}
+	src := a.list.src.Peek()
 	if len(threads) > 0 {
 		add := func(v verb, label, words, key string, icon *ui.SVG) {
 			if a.can(v) {
@@ -94,9 +109,9 @@ func (a *App) commands() []command {
 			out = append(out, command{label: locales.PaletteMoveTo(), words: "move yidong", key: "V", icon: iconFolderInput,
 				run: func() { a.openPalette(true) }})
 		}
-		if !a.settings.OneInbox && a.list.inbox && a.list.query == "" && len(a.senders(threads)) > 0 {
+		if !a.settings.OneInbox && src.inbox && src.query == "" && len(a.senders(threads)) > 0 {
 			for _, t := range tabs {
-				if t.cat != a.list.tab {
+				if t.cat != src.tab {
 					cat := t.cat
 					out = append(out, command{label: locales.PaletteMoveToTab(t.label()), words: "category tab guilei " + t.words, icon: iconInbox,
 						run: func() { a.recategorize(threads, cat) }})
@@ -104,21 +119,21 @@ func (a *App) commands() []command {
 			}
 		}
 	}
-	if len(a.list.threads) > 0 && a.list.loaded {
+	if len(a.list.threads.Peek()) > 0 && a.list.loaded.Peek() {
 		out = append(out, command{label: locales.ViewMarkAllRead(), words: "mark all read quanbu yidu", icon: iconCheckAll, run: a.markAllRead})
 	}
 	if len(a.undo.parts) > 0 {
 		u := a.undo
 		out = append(out, command{label: locales.Undo(), words: "undo chexiao", key: "Z", icon: iconUndo, run: func() { a.takeBack(u) }})
 	}
-	if account := a.list.account; account != "" {
+	if account := src.account; account != "" {
 		out = append(out, command{label: locales.PaletteNewFolder(), words: "new folder label xinjian wenjianjia biaoqian", icon: iconFolderPlus,
 			run: func() { a.newFolder(account, 0) }})
 	}
 	out = append(out, command{label: locales.ViewSearchMail(), words: "search find sousuo", key: "/", icon: iconSearch,
 		run: func() { a.searchField.Focus() }})
 	for _, acc := range a.accounts.List {
-		for _, b := range sorted(a.boxes[acc.ID]) {
+		for _, b := range sorted(boxes[acc.ID]) {
 			if b.NoSelect {
 				continue
 			}
@@ -167,65 +182,79 @@ func matching(cmds []command, query string) []command {
 	return out
 }
 
-func (a *App) paletteView(c *ui.Context) {
+var (
+	paletteRow = s.Of(s.Height(38), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.Text.Alpha(.06))))
+	paletteChosen = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.Hover(s.Background(s.Palette.Accent.Alpha(.14))))
+	paletteIcon   = s.Of(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+)
+
+func (a *App) paletteView() {
+	c := ui.Current()
 	p := &a.palette
-	if !p.open {
-		return
-	}
-	t := c.Theme()
-	var run func()
-	ui.Modal(c, &p.open, func() {
-		cmds := matching(a.commands(), p.query)
-		ui.Column(c).Width(520).Gap(8).Children(func() {
-			placeholder, label := locales.PalettePlaceholder(), locales.PaletteCommand()
-			if p.move {
-				placeholder, label = locales.PaletteMovePlaceholder(), locales.MoveTo()
+	p.init()
+	radius := ui.Untrack(func() float32 { return c.Theme().Radius })
+	ui.Dialog(p.open, func(ui.Element) {
+		// V in the palette lists the mailboxes in it, anew.
+		ui.DynamicOn(p.move.Get, func(move bool) {
+			all := ui.Untrack(func() []command { return a.commands(move) })
+			cmds := ui.NewMemoFunc(func() []command { return matching(all, p.query.Get()) }, nil)
+			at := func() int { return min(max(p.chosen.Get(), 0), len(cmds.Get())-1) }
+			var list *ui.ListElement[command, string]
+			run := func(cmd command) {
+				p.open.Set(false)
+				cmd.run()
 			}
-			field := ui.TextInput(c.Key("palette"), &p.query).AutoFocus().Placeholder(placeholder).Label(label)
-			if field.Changed() {
-				p.chosen = 0
-			}
-			p.chosen = min(max(p.chosen, 0), len(cmds)-1)
-			switch {
-			case c.Shortcut(0, ui.KeyDown):
-				p.chosen = min(p.chosen+1, len(cmds)-1)
-				p.list.ScrollIntoView(p.chosen)
-			case c.Shortcut(0, ui.KeyUp):
-				p.chosen = max(p.chosen-1, 0)
-				p.list.ScrollIntoView(p.chosen)
-			case (field.Submitted() || c.Shortcut(0, ui.KeyEnter)) && p.chosen >= 0:
-				run = cmds[p.chosen].run
-			}
-			if len(cmds) == 0 {
-				kit.Muted(c, locales.PaletteNoMatch()).Padding(12)
-				return
-			}
-			p.list.Label = func(i int) string { return cmds[i].label }
-			// Room on the right for the scroll bar, clear of the keys.
-			ui.List(c.Key("commands"), &p.list, len(cmds)).Height(float32(min(len(cmds), 9))*38).Padding(0, 14, 0, 0).Rows(func(row ui.ListRow) {
-				cmd := cmds[row.Index]
-				rc := row.Context
-				line := ui.Row(rc).Height(38).Padding(0, 10).Gap(10).AlignItems(ui.Center).Radius(t.Radius).Cursor(ui.CursorPointer)
-				if row.Index == p.chosen {
-					line.Background(t.Accent.Alpha(.14))
-				} else if line.Hovered() {
-					line.Background(t.Text.Alpha(.06))
+			runChosen := func() {
+				if i := ui.Untrack(at); i >= 0 {
+					run(cmds.Peek()[i])
 				}
-				line.Children(func() {
-					ui.Icon(rc, cmd.icon).Size(16, 16).TextColor(t.TextMuted)
-					ui.Text(rc, cmd.label).SingleLine().Grow(1).MinWidth(0)
-					if cmd.key != "" {
-						kit.Figure(kit.Muted(rc, cmd.key).FontSize(12)).Shrink(0)
+			}
+			move1 := func(d int) {
+				n := len(cmds.Peek())
+				i := min(max(ui.Untrack(at)+d, 0), n-1)
+				p.chosen.Set(i)
+				if list != nil && i >= 0 {
+					list.ScrollTo(i, 0)
+				}
+			}
+			ui.Shortcut(0, ui.KeyDown, func() { move1(1) })
+			ui.Shortcut(0, ui.KeyUp, func() { move1(-1) })
+			ui.Shortcut(0, ui.KeyEnter, runChosen)
+			ui.Column().Style(s.Width(520), s.Gap(8)).Children(func() {
+				placeholder, label := locales.PalettePlaceholder(), locales.PaletteCommand()
+				if move {
+					placeholder, label = locales.PaletteMovePlaceholder(), locales.MoveTo()
+				}
+				ui.TextInput(p.query).Placeholder(placeholder).OnSubmit(runChosen).OnTextKey(func(k ui.TextKey) bool {
+					switch {
+					case k.Mods == 0 && k.Key == ui.KeyDown:
+						move1(1)
+					case k.Mods == 0 && k.Key == ui.KeyUp:
+						move1(-1)
+					default:
+						return false
 					}
+					return true
+				}).OnChange(func() { p.chosen.Set(0) }).Key("palette").AutoFocus().Label(label)
+				ui.Show(func() bool { return len(cmds.Get()) == 0 }, func() {
+					kit.Muted(locales.PaletteNoMatch()).Style(s.Padding(12))
+				}, func() {
+					// Room on the right for the scroll bar, clear of the keys.
+					list = ui.List(cmds, func(cmd command) string { return cmd.label + "\x00" + cmd.words }, func(cmd command, row ui.ListRow) {
+						chosen := func() bool { return row.Index() == at() }
+						ui.Row().Style(paletteRow, s.Radius(radius), s.When(chosen, paletteChosen)).Children(func() {
+							ui.Icon(cmd.icon).Style(paletteIcon)
+							ui.Text(cmd.label).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							if cmd.key != "" {
+								kit.Figure(kit.Muted(cmd.key).Style(s.FontSize(12))).Style(s.NoShrink(true))
+							}
+						}).OnClick(func() { run(cmd) })
+					}).RowLabel(func(cmd command) string { return cmd.label }).
+						Style(s.Height(func() float32 { return float32(min(len(cmds.Get()), 9)) * 38 }), s.Padding(0, 14, 0, 0))
+					list.Key("commands")
 				})
-				if line.Clicked() {
-					run = cmd.run
-				}
 			})
 		})
 	})
-	if run != nil {
-		*p = palette{}
-		run()
-	}
 }

@@ -31,6 +31,7 @@ func TestToastFollowsLanguage(t *testing.T) {
 	}
 	testLocale.Store("en")
 	defer testLocale.Store("zh-Hans")
+	defer h.tt.SetLocale("")
 	h.tt.SetLocale("en")
 	h.settle()
 	if !h.tt.HasText("Conversation archived.") || !h.tt.HasText("Undo") {

@@ -11,13 +11,13 @@ func TestTemplates(t *testing.T) {
 	h := newHarness(t, false)
 	h.fake()
 	h.accounts.List[0].Signature = "<p>Kaede</p>"
-	h.tt.SetSize(1280, 1100)
+	h.tt.Resize(1280, 1100)
 	h.tt.Click("林晓, 我")
 	h.settle()
 	h.reply(forward)
 	h.settle()
-	cm := h.inline
-	cm.subject = "周报模板"
+	cm := h.inline.Peek()
+	cm.subject.Set("周报模板")
 	cm.doc.InsertText("本周完成：")
 	h.settle()
 	if err := h.tt.Click("模板"); err != nil {
@@ -29,8 +29,8 @@ func TestTemplates(t *testing.T) {
 	}
 	h.settle()
 	h.shot(t, "template-save")
-	if !cm.naming || cm.templateName != "周报模板" {
-		t.Fatalf("naming %v %q", cm.naming, cm.templateName)
+	if !cm.naming.Peek() || cm.templateName.Peek() != "周报模板" {
+		t.Fatalf("naming %v %q", cm.naming.Peek(), cm.templateName.Peek())
 	}
 	h.tt.Click("保存")
 	h.settle()
@@ -49,19 +49,19 @@ func TestTemplates(t *testing.T) {
 	h.settle()
 	h.reply(replyOne)
 	h.settle()
-	cm = h.inline
-	subject := cm.subject
+	cm = h.inline.Peek()
+	subject := cm.subject.Peek()
 	h.tt.Click("模板")
 	h.tt.Frame()
 	if err := h.tt.ChooseMenuItem("周报模板"); err != nil {
 		t.Fatalf("%v: %q", err, h.tt.Menu())
 	}
 	h.settle()
-	if body := cm.doc.Text().String(); !strings.HasPrefix(body, "本周完成：") || !strings.HasSuffix(body, "Kaede") || cm.subject != subject {
-		t.Errorf("body %q, subject %q", body, cm.subject)
+	if body := cm.doc.Text().String(); !strings.HasPrefix(body, "本周完成：") || !strings.HasSuffix(body, "Kaede") || cm.subject.Peek() != subject {
+		t.Errorf("body %q, subject %q", body, cm.subject.Peek())
 	}
 
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	h.shot(t, "settings-templates")
 	h.tt.Click("删除")

@@ -39,17 +39,17 @@ func TestNotifyImportant(t *testing.T) {
 	// thread once they are.
 	h.choose("m" + strconv.FormatInt(h.box("Archive").ID, 10))
 	h.settle()
-	boxes := h.boxes
-	h.boxes = map[string][]store.Mailbox{}
+	boxes := h.boxes.Peek()
+	h.boxes.Set(map[string][]store.Mailbox{})
 	h.OpenNotification(shown[0].ID)
 	if h.revealing == nil {
 		t.Fatal("the click was lost")
 	}
-	h.boxes = boxes
+	h.boxes.Set(boxes)
 	h.reload()
 	h.settle()
-	if !h.tt.HasText("林晓, 我") || h.list.chosen < 0 || h.list.threads[h.list.chosen] != h.reader.thread {
-		t.Fatalf("not opened: chosen %d threads %v reader %d want %d", h.list.chosen, h.list.threads, h.reader.thread, h.list.want)
+	if !h.tt.HasText("林晓, 我") || h.reader.thread.Peek() == 0 || h.list.chosen.Peek() != h.reader.thread.Peek() {
+		t.Fatalf("not opened: chosen %d threads %v reader %d want %d", h.list.chosen.Peek(), h.list.threads.Peek(), h.reader.thread.Peek(), h.list.want)
 	}
 	// What an engine finds of before it started is not news.
 	h.notifyFrom["a"] = time.Now()

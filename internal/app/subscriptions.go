@@ -12,6 +12,7 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -27,18 +28,35 @@ import (
 
 // subscriptionForm is the dialog that subscribes to a calendar.
 type subscriptionForm struct {
-	open          bool
-	address, name string
-	busy          bool
-	err           string
+	open          *ui.Signal[bool]
+	address, name *ui.Signal[string]
+	busy          *ui.Signal[bool]
+	err           *ui.Signal[string]
 	run           int // which subscribe the answer is for
 	cancel        context.CancelFunc
 }
 
+// ready makes the dialog's state the first time it is asked for.
+func (f *subscriptionForm) ready() *subscriptionForm {
+	if f.open == nil {
+		f.open, f.busy = ui.NewSignal(false), ui.NewSignal(false)
+		f.address, f.name, f.err = ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")
+	}
+	return f
+}
+
 // unsubscribing is the question a subscription's removal asks.
 type unsubscribing struct {
-	open bool
+	open *ui.Signal[bool]
 	sub  config.Subscription
+}
+
+// ready makes the question's state the first time it is asked for.
+func (f *unsubscribing) ready() *unsubscribing {
+	if f.open == nil {
+		f.open = ui.NewSignal(false)
+	}
+	return f
 }
 
 func (a *App) subscriptionCache(id string) string {
@@ -50,7 +68,8 @@ func (a *App) subscriptionCache(id string) string {
 func (a *App) startSubscription(sub config.Subscription, start *webcal.Snapshot) {
 	a.stopSubscription(sub.ID)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &calRunning{cancel: cancel, done: make(chan struct{})}
+	r := newCalRunning(cancel)
+	r.done = make(chan struct{})
 	key := sub.SecretKey()
 	e := webcal.New(webcal.Config{
 		Label: sub.ID,
@@ -61,16 +80,14 @@ func (a *App) startSubscription(sub config.Subscription, start *webcal.Snapshot)
 		HTTP:   a.http,
 		Cache:  a.subscriptionCache(sub.ID),
 		Start:  start,
-		Status: func(s backend.Status) { a.update(func() { r.status = s }) },
+		Status: func(s backend.Status) { a.post(func() { r.status.Set(s) }) },
 		Changed: func(f webcal.Feed) {
-			a.update(func() {
-				r.cals = []caldav.Calendar{{Name: f.Name, ReadOnly: true, Events: f.Events}}
-				a.cal.version++
-			})
+			a.post(func() { r.cals.Set([]caldav.Calendar{{Name: f.Name, ReadOnly: true, Events: f.Events}}) })
 		},
 	})
 	r.engine = e
 	a.feeds[sub.ID] = r
+	a.cal.changed()
 	go func() {
 		defer close(r.done)
 		e.Run(ctx)
@@ -81,7 +98,7 @@ func (a *App) stopSubscription(id string) {
 	if r, ok := a.feeds[id]; ok {
 		r.cancel()
 		delete(a.feeds, id)
-		a.cal.version++
+		a.cal.changed()
 	}
 }
 
@@ -91,8 +108,10 @@ func (a *App) subscriptionName(sub config.Subscription) string {
 	if sub.Name != "" {
 		return sub.Name
 	}
-	if r := a.feeds[sub.ID]; r != nil && len(r.cals) > 0 && r.cals[0].Name != "" {
-		return r.cals[0].Name
+	if r := a.feeds[sub.ID]; r != nil {
+		if cals := r.cals.Get(); len(cals) > 0 && cals[0].Name != "" {
+			return cals[0].Name
+		}
 	}
 	return locales.CalendarUnnamed()
 }
@@ -113,93 +132,101 @@ func (a *App) nextCalendarColor() string {
 }
 
 func (a *App) openSubscribe() {
+	f := a.subForm.ready()
 	// A new run, so that what a closed dialog asked lands nowhere.
-	a.subForm = subscriptionForm{open: true, run: a.subForm.run + 1}
+	f.run++
+	f.address.Set("")
+	f.name.Set("")
+	f.busy.Set(false)
+	f.err.Set("")
+	f.open.Set(true)
 }
 
-func (a *App) subscriptionDialog(c *ui.Context) {
-	f := &a.subForm
-	if !f.open {
-		return
+func (a *App) subscriptionDialog() {
+	f := a.subForm.ready()
+	ready := func() bool { return !f.busy.Get() && strings.TrimSpace(f.address.Get()) != "" }
+	enter := func() {
+		if ready() {
+			a.subscribe()
+		}
 	}
-	t := c.Theme()
-	ui.Modal(c, &f.open, func() {
-		ui.Column(c).Width(440).Gap(16).Children(func() {
-			ui.Text(c, locales.SubscribeTitle()).FontSize(20).FontWeight(600)
-			// A text input takes Enter for itself, which Submitted tells.
-			var entered bool
-			ui.Column(c).Gap(12).Children(func() {
-				ui.Field(c, locales.SubscribeAddress(), func() {
-					entered = ui.TextInput(c.Key("subscribe-address"), &f.address).AutoFocus().Placeholder("https://example.com/calendar.ics").Disabled(f.busy).Submitted()
+	ui.Dialog(f.open, func(ui.Element) {
+		// A text input takes Enter for itself, which OnSubmit tells.
+		ui.Shortcut(0, ui.KeyEnter, enter)
+		ui.Column().Style(style.Width(440), style.Gap(16)).Children(func() {
+			ui.Text(locales.SubscribeTitle()).Style(style.FontSize(20), style.FontWeight(600))
+			ui.Column().Style(style.Gap(12)).Children(func() {
+				ui.Field(locales.SubscribeAddress(), func() {
+					ui.TextInput(f.address).Placeholder("https://example.com/calendar.ics").OnSubmit(enter).Key("subscribe-address").AutoFocus().Disabled(f.busy)
 				})
-				ui.Field(c, locales.SubscribeName(), func() {
-					entered = ui.TextInput(c.Key("subscribe-name"), &f.name).Placeholder(locales.SubscribeNameHint()).Disabled(f.busy).Submitted() || entered
+				ui.Field(locales.SubscribeName(), func() {
+					ui.TextInput(f.name).Placeholder(locales.SubscribeNameHint()).OnSubmit(enter).Key("subscribe-name").Disabled(f.busy)
 				})
 			})
-			if f.err != "" {
-				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				if f.busy {
-					ui.Spinner(c)
-				}
-				if kit.Button(c, locales.Cancel()).Clicked() {
-					f.open = false
-				}
-				ready := !f.busy && strings.TrimSpace(f.address) != ""
-				if ui.PrimaryButton(c, locales.SubscribeButton()).Disabled(!ready).Clicked() || ((entered || c.Shortcut(0, ui.KeyEnter)) && ready) {
-					a.subscribe()
-				}
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Text(f.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+				ui.Show(f.busy, func() { ui.Spinner() })
+				kit.Button(locales.Cancel()).OnClick(func() { f.open.Set(false) })
+				ui.PrimaryButton(locales.SubscribeButton()).Disabled(func() bool { return !ready() }).OnClick(a.subscribe)
 			})
 		})
 	})
-	if !f.open && f.cancel != nil {
-		f.cancel()
-		f.cancel, f.busy = nil, false
-	}
+	ui.Watch(f.open.Get, func(open, _ bool) {
+		if !open && f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
+			f.busy.Set(false)
+		}
+	})
 }
 
 // subscribe reads the calendar at the dialog's address, to tell at once
 // whether it is one, and keeps the subscription.
 func (a *App) subscribe() {
-	f := &a.subForm
-	address, err := webcal.Normalize(f.address)
+	f := a.subForm.ready()
+	address, err := webcal.Normalize(f.address.Peek())
 	if err != nil {
-		f.err = locales.SubscribeAddressInvalid()
+		f.err.Set(locales.SubscribeAddressInvalid())
 		return
 	}
-	name := strings.TrimSpace(f.name)
+	name := strings.TrimSpace(f.name.Peek())
 	f.run++
 	run := f.run
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	f.busy, f.err, f.cancel = true, "", cancel
+	f.busy.Set(true)
+	f.err.Set("")
+	f.cancel = cancel
 	client := a.http
 	go func() {
 		defer cancel()
 		snap, _, err := webcal.Fetch(ctx, client, address, nil)
-		a.update(func() {
-			if !f.open || f.run != run {
+		a.post(func() {
+			if !f.open.Peek() || f.run != run {
 				return
 			}
-			f.busy, f.cancel = false, nil
+			f.busy.Set(false)
+			f.cancel = nil
 			if err != nil {
 				log.Printf("subscribe: %v", err)
-				f.err = subscribeError(err)
+				f.err.Set(subscribeError(err))
 				return
 			}
 			sub := config.NewSubscription(name, a.nextCalendarColor())
 			if err := a.secrets.Set(sub.SecretKey(), []byte(address)); err != nil {
-				f.err = locales.SubscribeAddressNotSaved(err.Error())
+				f.err.Set(locales.SubscribeAddressNotSaved(err.Error()))
 				return
 			}
 			a.settings.Subscriptions = append(a.settings.Subscriptions, sub)
 			if err := a.settings.Save(); err != nil {
 				a.settings.Subscriptions = a.settings.Subscriptions[:len(a.settings.Subscriptions)-1]
 				a.secrets.Delete(sub.SecretKey())
-				f.err = locales.CouldNotSave(err.Error())
+				f.err.Set(locales.CouldNotSave(err.Error()))
 				return
 			}
-			f.open = false
+			a.shownSettings.Notify()
+			f.open.Set(false)
 			// The engine starts from what was just read, and asks again
 			// only after its interval.
 			a.startSubscription(sub, snap)
@@ -235,84 +262,98 @@ func feedProblem(err error) string {
 	return ""
 }
 
+// subscriptionRow is a subscription, as the side lists it.
+type subscriptionRow struct {
+	sub config.Subscription
+	r   *calRunning
+}
+
+func (a *App) subscriptionRows() []subscriptionRow {
+	a.cal.version.Get()
+	var out []subscriptionRow
+	for _, sub := range a.shownSettings.Get().Subscriptions {
+		if r := a.feeds[sub.ID]; r != nil {
+			out = append(out, subscriptionRow{sub, r})
+		}
+	}
+	return out
+}
+
 // subscriptionsSide lists the subscriptions on the 日历 page, below the
 // accounts' calendars, and leads to subscribing to another.
-func (a *App) subscriptionsSide(c *ui.Context) {
-	t := c.Theme()
-	if len(a.settings.Subscriptions) > 0 {
-		ui.Column(c.Key("subscriptions")).Gap(8).Children(func() {
-			kit.Muted(c, locales.CalendarSubscriptions())
-			for _, sub := range a.settings.Subscriptions {
-				r := a.feeds[sub.ID]
-				if r == nil {
-					continue
-				}
-				on := !slices.Contains(a.settings.HiddenCalendars, sub.ID)
-				ui.Row(c.Key("sub-" + sub.ID)).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.Checkbox(c.Key("show"), &on, a.subscriptionName(sub)).Grow(1).
-						OnClick(func() { a.showCalendar(sub.ID, on) }).
-						ContextMenu(func(m *ui.Menu) {
-							if m.Item(locales.CalendarUnsubscribeItem()).Chosen() {
-								a.leaving = unsubscribing{open: true, sub: sub}
-							}
-						})
-					ui.Box(c).Size(10, 10).Radius(5).Background(subscriptionColor(sub))
+func (a *App) subscriptionsSide() {
+	ui.Show(func() bool { return len(a.shownSettings.Get().Subscriptions) > 0 }, func() {
+		ui.Column().Key("subscriptions").Style(style.Gap(8)).Children(func() {
+			kit.Muted(locales.CalendarSubscriptions())
+			ui.For(a.subscriptionRows, func(row subscriptionRow) *calRunning { return row.r }, func(row subscriptionRow) {
+				sub, r := row.sub, row.r
+				// The calendar's own name comes with it.
+				ui.DynamicOn(func() string { return a.subscriptionName(sub) }, func(name string) {
+					on := ui.NewSignal(!slices.Contains(a.settings.HiddenCalendars, sub.ID))
+					ui.Row().Key("sub-"+sub.ID).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						kit.Checkbox(on, name).Key("show").Style(style.Grow(1)).
+							OnChange(func() { a.showCalendar(sub.ID, on.Peek()) }).
+							ContextMenu(func(m *ui.Menu) {
+								m.Item(locales.CalendarUnsubscribeItem()).OnClick(func() {
+									f := a.leaving.ready()
+									f.sub = sub
+									f.open.Set(true)
+								})
+							})
+						ui.Box().Style(style.Width(10), style.Height(10), style.Radius(5), style.NoShrink(true), style.Background(subscriptionColor(sub)))
+					})
 				})
-				a.subscriptionStatus(c, r, t)
-			}
+				a.subscriptionStatus(r)
+			})
 		})
-	}
-	ui.Row(c).Children(func() {
-		if kit.Button(c.Key("subscribe"), locales.CalendarSubscribe()).Clicked() {
-			a.openSubscribe()
-		}
+	})
+	ui.Row().Children(func() {
+		kit.Button(locales.CalendarSubscribe()).Key("subscribe").OnClick(a.openSubscribe)
 	})
 }
 
-func subscriptionColor(sub config.Subscription) ui.Color {
+func subscriptionColor(sub config.Subscription) style.Color {
 	for _, s := range []string{sub.Color, config.Colors[0]} {
 		if hexColor.MatchString(s) {
-			return ui.Hex(s)
+			return style.Hex(s)
 		}
 	}
-	return ui.Color{}
+	return style.Color{}
 }
 
 // subscriptionStatus says, below a subscription, why its calendar did not
 // come.
-func (a *App) subscriptionStatus(c *ui.Context, r *calRunning, t *ui.Theme) {
-	err := r.status.Err
-	var text string
-	switch {
-	case r.status.State == backend.Offline:
-		text = locales.CalendarOffline()
-	case err != nil:
-		if text = feedProblem(err); text == "" {
-			text = locales.CalendarSyncFailed(errorText(err))
+func (a *App) subscriptionStatus(r *calRunning) {
+	ui.DynamicOn(func() calStatus { return subscriptionStatusOf(r.status.Get(), len(r.cals.Get())) }, func(st calStatus) {
+		switch {
+		case st.loading:
+			kit.Muted(locales.CalendarLoading())
+		case st.text != "":
+			ui.Text(st.text).Style(style.FontSize(12), style.TextColor(style.Palette.Danger)).Selectable()
 		}
-	case len(r.cals) == 0:
-		kit.Muted(c, locales.CalendarLoading())
-		return
-	default:
-		return
-	}
-	ui.Text(c, text).FontSize(12).TextColor(t.Danger).Selectable()
+	})
 }
 
-func (a *App) unsubscribeCalendarDialog(c *ui.Context) {
-	f := &a.leaving
-	if !f.open {
-		return
+func subscriptionStatusOf(st backend.Status, cals int) calStatus {
+	switch err := st.Err; {
+	case st.State == backend.Offline:
+		return calStatus{text: locales.CalendarOffline()}
+	case err != nil:
+		if text := feedProblem(err); text != "" {
+			return calStatus{text: text}
+		}
+		return calStatus{text: locales.CalendarSyncFailed(errorText(err))}
+	case cals == 0:
+		return calStatus{loading: true}
 	}
-	sub := f.sub
-	switch ui.AlertDialog(c, &f.open, locales.CalendarUnsubscribeTitle(a.subscriptionName(sub)), locales.CalendarUnsubscribeDetail(),
-		locales.Cancel(), locales.CalendarUnsubscribe()) {
-	case 1:
-		*f = unsubscribing{}
-		a.unsubscribeCalendar(sub.ID)
-	case 0, ui.AlertDismissed:
-		*f = unsubscribing{}
-	}
+	return calStatus{}
+}
+
+func (a *App) unsubscribeCalendarDialog() {
+	f := a.leaving.ready()
+	ui.AlertDialog(f.open, func() string { return locales.CalendarUnsubscribeTitle(a.subscriptionName(f.sub)) }, locales.CalendarUnsubscribeDetail(),
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.CalendarUnsubscribe(), OnClick: func() { a.unsubscribeCalendar(f.sub.ID) }})
 }
 
 // unsubscribeCalendar forgets a subscription: its address, its cache and

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -52,11 +53,11 @@ var undoID int
 // scope returns the account and the mailbox the list acts in, 0 for the
 // results of a search; no account for a list of every account's.
 func (a *App) scope() (string, int64) {
-	l := &a.list
-	if l.query != "" {
-		return l.account, 0
+	src := a.list.source()
+	if src.query != "" {
+		return src.account, 0
 	}
-	return l.account, l.mailbox
+	return src.account, src.mailbox
 }
 
 // scopeOf returns the account and the mailbox the list acts in on a thread.
@@ -101,7 +102,7 @@ func (a *App) pickedScope() (string, int64, bool) {
 
 // roleBox returns an account's mailbox of a role.
 func (a *App) roleBox(account, role string) (store.Mailbox, bool) {
-	for _, b := range a.boxes[account] {
+	for _, b := range a.boxes.Get()[account] {
 		if b.Role == role && !b.NoSelect {
 			return b, true
 		}
@@ -113,20 +114,21 @@ func (a *App) roleBox(account, role string) (store.Mailbox, bool) {
 // open.
 func (a *App) picked() []int64 {
 	l := &a.list
+	threads := l.threads.Get()
 	if l.checked() {
 		var out []int64
-		for _, t := range l.threads {
+		for _, t := range threads {
 			if l.picks.Has(t) {
 				out = append(out, t)
 			}
 		}
 		return out
 	}
-	if l.chosen >= 0 && l.chosen < len(l.threads) {
-		return []int64{l.threads[l.chosen]}
+	if id := l.chosen.Get(); id != 0 && slices.Contains(threads, id) {
+		return []int64{id}
 	}
-	if a.reader.thread != 0 {
-		return []int64{a.reader.thread}
+	if t := a.reader.thread.Get(); t != 0 {
+		return []int64{t}
 	}
 	return nil
 }
@@ -144,15 +146,16 @@ func (a *App) menuThreads(id int64) []int64 {
 func (a *App) marks(threads []int64) (unread, starred bool) {
 	r := &a.reader
 	for _, t := range threads {
-		if t == r.thread && r.loaded {
-			for _, m := range r.msgs {
+		if t == r.thread.Get() && r.loaded.Get() {
+			for _, m := range r.msgs.Get() {
 				unread = unread || m.Flags&store.Seen == 0
 				starred = starred || m.Flags&store.Flagged != 0
 			}
 			continue
 		}
-		row := a.list.rows[t]
-		unread, starred = unread || row.Unread, starred || row.Flagged
+		if row, ok := a.list.rows[t]; ok {
+			unread, starred = unread || row.Get().Unread, starred || row.Get().Flagged
+		}
 	}
 	return unread, starred
 }
@@ -243,7 +246,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			// delete does.
 			if cur.Role == store.RoleTrash || confirmed && cur.Role == store.RoleJunk {
 				if !confirmed {
-					a.confirm = confirmation{open: true, threads: threads}
+					a.askConfirm(threads, "")
 					return
 				}
 				j.expunge = true
@@ -307,7 +310,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			}
 		}
 		err := errors.Join(errs...)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				log.Printf("act: %v", err)
 				a.fail(func() string { return locales.ActionsFailed(errorText(err)) })
@@ -324,7 +327,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			a.undo = undoable{undoID, parts}
 			u := a.undo
 			n := len(threads)
-			a.toasts = append(a.toasts, func() ui.Toast {
+			a.toast(func() ui.Toast {
 				to := a.boxName(dest)
 				if v == verbSnooze {
 					to = scheduleText(until, now)
@@ -442,7 +445,7 @@ func (a *App) takeBack(u undoable) {
 	if a.undo.id == u.id {
 		a.undo = undoable{}
 	}
-	a.closing = append(a.closing, "moved")
+	a.closeToast("moved")
 	go func() {
 		var errs []error
 		short := false
@@ -452,7 +455,7 @@ func (a *App) takeBack(u undoable) {
 			short = short || n < len(p.ops)
 		}
 		err := errors.Join(errs...)
-		a.update(func() {
+		a.post(func() {
 			switch {
 			case err != nil:
 				a.fail(func() string { return locales.ActionsUndoFailed(errorText(err)) })
@@ -467,9 +470,10 @@ func (a *App) takeBack(u undoable) {
 // before them, for the reader to show once they are gone.
 func (a *App) advance(threads []int64) {
 	l := &a.list
+	shown := l.threads.Peek()
 	gone := map[int64]bool{}
-	last, first := -1, len(l.threads)
-	for i, t := range l.threads {
+	last, first := -1, len(shown)
+	for i, t := range shown {
 		if slices.Contains(threads, t) {
 			gone[t] = true
 			last, first = max(last, i), min(first, i)
@@ -477,16 +481,16 @@ func (a *App) advance(threads []int64) {
 	}
 	var next int64
 	older := func() {
-		for i := last + 1; i < len(l.threads) && next == 0; i++ {
-			if !gone[l.threads[i]] {
-				next = l.threads[i]
+		for i := last + 1; i < len(shown) && next == 0; i++ {
+			if !gone[shown[i]] {
+				next = shown[i]
 			}
 		}
 	}
 	newer := func() {
 		for i := first - 1; i >= 0 && next == 0; i-- {
-			if !gone[l.threads[i]] {
-				next = l.threads[i]
+			if !gone[shown[i]] {
+				next = shown[i]
 			}
 		}
 	}
@@ -500,19 +504,19 @@ func (a *App) advance(threads []int64) {
 	}
 	// The rows go now, rather than when the cache's change reloads them, so
 	// that the row chosen is the one the list shows there.
-	l.threads = slices.DeleteFunc(slices.Clone(l.threads), func(t int64) bool { return gone[t] })
-	switch open := l.opened; {
-	case open != 0 && !gone[open] && slices.Contains(l.threads, open):
+	l.threads.Set(slices.DeleteFunc(slices.Clone(shown), func(t int64) bool { return gone[t] }))
+	switch open := l.opened.Peek(); {
+	case open != 0 && !gone[open] && slices.Contains(l.threads.Peek(), open):
 		// The thread open stays: the threads leaving were others.
-		l.choose(slices.Index(l.threads, open))
+		l.choose(open)
 		return
 	case open == 0 || !slices.Contains(threads, open) && !gone[open]:
-		l.choose(-1)
+		l.choose(0)
 		return
 	}
-	l.choose(slices.Index(l.threads, next))
+	l.choose(next)
 	if next == 0 {
-		l.opened = 0
+		l.opened.Set(0)
 		a.reader.close()
 	}
 }
@@ -542,7 +546,7 @@ func (a *App) markRead(account string, thread, mailbox int64) {
 // markAllRead marks read every thread the list shows: those of the tab
 // shown of an inbox, or a search's results.
 func (a *App) markAllRead() {
-	a.act(verbRead, slices.Clone(a.list.threads), 0)
+	a.act(verbRead, slices.Clone(a.list.threads.Peek()), 0)
 }
 
 // markMailboxRead marks read every message of a mailbox, as its menu in
@@ -558,7 +562,7 @@ func (a *App) markMailboxRead(b store.Mailbox) {
 		if ops := opsFor(verbRead, targets, b.ID, 0, false, time.Now()); err == nil && len(ops) > 0 {
 			_, err = a.store.Enqueue(b.Account, ops)
 		}
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				log.Printf("read all: %v", err)
 				a.fail(func() string { return locales.ActionsMarkAllReadFailed(errorText(err)) })
@@ -573,195 +577,203 @@ func (a *App) markMailboxRead(b store.Mailbox) {
 
 // confirmation is the question a delete for good asks.
 type confirmation struct {
-	open    bool
+	open    *ui.Signal[bool]
 	threads []int64
 	box     string // the name of the mailbox emptied, if it is
 }
 
-func (a *App) confirmDialog(c *ui.Context) {
+// shown is whether the question shows.
+func (f *confirmation) shown() *ui.Signal[bool] {
+	if f.open == nil {
+		f.open = ui.NewSignal(false)
+	}
+	return f.open
+}
+
+// askConfirm asks before threads are deleted for good; box names the
+// mailbox emptied, if it is.
+func (a *App) askConfirm(threads []int64, box string) {
 	f := &a.confirm
-	if !f.open {
-		return
+	f.threads, f.box = threads, box
+	f.shown().Set(true)
+}
+
+func (a *App) confirmDialog() {
+	f := &a.confirm
+	// The panel is made as it opens, after askConfirm set the threads.
+	title := func() string {
+		if f.box != "" {
+			return locales.ActionsEmptyTitle(f.box)
+		}
+		return locales.ActionsDeleteForeverTitle(max(len(f.threads), 1))
 	}
-	n := len(f.threads)
-	title := locales.ActionsDeleteForeverTitle(max(n, 1))
-	if f.box != "" {
-		title = locales.ActionsEmptyTitle(f.box)
-	}
-	switch ui.AlertDialog(c, &f.open, title, locales.ActionsDeleteForeverBody(), locales.Cancel(), locales.ActionsDeleteForever()) {
-	case 1:
-		threads := f.threads
-		*f = confirmation{}
-		a.do(verbDelete, threads, 0, true, time.Time{})
-	case 0, ui.AlertDismissed:
-		*f = confirmation{}
-	}
+	ui.AlertDialog(f.shown(), title, locales.ActionsDeleteForeverBody(),
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.ActionsDeleteForever(), OnClick: func() {
+			threads := f.threads
+			f.threads, f.box = nil, ""
+			a.do(verbDelete, threads, 0, true, time.Time{})
+		}})
 }
 
 // shortcuts are Gmail's single keys, which step aside while a field types.
-func (a *App) shortcuts(c *ui.Context) {
-	if a.nav == navSettings || len(a.accounts.List) == 0 {
-		return
+func (a *App) shortcuts() {
+	c := ui.Current()
+	l := &a.list
+	off := func() bool { return a.nav.Peek() == navSettings || len(a.accounts.List) == 0 }
+	key := func(mods ui.Modifiers, k ui.Key, fn func()) {
+		ui.Shortcut(mods, k, func() {
+			if !off() && !c.FocusTakesText() {
+				fn()
+			}
+		})
 	}
 	// Ctrl+K in the text of a reply makes a link.
-	if (a.inline == nil || !a.inline.body.Focused(c)) && c.Shortcut(ui.Cmd, ui.KeyK) {
-		a.openPalette(false)
-	}
-	if c.FocusTakesText() {
-		return
-	}
-	l := &a.list
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if cm := a.inline.Peek(); !off() && (cm == nil || !cm.bodyFocused()) {
+			a.openPalette(false)
+		}
+	})
 	step := func(d int) {
-		if len(l.threads) == 0 {
+		threads := l.threads.Peek()
+		if len(threads) == 0 {
 			return
 		}
-		i := min(max(l.chosen+d, 0), len(l.threads)-1)
-		if l.chosen < 0 {
+		i := slices.Index(threads, l.chosen.Peek())
+		if i < 0 {
 			i = 0
+		} else {
+			i = min(max(i+d, 0), len(threads)-1)
 		}
-		l.choose(i)
-		l.state.ScrollIntoView(i)
+		l.choose(threads[i])
+		if l.view != nil {
+			l.view.ScrollTo(i, 0)
+		}
 	}
 	// * then A or N checks every thread or none, as in Gmail.
-	if c.Shortcut(ui.Shift, ui.Key8) {
-		a.starAt = c.Now()
-		return
+	starred := func() bool {
+		on := !a.starAt.IsZero() && c.Now().Sub(a.starAt) < 2*time.Second
+		a.starAt = time.Time{}
+		return on
 	}
-	if !a.starAt.IsZero() && c.Now().Sub(a.starAt) < 2*time.Second {
-		switch {
-		case c.Shortcut(0, ui.KeyA):
-			a.starAt = time.Time{}
+	key(ui.Shift, ui.Key8, func() { a.starAt = c.Now() })
+	key(0, ui.KeyA, func() {
+		if starred() {
 			l.checkAll(true)
-			return
-		case c.Shortcut(0, ui.KeyN):
-			a.starAt = time.Time{}
-			l.checkAll(false)
-			return
+		} else {
+			a.reply(replyAll)
 		}
-	}
-	switch {
-	case c.Shortcut(0, ui.KeyJ):
-		step(1)
-	case c.Shortcut(0, ui.KeyK):
-		step(-1)
-	case c.Shortcut(0, ui.KeyX):
-		if l.chosen >= 0 && l.chosen < len(l.threads) {
-			id := l.threads[l.chosen]
+	})
+	key(0, ui.KeyN, func() {
+		if starred() {
+			l.checkAll(false)
+		} else {
+			a.stepMessage(1)
+		}
+	})
+	key(0, ui.KeyJ, func() { step(1) })
+	key(0, ui.KeyK, func() { step(-1) })
+	key(0, ui.KeyX, func() {
+		if id := l.chosen.Peek(); id != 0 {
 			l.check(id, !(l.checked() && l.picks.Has(id)), false)
 		}
-	case c.Shortcut(0, ui.KeyO):
+	})
+	key(0, ui.KeyO, func() {
 		// Opens again the thread U closed.
-		if a.reader.thread == 0 {
-			l.opened = 0
+		if a.reader.thread.Peek() == 0 {
+			l.opened.Set(0)
 		}
-	case c.Shortcut(0, ui.KeyU):
-		a.closeThread()
-	case c.Shortcut(0, ui.KeyN):
-		a.stepMessage(1)
-	case c.Shortcut(0, ui.KeyP):
-		a.stepMessage(-1)
-	case c.Shortcut(0, ui.KeySemicolon):
-		for _, m := range a.reader.msgs {
-			a.reader.open[m.ID] = true
+	})
+	key(0, ui.KeyU, a.closeThread)
+	key(0, ui.KeyP, func() { a.stepMessage(-1) })
+	key(0, ui.KeySemicolon, func() {
+		for _, m := range a.reader.msgs.Peek() {
+			a.reader.open.Add(m.ID)
 		}
-	case c.Shortcut(ui.Shift, ui.KeySemicolon):
-		clear(a.reader.open)
-	case c.Shortcut(0, ui.KeyBracketRight):
-		a.act(verbArchive, a.picked(), 0)
-	case c.Shortcut(0, ui.KeyBracketLeft):
+	})
+	key(ui.Shift, ui.KeySemicolon, func() { a.reader.open.Clear() })
+	key(0, ui.KeyBracketRight, func() { a.act(verbArchive, a.picked(), 0) })
+	key(0, ui.KeyBracketLeft, func() {
 		l.newer = true
 		a.act(verbArchive, a.picked(), 0)
 		l.newer = false
-	case c.Shortcut(ui.Shift, ui.KeySlash):
-		a.openPalette(false)
-	case c.Shortcut(ui.Shift, ui.KeyR):
-		a.replyApart(replyOne)
-	case c.Shortcut(ui.Shift, ui.KeyA):
-		a.replyApart(replyAll)
-	case c.Shortcut(ui.Shift, ui.KeyF):
-		a.replyApart(forward)
-	case c.Shortcut(0, ui.KeyE):
-		a.act(verbArchive, a.picked(), 0)
-	case c.Shortcut(ui.Shift, ui.Key3), c.Shortcut(0, ui.KeyDelete):
-		a.act(verbDelete, a.picked(), 0)
-	case c.Shortcut(0, ui.KeyS):
-		a.act(verbStar, a.picked(), 0)
-	case c.Shortcut(ui.Shift, ui.Key1):
+	})
+	key(ui.Shift, ui.KeySlash, func() { a.openPalette(false) })
+	key(ui.Shift, ui.KeyR, func() { a.replyApart(replyOne) })
+	key(ui.Shift, ui.KeyA, func() { a.replyApart(replyAll) })
+	key(ui.Shift, ui.KeyF, func() { a.replyApart(forward) })
+	key(0, ui.KeyE, func() { a.act(verbArchive, a.picked(), 0) })
+	key(ui.Shift, ui.Key3, func() { a.act(verbDelete, a.picked(), 0) })
+	key(0, ui.KeyDelete, func() { a.act(verbDelete, a.picked(), 0) })
+	key(0, ui.KeyS, func() { a.act(verbStar, a.picked(), 0) })
+	key(ui.Shift, ui.Key1, func() {
 		if a.can(verbNotJunk) {
 			a.act(verbNotJunk, a.picked(), 0)
 		} else {
 			a.act(verbJunk, a.picked(), 0)
 		}
-	case c.Shortcut(ui.Shift, ui.KeyI):
-		a.act(verbRead, a.picked(), 0)
-	case c.Shortcut(ui.Shift, ui.KeyU):
-		a.act(verbUnread, a.picked(), 0)
-	case c.Shortcut(0, ui.KeyV):
+	})
+	key(ui.Shift, ui.KeyI, func() { a.act(verbRead, a.picked(), 0) })
+	key(ui.Shift, ui.KeyU, func() { a.act(verbUnread, a.picked(), 0) })
+	key(0, ui.KeyV, func() {
 		if len(a.picked()) > 0 {
 			a.openPalette(true)
 		}
-	case c.Shortcut(0, ui.KeyZ):
-		a.takeBack(a.undo)
-	case c.Shortcut(0, ui.KeyC):
-		a.compose()
-	case c.Shortcut(0, ui.KeyR):
-		a.reply(replyOne)
-	case c.Shortcut(0, ui.KeyA):
-		a.reply(replyAll)
-	case c.Shortcut(0, ui.KeyF):
-		a.reply(forward)
-	case c.Shortcut(0, ui.KeySlash):
-		a.searchField.Focus(c)
-	case c.Shortcut(0, ui.KeyEscape):
-		l.checkAll(false)
-	}
+	})
+	key(0, ui.KeyZ, func() { a.takeBack(a.undo) })
+	key(0, ui.KeyC, a.compose)
+	key(0, ui.KeyR, func() { a.reply(replyOne) })
+	key(0, ui.KeyF, func() { a.reply(forward) })
+	key(0, ui.KeySlash, func() { a.searchField.Focus() })
+	key(0, ui.KeyEscape, func() { l.checkAll(false) })
 }
 
+// marked is whether any of the threads picked is unread, and any starred.
+type marked struct{ unread, starred bool }
+
 // actionButtons are the actions on the threads picked, as icons.
-func (a *App) actionButtons(c *ui.Context) {
-	threads := a.picked()
-	groups := a.groups(threads)
-	can := func(v verb) bool { return a.canAll(v, groups) }
-	unread, starred := a.marks(threads)
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		if can(verbArchive) && kit.IconButton(c, "archive", iconArchive, locales.Archive(), locales.ActionsShortcut(locales.Archive(), "E")).Clicked() {
-			a.act(verbArchive, threads, 0)
-		}
-		if can(verbDelete) && kit.IconButton(c, "delete", iconTrash, locales.Delete(), locales.ActionsShortcut(locales.Delete(), "#")).Clicked() {
-			a.act(verbDelete, threads, 0)
-		}
-		if can(verbJunk) && kit.IconButton(c, "junk", iconJunk, locales.ReportSpam(), locales.ActionsShortcut(locales.ReportSpam(), "!")).Clicked() {
-			a.act(verbJunk, threads, 0)
-		}
-		if can(verbNotJunk) && kit.IconButton(c, "not-junk", iconInbox, locales.NotSpam(), locales.ActionsShortcut(locales.NotSpam(), "!")).Clicked() {
-			a.act(verbNotJunk, threads, 0)
-		}
-		if unread {
-			if kit.IconButton(c, "read", iconMailOpen, locales.MarkRead(), locales.ActionsShortcut(locales.MarkRead(), "Shift+I")).Clicked() {
-				a.act(verbRead, threads, 0)
-			}
-		} else if kit.IconButton(c, "read", iconMail, locales.MarkUnread(), locales.ActionsShortcut(locales.MarkUnread(), "Shift+U")).Clicked() {
-			a.act(verbUnread, threads, 0)
-		}
-		if starred {
-			if kit.IconButton(c, "star", iconStarred, locales.Unstar(), locales.ActionsShortcut(locales.Unstar(), "S")).Clicked() {
-				a.act(verbStar, threads, 0)
-			}
-		} else if kit.IconButton(c, "star", iconStar, locales.Star(), locales.ActionsShortcut(locales.Star(), "S")).Clicked() {
-			a.act(verbStar, threads, 0)
-		}
-		if can(verbMove) && kit.IconButton(c, "move", iconFolderInput, locales.MoveTo(), locales.ActionsShortcut(locales.MoveTo(), "V")).Clicked() {
-			a.openPalette(true)
-		}
-		if can(verbSnooze) {
-			kit.IconButton(c, "snooze", iconClock, locales.Snooze(), locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, nil) })
-		}
+func (a *App) actionButtons() {
+	threads := ui.NewMemoFunc(a.picked, slices.Equal)
+	can := func(v verb) func() bool {
+		return func() bool { return a.canAll(v, a.groups(threads.Get())) }
+	}
+	marks := ui.NewMemo(func() marked {
+		unread, starred := a.marks(threads.Get())
+		return marked{unread, starred}
+	})
+	do := func(v verb) func() { return func() { a.act(v, threads.Peek(), 0) } }
+	button := func(v verb, key string, icon *ui.SVG, label, shortcut string) {
+		ui.Show(can(v), func() {
+			kit.IconButton(key, icon, label, locales.ActionsShortcut(label, shortcut)).OnClick(do(v))
+		})
+	}
+	ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+		button(verbArchive, "archive", iconArchive, locales.Archive(), "E")
+		button(verbDelete, "delete", iconTrash, locales.Delete(), "#")
+		button(verbJunk, "junk", iconJunk, locales.ReportSpam(), "!")
+		button(verbNotJunk, "not-junk", iconInbox, locales.NotSpam(), "!")
+		ui.Show(func() bool { return marks.Get().unread }, func() {
+			kit.IconButton("read", iconMailOpen, locales.MarkRead(), locales.ActionsShortcut(locales.MarkRead(), "Shift+I")).OnClick(do(verbRead))
+		}, func() {
+			kit.IconButton("read", iconMail, locales.MarkUnread(), locales.ActionsShortcut(locales.MarkUnread(), "Shift+U")).OnClick(do(verbUnread))
+		})
+		ui.Show(func() bool { return marks.Get().starred }, func() {
+			kit.IconButton("star", iconStarred, locales.Unstar(), locales.ActionsShortcut(locales.Unstar(), "S")).OnClick(do(verbStar))
+		}, func() {
+			kit.IconButton("star", iconStar, locales.Star(), locales.ActionsShortcut(locales.Star(), "S")).OnClick(do(verbStar))
+		})
+		ui.Show(can(verbMove), func() {
+			kit.IconButton("move", iconFolderInput, locales.MoveTo(), locales.ActionsShortcut(locales.MoveTo(), "V")).OnClick(func() { a.openPalette(true) })
+		})
+		ui.Show(can(verbSnooze), func() {
+			kit.IconButton("snooze", iconClock, locales.Snooze(), locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads.Peek()) })
+		})
 	})
 }
 
 // rowMenu is the context menu of a row of the list, which acts on
 // threads.
-func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
+func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 	groups := a.groups(threads)
 	can := func(v verb) bool { return a.canAll(v, groups) }
 	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
@@ -773,48 +785,32 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
 			key   ui.Key
 			kind  replyKind
 		}{{locales.Reply(), 0, ui.KeyR, replyOne}, {locales.ReplyAll(), 0, ui.KeyA, replyAll}, {locales.Forward(), 0, ui.KeyF, forward}} {
-			if m.Item(r.label).Shortcut(r.mods, r.key).Chosen() {
-				kind := r.kind
-				*run = func() { a.replyTo(id, kind) }
-			}
+			m.Item(r.label).Shortcut(r.mods, r.key).OnClick(func() { a.replyTo(id, r.kind) })
 		}
-		if row := a.list.rows[id]; row.From != "" {
-			if m.Item(locales.ActionsFindFrom(row.FromName)).Chosen() {
-				from := row.From
-				*run = func() { a.search("from:" + from) }
-			}
+		if row := a.list.rowOf(id); row.From != "" {
+			m.Item(locales.ActionsFindFrom(row.FromName)).OnClick(func() { a.search("from:" + row.From) })
 		}
 		m.Separator()
 	}
-	if m.Item(locales.Archive()).Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).Chosen() {
-		*run = do(verbArchive)
-	}
-	if m.Item(locales.Delete()).Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).Chosen() {
-		*run = do(verbDelete)
-	}
+	m.Item(locales.Archive()).Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).OnClick(do(verbArchive))
+	m.Item(locales.Delete()).Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).OnClick(do(verbDelete))
 	if can(verbNotJunk) {
-		if m.Item(locales.NotSpam()).Shortcut(ui.Shift, ui.Key1).Chosen() {
-			*run = do(verbNotJunk)
-		}
-	} else if m.Item(locales.ReportSpam()).Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).Chosen() {
-		*run = do(verbJunk)
+		m.Item(locales.NotSpam()).Shortcut(ui.Shift, ui.Key1).OnClick(do(verbNotJunk))
+	} else {
+		m.Item(locales.ReportSpam()).Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).OnClick(do(verbJunk))
 	}
 	m.Separator()
 	unread, starred := a.marks(threads)
 	if unread {
-		if m.Item(locales.MarkRead()).Shortcut(ui.Shift, ui.KeyI).Chosen() {
-			*run = do(verbRead)
-		}
-	} else if m.Item(locales.MarkUnread()).Shortcut(ui.Shift, ui.KeyU).Chosen() {
-		*run = do(verbUnread)
+		m.Item(locales.MarkRead()).Shortcut(ui.Shift, ui.KeyI).OnClick(do(verbRead))
+	} else {
+		m.Item(locales.MarkUnread()).Shortcut(ui.Shift, ui.KeyU).OnClick(do(verbUnread))
 	}
 	star := locales.Star()
 	if starred {
 		star = locales.Unstar()
 	}
-	if m.Item(star).Shortcut(0, ui.KeyS).Chosen() {
-		*run = do(verbStar)
-	}
+	m.Item(star).Shortcut(0, ui.KeyS).OnClick(do(verbStar))
 	account, mailbox, one := "", int64(0), len(groups) == 1
 	if one {
 		account, mailbox = groups[0].account, groups[0].mailbox
@@ -823,20 +819,17 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64, run *func()) {
 		if !one {
 			return
 		}
-		for _, b := range sorted(a.boxes[account]) {
+		for _, b := range sorted(a.boxes.Peek()[account]) {
 			if b.NoSelect || b.ID == mailbox {
 				continue
 			}
-			if m.Item(boxPath(b)).Chosen() {
-				dest := b.ID
-				*run = func() { a.act(verbMove, threads, dest) }
-			}
+			m.Item(boxPath(b)).OnClick(func() { a.act(verbMove, threads, b.ID) })
 		}
 	})
 	m.Submenu(locales.Snooze(), func(m *ui.Menu) {
 		if can(verbSnooze) {
-			a.snoozeMenu(m, threads, run)
+			a.snoozeMenu(m, threads)
 		}
 	})
-	a.categoryMenu(m, threads, run)
+	a.categoryMenu(m, threads)
 }

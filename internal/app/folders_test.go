@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestFolders(t *testing.T) {
@@ -28,28 +30,28 @@ func TestFolders(t *testing.T) {
 	h.tt.Type("a/b")
 	h.tt.Click("新建")
 	h.settle()
-	if h.folder.err != "名字里不能有“/”。" || len(f.boxes) != 0 {
-		t.Fatalf("%q %q", h.folder.err, f.boxes)
+	if h.folder.err.Peek() != "名字里不能有“/”。" || len(f.boxes) != 0 {
+		t.Fatalf("%q %q", h.folder.err.Peek(), f.boxes)
 	}
-	h.folder.name = "Fumi"
+	h.folder.name.Set("Fumi")
 	h.tt.Click("新建")
 	h.settle()
-	if h.folder.err != "这里已经有“Fumi”了。" {
-		t.Fatalf("%q", h.folder.err)
+	if h.folder.err.Peek() != "这里已经有“Fumi”了。" {
+		t.Fatalf("%q", h.folder.err.Peek())
 	}
-	h.folder.name = "Design"
+	h.folder.name.Set("Design")
 	h.shot(t, "new-folder")
 	h.tt.Click("新建")
 	h.settle()
-	if h.folder.open || !slices.Equal(f.boxes, []string{fmt.Sprint("create ", proj.ID, " Design")}) {
+	if h.folder.open.Peek() || !slices.Equal(f.boxes, []string{fmt.Sprint("create ", proj.ID, " Design")}) {
 		t.Fatalf("%+v %q", h.folder, f.boxes)
 	}
 
 	menu("重命名…")
-	if h.folder.name != "Projects" {
-		t.Fatalf("name %q", h.folder.name)
+	if h.folder.name.Peek() != "Projects" {
+		t.Fatalf("name %q", h.folder.name.Peek())
 	}
-	h.folder.name = "Work"
+	h.folder.name.Set("Work")
 	h.tt.Click("重命名")
 	h.settle()
 	if f.boxes[1] != fmt.Sprint("rename ", proj.ID, " Work") {
@@ -71,7 +73,7 @@ func TestFolders(t *testing.T) {
 	h.tt.Frame()
 	if err := h.tt.ChooseMenuItem("重命名…"); err == nil {
 		h.settle()
-		if h.folder.open {
+		if h.folder.open.Peek() {
 			t.Error("the inbox renamed")
 		}
 	}
@@ -85,12 +87,12 @@ func TestDragToFolder(t *testing.T) {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	x, y := from.X+from.W/2, from.Y+from.H/2
-	h.tt.Press(x, y)
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 10; i++ {
-		h.tt.Move(x+(to.X+to.W/2-x)*float32(i)/10, y+(to.Y+to.H/2-y)*float32(i)/10)
+		h.tt.MoveTo(ui.Point{X: x + (to.X+to.W/2-x)*float32(i)/10, Y: y + (to.Y+to.H/2-y)*float32(i)/10})
 		h.tt.Frame()
 	}
-	h.tt.Release(to.X+to.W/2, to.Y+to.H/2)
+	h.tt.Release(to.Center())
 	h.settle()
 	moves := h.moves()
 	if len(moves) != 1 || moves[0].Dest != h.box("Projects").ID {

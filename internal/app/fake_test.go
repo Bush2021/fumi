@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/store"
@@ -32,7 +34,8 @@ var _ backend.Engine = (*fakeEngine)(nil)
 
 func (h *harness) fake() *fakeEngine {
 	f := &fakeEngine{parts: map[string][]byte{}, raw: map[int64][]byte{}}
-	h.engines["a"] = &running{engine: f, cancel: func() {}}
+	h.engines["a"] = &running{engine: f, cancel: func() {}, status: ui.NewSignal(backend.Status{})}
+	h.shownAccounts.Notify()
 	return f
 }
 

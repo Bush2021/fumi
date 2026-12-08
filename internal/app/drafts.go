@@ -69,7 +69,12 @@ type draftImage struct {
 
 // state is what of a composer a save keeps, to tell when it changed.
 func (cm *composer) state() string {
-	return fmt.Sprint(cm.account, cm.from, cm.to, cm.cc, cm.bcc, cm.subject, len(cm.files), cm.doc.Version())
+	return fmt.Sprint(cm.account, cm.from, cm.to.Peek(), cm.cc.Peek(), cm.bcc.Peek(), cm.subject.Peek(), len(cm.files.Peek()), cm.touched.Peek(), cm.doc.Version())
+}
+
+// followedState is state, followed by the binding reading it.
+func (cm *composer) followedState() string {
+	return fmt.Sprint(cm.account, cm.from, cm.to.Get(), cm.cc.Get(), cm.bcc.Get(), cm.subject.Get(), len(cm.files.Get()), cm.touched.Get(), cm.doc.Version())
 }
 
 func (a *App) draftDir(messageID string) string {
@@ -79,39 +84,64 @@ func (a *App) draftDir(messageID string) string {
 
 // autosave keeps a composer's draft once its changes pause: on disk at
 // once, on the server after a longer pause.
-func (a *App) autosave(c *ui.Context, cm *composer) {
+func (a *App) autosave(cm *composer) {
+	c := ui.Current()
 	if cm.messageID == "" {
 		if acc, ok := a.account(cm.account); ok {
 			cm.messageID = mailout.NewMessageID(acc.Email)
 		}
 	}
-	now := c.Now()
-	if s := cm.state(); s != cm.seen {
-		cm.seen, cm.changedAt = s, now
+	var local, server func()
+	stop := func(f *func()) {
+		if *f != nil {
+			(*f)()
+			*f = nil
+		}
+	}
+	// arm waits for the pauses since the last change, which a view made
+	// again goes on waiting for.
+	arm := func() {
+		now := c.Now()
+		if cm.localDirty {
+			stop(&local)
+			local = c.After(max(localSave-now.Sub(cm.changedAt), 0), func() {
+				local = nil
+				if cm.localDirty {
+					cm.localDirty = false
+					a.saveLocal(cm, true, nil)
+				}
+			})
+		}
+		if cm.serverDirty {
+			stop(&server)
+			server = c.After(max(serverSave-now.Sub(cm.changedAt), 0), func() {
+				server = nil
+				if cm.serverDirty {
+					a.saveServer(cm)
+				}
+			})
+		}
+	}
+	ui.OnCleanup(func() {
+		stop(&local)
+		stop(&server)
+	})
+	ui.Watch(cm.followedState, func(st, _ string) {
+		if st == cm.seen {
+			return
+		}
+		cm.seen, cm.changedAt = st, c.Now()
 		if cm.empty() {
 			return
 		}
 		cm.localDirty, cm.serverDirty = true, true
-	}
-	if cm.localDirty {
-		if wait := localSave - now.Sub(cm.changedAt); wait > 0 {
-			c.After(wait)
-		} else {
-			cm.localDirty = false
-			a.saveLocal(cm, true, nil)
-		}
-	}
-	if cm.serverDirty {
-		if wait := serverSave - now.Sub(cm.changedAt); wait > 0 {
-			c.After(wait)
-		} else {
-			a.saveServer(cm)
-		}
-	}
+		arm()
+	})
+	arm()
 }
 
 func (a *App) draftOf(cm *composer) draft {
-	return draft{Account: cm.account, From: cm.from, MessageID: cm.messageID, To: cm.to, Cc: cm.cc, Bcc: cm.bcc, Subject: cm.subject,
+	return draft{Account: cm.account, From: cm.from, MessageID: cm.messageID, To: cm.to.Peek(), Cc: cm.cc.Peek(), Bcc: cm.bcc.Peek(), Subject: cm.subject.Peek(),
 		Body: cm.doc.Text(), Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Answers: cm.answers, Signature: cm.sig,
 		Servers: cm.onServers, Uploaded: cm.uploaded}
 }
@@ -121,7 +151,7 @@ func (a *App) draftOf(cm *composer) draft {
 func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 	d := a.draftOf(cm)
 	d.Pending = pending
-	files := cm.files
+	files := cm.files.Peek()
 	images := cm.inlineImages()
 	quoted := d.Quote.Inline
 	d.Quote.Inline = nil
@@ -207,7 +237,7 @@ func (a *App) saveServer(cm *composer) {
 		if err == nil {
 			err = e.SaveDraft(ctx, cm.messageID, raw)
 		}
-		a.update(func() {
+		a.post(func() {
 			cm.saving = false
 			switch {
 			case err != nil && !errors.Is(err, backend.ErrNoMailbox):
@@ -298,9 +328,9 @@ func (cm *composer) unsaved() bool {
 // keepDrafts writes the drafts of the composers open to disk, as the app
 // quits, waiting for them.
 func (a *App) keepDrafts() {
-	all := a.composers
-	if a.inline != nil {
-		all = append(all, a.inline)
+	all := slices.Clone(a.composers.Peek())
+	if cm := a.inline.Peek(); cm != nil {
+		all = append(all, cm)
 	}
 	for _, cm := range all {
 		if cm.empty() || cm.sent || cm.dropped || cm.messageID == "" || !cm.unsaved() {
@@ -331,7 +361,7 @@ func (a *App) pushDrafts() {
 				log.Printf("draft: %v", err)
 				continue
 			}
-			a.update(func() { a.saveServer(cm) })
+			a.post(func() { a.saveServer(cm) })
 		}
 	}()
 }
@@ -339,13 +369,13 @@ func (a *App) pushDrafts() {
 // messageOf makes the message a composer holds, from an account's name and
 // address.
 func (a *App) messageOf(cm *composer, name, addr string) (mailout.Message, error) {
-	to, err := parseTokens(cm.to)
+	to, err := parseTokens(cm.to.Peek())
 	var cc, bcc []*mail.Address
 	if err == nil {
-		cc, err = parseTokens(cm.cc)
+		cc, err = parseTokens(cm.cc.Peek())
 	}
 	if err == nil {
-		bcc, err = parseTokens(cm.bcc)
+		bcc, err = parseTokens(cm.bcc.Peek())
 	}
 	if err != nil {
 		return mailout.Message{}, err
@@ -353,12 +383,12 @@ func (a *App) messageOf(cm *composer, name, addr string) (mailout.Message, error
 	text := cm.doc.Text()
 	m := mailout.Message{
 		From: &mail.Address{Name: name, Address: addr}, To: to, Cc: cc, Bcc: bcc,
-		Subject: strings.TrimSpace(cm.subject), Text: text.PlainText(),
+		Subject: strings.TrimSpace(cm.subject.Peek()), Text: text.PlainText(),
 		HTML:  strings.TrimPrefix(text.HTML(), "<meta charset=\"utf-8\">"),
 		Quote: cm.quote, InReplyTo: cm.inReplyTo, References: cm.refs, Date: time.Now(),
 		MessageID: cm.messageID,
 	}
-	for _, f := range cm.files {
+	for _, f := range cm.files.Peek() {
 		m.Attachments = append(m.Attachments, mailout.Attachment{Name: f.name, Type: f.typ, Data: f.data})
 	}
 	for _, img := range cm.inlineImages() {
@@ -371,7 +401,7 @@ func (a *App) messageOf(cm *composer, name, addr string) (mailout.Message, error
 // Fumi kept of it on disk, or else from the message itself. A draft of a
 // reply in thread, the one the reader shows, opens below it.
 func (a *App) editDraft(m store.Message, thread int64) {
-	for _, cm := range a.composers {
+	for _, cm := range a.composers.Peek() {
 		if cm.messageID == m.MessageID {
 			cm.win.Focus()
 			return
@@ -380,7 +410,7 @@ func (a *App) editDraft(m store.Message, thread int64) {
 	e := a.engine(m.Account)
 	go func() {
 		cm, err := a.draftToEdit(e, m)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				a.fail(func() string { return locales.DraftsCouldNotOpen(errorText(err)) })
 				return
@@ -390,13 +420,13 @@ func (a *App) editDraft(m store.Message, thread int64) {
 			}
 			cm.seen = cm.state()
 			if thread != 0 {
-				if a.reader.thread == thread && (a.inline == nil || a.inline.thread != thread) {
+				if in := a.inline.Peek(); a.reader.thread.Peek() == thread && (in == nil || in.thread != thread) {
 					cm.thread = thread
-					a.inline = cm
+					a.inline.Set(cm)
 				}
 				return
 			}
-			cm.body.Focus()
+			cm.focus = focusBody
 			a.openComposer(cm)
 		})
 	}()
@@ -435,9 +465,6 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return nil, err
 	}
-	cm := newComposer(m.Account)
-	cm.messageID, cm.to, cm.cc, cm.bcc, cm.subject = d.MessageID, d.To, d.Cc, d.Bcc, d.Subject
-	cm.from = d.From
 	imgs := map[string]*inlineImage{}
 	for _, di := range d.Images {
 		data, err := os.ReadFile(filepath.Join(dir, di.File))
@@ -446,7 +473,11 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 		}
 		imgs[di.CID] = &inlineImage{cid: di.CID, name: di.Name, typ: di.Type, data: data}
 	}
-	cm.doc.SetText(withImages(d.Body, imgs))
+	// The composer's signals are made with what it holds, as this runs
+	// off the main thread.
+	cm := newComposer(m.Account, withImages(d.Body, imgs))
+	cm.messageID, cm.from = d.MessageID, d.From
+	cm.to, cm.cc, cm.bcc, cm.subject = addresses(d.To), addresses(d.Cc), addresses(d.Bcc), ui.NewSignal(d.Subject)
 	cm.sig = d.Signature
 	cm.quote, cm.inReplyTo, cm.refs, cm.answers = d.Quote, d.InReplyTo, d.References, d.Answers
 	cm.onServers, cm.uploaded, cm.serverDirty = d.Servers, d.Uploaded, d.Pending
@@ -457,15 +488,17 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 		}
 		cm.quote.Inline = append(cm.quote.Inline, mailout.Inline{ContentID: di.CID, Name: di.Name, Type: di.Type, Data: data})
 	}
-	cm.showCc, cm.showBcc = len(d.Cc) > 0, len(d.Bcc) > 0
+	cm.showCc, cm.showBcc = ui.NewSignal(len(d.Cc) > 0), ui.NewSignal(len(d.Bcc) > 0)
+	var files []attachment
 	for _, name := range d.Files {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}
 		_, orig, _ := strings.Cut(name, "-")
-		cm.files = append(cm.files, attachment{orig, mailout.TypeOf(orig), data})
+		files = append(files, attachment{orig, mailout.TypeOf(orig), data})
 	}
+	cm.files = ui.NewSignalFunc(files, nil)
 	return cm, nil
 }
 
@@ -487,20 +520,16 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 	if !ok {
 		return nil, errors.New("the draft's body did not come")
 	}
-	cm := newComposer(m.Account)
-	cm.messageID, cm.subject = m.MessageID, m.Subject
-	cm.from = strings.ToLower(m.From.Addr)
+	var to, cc, bcc []string
 	for _, ad := range m.Recipients.To {
-		cm.to = append(cm.to, addressToken(ad))
+		to = append(to, addressToken(ad))
 	}
 	for _, ad := range m.Recipients.Cc {
-		cm.cc = append(cm.cc, addressToken(ad))
+		cc = append(cc, addressToken(ad))
 	}
 	for _, ad := range m.Recipients.Bcc {
-		cm.bcc = append(cm.bcc, addressToken(ad))
+		bcc = append(bcc, addressToken(ad))
 	}
-	cm.showCc, cm.showBcc = len(cm.cc) > 0, len(cm.bcc) > 0
-	cm.inReplyTo, cm.refs = m.InReplyTo, store.MessageIDs(m.References)
 	imgs := map[string]*inlineImage{}
 	if e != nil {
 		for _, p := range m.Structure.Related {
@@ -514,21 +543,30 @@ func (a *App) draftFromMessage(e backend.Engine, m store.Message) (*composer, er
 			imgs[p.ContentID] = &inlineImage{cid: p.ContentID, name: p.Name, typ: p.Type, data: data}
 		}
 	}
-	if b.HTML != "" {
-		cm.doc.SetText(withImages(richtext.ParseHTML(b.HTML), imgs))
-	} else {
-		cm.doc.SetText(richtext.NewText(strings.TrimRight(b.Text, "\n")))
-	}
-	a.endsWithSignature(cm)
+	var files []attachment
 	if e != nil {
 		for _, p := range m.Structure.Attachments {
 			data, err := e.FetchPart(ctx, m, p)
 			if err != nil {
 				return nil, err
 			}
-			cm.files = append(cm.files, attachment{p.Name, p.Type, data})
+			files = append(files, attachment{p.Name, p.Type, data})
 		}
 	}
+	body := richtext.NewText(strings.TrimRight(b.Text, "\n"))
+	if b.HTML != "" {
+		body = withImages(richtext.ParseHTML(b.HTML), imgs)
+	}
+	// The composer's signals are made with what it holds, as this runs
+	// off the main thread.
+	cm := newComposer(m.Account, body)
+	cm.messageID, cm.subject = m.MessageID, ui.NewSignal(m.Subject)
+	cm.from = strings.ToLower(m.From.Addr)
+	cm.to, cm.cc, cm.bcc = addresses(to), addresses(cc), addresses(bcc)
+	cm.showCc, cm.showBcc = ui.NewSignal(len(cc) > 0), ui.NewSignal(len(bcc) > 0)
+	cm.inReplyTo, cm.refs = m.InReplyTo, store.MessageIDs(m.References)
+	cm.files = ui.NewSignalFunc(files, nil)
+	a.endsWithSignature(cm)
 	return cm, nil
 }
 

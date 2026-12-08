@@ -13,6 +13,7 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -31,33 +32,56 @@ type calRunning struct {
 	engine interface{ Wake() }
 	cancel context.CancelFunc
 	done   chan struct{} // a subscription's: closed once its engine ended
-	status backend.Status
-	cals   []caldav.Calendar
+	status *ui.Signal[backend.Status]
+	cals   *ui.Signal[[]caldav.Calendar]
+}
+
+func newCalRunning(cancel context.CancelFunc) *calRunning {
+	return &calRunning{cancel: cancel, status: ui.NewSignal(backend.Status{}), cals: ui.NewSignalFunc([]caldav.Calendar(nil), nil)}
 }
 
 // calendarPage is the state of the Calendar page.
 type calendarPage struct {
-	mode     int       // 0 the week, 1 the month
-	day      time.Time // a day the page shows, at midnight
-	chosen   string    // the key of the occurrence whose details show
-	open     bool
-	scrolled bool // the week's hours were scrolled to the morning
-	hours    ui.ScrollState
-	// version changes with the calendars and with those hidden, to read
-	// the occurrences again.
-	version int
-	cached  struct {
-		from, to time.Time
-		version  int
-		list     []shown
+	mode   *ui.Signal[int]       // 0 the week, 1 the month
+	day    *ui.Signal[time.Time] // a day the page shows, at midnight
+	chosen *ui.Signal[string]    // the key of the occurrence whose details show
+	hours  *ui.ScrollState
+	// version changes as calendars start and stop.
+	version *ui.Signal[int]
+}
+
+// ready makes the page's state the first time it is asked for, the week's
+// hours scrolled to the morning.
+func (p *calendarPage) ready() *calendarPage {
+	if p.day == nil {
+		p.mode, p.day, p.chosen, p.version = ui.NewSignal(0), ui.NewSignal(midnight(time.Now())), ui.NewSignal(""), ui.NewSignal(0)
+		p.hours = ui.NewScrollState()
+		p.toMorning()
 	}
+	return p
+}
+
+// toMorning shows the morning first in the week's hours, its first hour's
+// label whole.
+func (p *calendarPage) toMorning() { p.hours.ScrollTo(0, 7*hourHeight-12) }
+
+// changed tells the page that calendars started or stopped.
+func (p *calendarPage) changed() {
+	p.ready().version.Update(func(v int) int { return v + 1 })
+}
+
+// showDay shows the week of a day.
+func (p *calendarPage) showDay(day time.Time) {
+	p.day.Set(day)
+	p.mode.Set(0)
+	p.toMorning()
 }
 
 // shown is an occurrence of an event of a calendar shown.
 type shown struct {
 	calendar.Occurrence
 	key      string
-	color    ui.Color
+	color    style.Color
 	calendar string // the calendar's name, with the account's when there are several
 }
 
@@ -96,20 +120,16 @@ func (a *App) startCalendar(acc config.Account) {
 			return nil
 		}
 		id := acc.ID
-		cfg.Found = func(url string) { a.update(func() { a.foundCalDAV(id, url) }) }
+		cfg.Found = func(url string) { a.post(func() { a.foundCalDAV(id, url) }) }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &calRunning{cancel: cancel}
-	cfg.Status = func(s backend.Status) { a.update(func() { r.status = s }) }
-	cfg.Changed = func(cals []caldav.Calendar) {
-		a.update(func() {
-			r.cals = cals
-			a.cal.version++
-		})
-	}
+	r := newCalRunning(cancel)
+	cfg.Status = func(s backend.Status) { a.post(func() { r.status.Set(s) }) }
+	cfg.Changed = func(cals []caldav.Calendar) { a.post(func() { r.cals.Set(cals) }) }
 	e := caldav.New(cfg)
 	r.engine = e
 	a.calendars[acc.ID] = r
+	a.cal.changed()
 	go e.Run(ctx)
 }
 
@@ -117,7 +137,7 @@ func (a *App) stopCalendar(id string) {
 	if r, ok := a.calendars[id]; ok {
 		r.cancel()
 		delete(a.calendars, id)
-		a.cal.version++
+		a.cal.changed()
 	}
 }
 
@@ -152,12 +172,12 @@ func midnight(t time.Time) time.Time {
 // span is the days the page shows: the week of p.day, or the six weeks
 // around its month.
 func (p *calendarPage) span(first time.Weekday) (time.Time, int) {
-	day := midnight(p.day)
-	if p.mode == 1 {
+	day, month := midnight(p.day.Get()), p.mode.Get() == 1
+	if month {
 		day = time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.Local)
 	}
 	start := day.AddDate(0, 0, -((int(day.Weekday()) - int(first) + 7) % 7))
-	if p.mode == 1 {
+	if month {
 		return start, 42
 	}
 	return start, 7
@@ -165,22 +185,19 @@ func (p *calendarPage) span(first time.Weekday) (time.Time, int) {
 
 func hiddenKey(account, path string) string { return account + " " + path }
 
-// occurrences returns those of the calendars shown from from to to, read
-// again only when the calendars or the range changed.
+// occurrences returns those of the calendars shown from from to to.
 func (a *App) occurrences(from, to time.Time) []shown {
-	p := &a.cal
-	if p.cached.list != nil && p.cached.from.Equal(from) && p.cached.to.Equal(to) && p.cached.version == p.version {
-		return p.cached.list
-	}
+	a.cal.version.Get()
+	st := a.shownSettings.Get()
 	several := len(a.calendars) > 1
 	list := []shown{}
-	for _, acc := range a.accounts.List {
+	for _, acc := range a.shownAccounts.Get().List {
 		r := a.calendars[acc.ID]
 		if r == nil {
 			continue
 		}
-		for _, cal := range r.cals {
-			if slices.Contains(a.settings.HiddenCalendars, hiddenKey(acc.ID, cal.Path)) {
+		for _, cal := range r.cals.Get() {
+			if slices.Contains(st.HiddenCalendars, hiddenKey(acc.ID, cal.Path)) {
 				continue
 			}
 			color := calendarColor(acc, cal)
@@ -196,13 +213,13 @@ func (a *App) occurrences(from, to time.Time) []shown {
 			}
 		}
 	}
-	for _, sub := range a.settings.Subscriptions {
+	for _, sub := range st.Subscriptions {
 		r := a.feeds[sub.ID]
-		if r == nil || slices.Contains(a.settings.HiddenCalendars, sub.ID) {
+		if r == nil || slices.Contains(st.HiddenCalendars, sub.ID) {
 			continue
 		}
 		color, name := subscriptionColor(sub), a.subscriptionName(sub)
-		for _, cal := range r.cals {
+		for _, cal := range r.cals.Get() {
 			for _, ev := range cal.Events {
 				for _, o := range ev.Between(from, to) {
 					key := sub.ID + "|" + o.UID + "|" + strconv.FormatInt(o.Start.Unix(), 10)
@@ -217,19 +234,18 @@ func (a *App) occurrences(from, to time.Time) []shown {
 		}
 		return y.End.Compare(x.End)
 	})
-	p.cached.from, p.cached.to, p.cached.version, p.cached.list = from, to, p.version, list
 	return list
 }
 
 // calendarColor is the color the server gives a calendar, or else its
 // account's.
-func calendarColor(acc config.Account, cal caldav.Calendar) ui.Color {
+func calendarColor(acc config.Account, cal caldav.Calendar) style.Color {
 	for _, s := range []string{cal.Color, acc.Color, config.Colors[0]} {
 		if hexColor.MatchString(s) {
-			return ui.Hex(s)
+			return style.Hex(s)
 		}
 	}
-	return ui.Color{}
+	return style.Color{}
 }
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -246,63 +262,86 @@ func (s shown) covers(day time.Time) bool {
 	return s.Start.Before(next) && s.End.After(day)
 }
 
-func (a *App) calendarPage(c *ui.Context) {
-	p := &a.cal
-	now := time.Now()
-	if p.day.IsZero() {
-		p.day = midnight(now)
+// calView is what the page shows: the week or the month, from its first
+// day.
+type calView struct {
+	mode  int
+	start time.Time
+	days  int
+}
+
+func (a *App) calendarPage() {
+	c := ui.Current()
+	p := a.cal.ready()
+	region := c.Region()
+	view := ui.NewMemo(func() calView {
+		start, n := p.span(region.Get().FirstWeekday)
+		return calView{p.mode.Get(), start, n}
+	})
+	list := ui.NewMemoFunc(func() []shown {
+		v := view.Get()
+		return a.occurrences(v.start, v.start.AddDate(0, 0, v.days))
+	}, nil)
+	// The line of the time moves on every minute.
+	now := ui.NewSignal(time.Now())
+	var cancel func()
+	var tick func()
+	tick = func() {
+		t := time.Now()
+		now.Set(t)
+		cancel = c.After(t.Truncate(time.Minute).Add(time.Minute).Sub(t), tick)
 	}
-	first := c.Region().FirstWeekday
-	start, n := p.span(first)
-	end := start.AddDate(0, 0, n)
-	list := a.occurrences(start, end)
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Padding(kit.Top(c), kit.PageSide, 12).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
-			kit.Title(c, locales.CalendarTitle())
-			ui.Box(c).Width(16)
-			if kit.Button(c.Key("today"), locales.CalendarToday()).Clicked() {
-				p.day, p.scrolled = midnight(now), false
-			}
-			prev, next := locales.CalendarPreviousWeek(), locales.CalendarNextWeek()
-			if p.mode == 1 {
-				prev, next = locales.CalendarPreviousMonth(), locales.CalendarNextMonth()
-			}
-			if kit.IconButton(c, "prev", iconChevronLeft, prev, "").Clicked() {
-				p.move(-1)
-			}
-			if kit.IconButton(c, "next", iconChevronRight, next, "").Clicked() {
-				p.move(1)
-			}
-			ui.Text(c, p.title(start)).FontSize(16).FontWeight(600)
-			ui.Spacer(c)
-			kit.Segmented(c, "mode", &p.mode, locales.CalendarWeek(), locales.CalendarMonth())
-		})
-		ui.Row(c).Grow(1).Basis(0).Children(func() {
-			a.calendarSide(c)
-			ui.Column(c).Grow(1).Basis(0).FillHeight().Padding(0, kit.PageSide, 12, 0).Children(func() {
-				if p.mode == 1 {
-					a.monthView(c, start, list, now)
-				} else {
-					a.weekView(c, start, list, now)
+	first := now.Peek()
+	cancel = c.After(first.Truncate(time.Minute).Add(time.Minute).Sub(first), tick)
+	ui.OnCleanup(func() { cancel() })
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(kit.TopPadding(kit.PageSide, 12, kit.PageSide), style.Gap(8), style.Align(style.Center)).DragWindow().Children(func() {
+			kit.Title(locales.CalendarTitle())
+			ui.Box().Style(style.Width(16))
+			kit.Button(locales.CalendarToday()).Key("today").OnClick(func() {
+				p.day.Set(midnight(time.Now()))
+				p.toMorning()
+			})
+			ui.DynamicOn(p.mode.Get, func(mode int) {
+				prev, next := locales.CalendarPreviousWeek(), locales.CalendarNextWeek()
+				if mode == 1 {
+					prev, next = locales.CalendarPreviousMonth(), locales.CalendarNextMonth()
 				}
+				kit.IconButton("prev", iconChevronLeft, prev, "").OnClick(func() { p.move(-1) })
+				kit.IconButton("next", iconChevronRight, next, "").OnClick(func() { p.move(1) })
+			})
+			ui.Text(func() string { return p.title(view.Get().start) }).Style(style.FontSize(16), style.FontWeight(600))
+			ui.Spacer()
+			kit.Segmented("mode", p.mode, locales.CalendarWeek(), locales.CalendarMonth())
+		})
+		ui.Row().Style(style.Grow(1), style.Basis(0)).Children(func() {
+			a.calendarSide()
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.Padding(0, kit.PageSide, 12, 0)).Children(func() {
+				ui.DynamicOn(view.Get, func(v calView) {
+					if v.mode == 1 {
+						a.monthView(v.start, list, now)
+					} else {
+						a.weekView(v.start, list, now)
+					}
+				})
 			})
 		})
 	})
 }
 
 func (p *calendarPage) move(by int) {
-	if p.mode == 1 {
-		d := midnight(p.day)
-		p.day = time.Date(d.Year(), d.Month()+time.Month(by), 1, 0, 0, 0, 0, time.Local)
+	d := midnight(p.day.Peek())
+	if p.mode.Peek() == 1 {
+		p.day.Set(time.Date(d.Year(), d.Month()+time.Month(by), 1, 0, 0, 0, 0, time.Local))
 	} else {
-		p.day = midnight(p.day).AddDate(0, 0, 7*by)
+		p.day.Set(d.AddDate(0, 0, 7*by))
 	}
 }
 
 // title names what the page shows: the month, or the days of the week.
 func (p *calendarPage) title(start time.Time) string {
-	if p.mode == 1 {
-		return formatDate(midnight(p.day), "yMMMM")
+	if p.mode.Get() == 1 {
+		return formatDate(midnight(p.day.Get()), "yMMMM")
 	}
 	last := start.AddDate(0, 0, 6)
 	switch {
@@ -314,39 +353,54 @@ func (p *calendarPage) title(start time.Time) string {
 	return locales.CalendarWeekTitle(start, last)
 }
 
+// calendarRow is an account's calendars, as the side lists them.
+type calendarRow struct {
+	acc config.Account
+	r   *calRunning
+}
+
+func (a *App) calendarRows() []calendarRow {
+	a.cal.version.Get()
+	var out []calendarRow
+	for _, acc := range a.shownAccounts.Get().List {
+		if r := a.calendars[acc.ID]; r != nil {
+			out = append(out, calendarRow{acc, r})
+		}
+	}
+	return out
+}
+
 // calendarSide holds the month to go to a day, and the calendars to show.
-func (a *App) calendarSide(c *ui.Context) {
+func (a *App) calendarSide() {
 	p := &a.cal
-	t := c.Theme()
-	ui.Scroll(c.Key("calendar-side")).Width(268).FillHeight().Padding(0, 12, 12, kit.PageSide).Children(func() {
-		ui.Column(c).Gap(20).Children(func() {
-			ui.Calendar(c.Key("month"), &p.day)
-			for _, acc := range a.accounts.List {
-				r := a.calendars[acc.ID]
-				if r == nil {
-					continue
-				}
-				ui.Column(c.Key("cals-" + acc.ID)).Gap(8).Children(func() {
-					if len(a.calendars) > 1 {
-						kit.Muted(c, acc.Label())
-					}
-					for _, cal := range r.cals {
-						key := hiddenKey(acc.ID, cal.Path)
-						on := !slices.Contains(a.settings.HiddenCalendars, key)
-						color := calendarColor(acc, cal)
-						ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
-							name := cal.Name
-							if name == "" {
-								name = locales.CalendarUnnamed()
-							}
-							kit.Checkbox(c.Key("show"), &on, name).Grow(1).OnClick(func() { a.showCalendar(key, on) })
-							ui.Box(c).Size(10, 10).Radius(5).Background(color)
-						})
-					}
-					a.calendarStatus(c, acc, r, t)
+	ui.ScrollView().Key("calendar-side").Style(style.Width(268), style.Height(style.Fill), style.Padding(0, 12, 12, kit.PageSide)).Children(func() {
+		ui.Column().Style(style.Gap(20)).Children(func() {
+			ui.Calendar(p.day).Key("month")
+			ui.For(a.calendarRows, func(row calendarRow) *calRunning { return row.r }, func(row calendarRow) {
+				acc, r := row.acc, row.r
+				ui.Column().Key("cals-" + acc.ID).Style(style.Gap(8)).Children(func() {
+					ui.Show(func() bool { p.version.Get(); return len(a.calendars) > 1 }, func() {
+						kit.Muted(acc.Label())
+					})
+					ui.Dynamic(func() {
+						for _, cal := range r.cals.Get() {
+							key := hiddenKey(acc.ID, cal.Path)
+							on := ui.NewSignal(!slices.Contains(a.settings.HiddenCalendars, key))
+							color := calendarColor(acc, cal)
+							ui.Row().Key(key).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+								name := cal.Name
+								if name == "" {
+									name = locales.CalendarUnnamed()
+								}
+								kit.Checkbox(on, name).Key("show").Style(style.Grow(1)).OnChange(func() { a.showCalendar(key, on.Peek()) })
+								ui.Box().Style(style.Width(10), style.Height(10), style.Radius(5), style.NoShrink(true), style.Background(color))
+							})
+						}
+					})
+					a.calendarStatus(acc, r)
 				})
-			}
-			a.subscriptionsSide(c)
+			})
+			a.subscriptionsSide()
 		})
 	})
 }
@@ -357,45 +411,57 @@ func (a *App) showCalendar(key string, on bool) {
 	if !on {
 		s.HiddenCalendars = append(s.HiddenCalendars, key)
 	}
-	a.cal.version++
 	a.saveSettings()
 }
 
-// calendarStatus says, below an account's calendars, why they did not come.
-func (a *App) calendarStatus(c *ui.Context, acc config.Account, r *calRunning, t *ui.Theme) {
-	err := r.status.Err
-	var text string
-	signIn := false
+// calStatus is what shows below an account's calendars: why they did not
+// come, if they did not.
+type calStatus struct {
+	text     string
+	signIn   bool
+	noServer bool
+	loading  bool
+}
+
+func calendarStatusOf(acc config.Account, st backend.Status, cals int) calStatus {
+	err := st.Err
 	switch {
-	case r.status.State == backend.Failed && acc.Kind == config.KindGmail &&
+	case st.State == backend.Failed && acc.Kind == config.KindGmail &&
 		(errors.Is(err, caldav.ErrScope) || errors.Is(err, backend.ErrAuth) || errors.Is(err, oauth.ErrRevoked)):
-		text, signIn = locales.CalendarSignInGoogle(), true
+		return calStatus{text: locales.CalendarSignInGoogle(), signIn: true}
 	case errors.Is(err, caldav.ErrDisabled):
-		text = locales.CalendarApiDisabled()
+		return calStatus{text: locales.CalendarApiDisabled()}
 	case errors.Is(err, caldav.ErrNoServer):
-		kit.Muted(c, locales.CalendarNoServer()).Selectable()
-		if kit.Button(c.Key("servers"), locales.CalendarServerSettings()).Clicked() {
-			a.editServers(acc)
-		}
-		return
-	case r.status.State == backend.Failed:
-		text = errorText(err)
-	case r.status.State == backend.Offline:
-		text = locales.CalendarOffline()
+		return calStatus{noServer: true}
+	case st.State == backend.Failed:
+		return calStatus{text: errorText(err)}
+	case st.State == backend.Offline:
+		return calStatus{text: locales.CalendarOffline()}
 	case err != nil:
-		text = locales.CalendarSyncFailed(errorText(err))
-	case len(r.cals) == 0:
-		kit.Muted(c, locales.CalendarLoading())
-		return
-	default:
-		return
+		return calStatus{text: locales.CalendarSyncFailed(errorText(err))}
+	case cals == 0:
+		return calStatus{loading: true}
 	}
-	ui.Text(c, text).FontSize(12).TextColor(t.Danger).Selectable()
-	if signIn {
-		if kit.Button(c.Key("sign-in"), locales.SignInAgain()).Disabled(a.signing == acc.ID).Clicked() {
-			a.signIn(config.KindGmail, acc.ID)
+	return calStatus{}
+}
+
+// calendarStatus says, below an account's calendars, why they did not come.
+func (a *App) calendarStatus(acc config.Account, r *calRunning) {
+	ui.DynamicOn(func() calStatus { return calendarStatusOf(acc, r.status.Get(), len(r.cals.Get())) }, func(st calStatus) {
+		switch {
+		case st.noServer:
+			kit.Muted(locales.CalendarNoServer()).Selectable()
+			kit.Button(locales.CalendarServerSettings()).Key("servers").OnClick(func() { a.editServers(acc) })
+		case st.loading:
+			kit.Muted(locales.CalendarLoading())
+		case st.text != "":
+			ui.Text(st.text).Style(style.FontSize(12), style.TextColor(style.Palette.Danger)).Selectable()
+			if st.signIn {
+				kit.Button(locales.SignInAgain()).Key("sign-in").Disabled(func() bool { return a.signing.Get() == acc.ID }).
+					OnClick(func() { a.signIn(config.KindGmail, acc.ID) })
+			}
 		}
-	}
+	})
 }
 
 // Sizes of the week.
@@ -404,59 +470,56 @@ const (
 	gutter     = 56
 )
 
-func (a *App) weekView(c *ui.Context, start time.Time, list []shown, now time.Time) {
-	t := c.Theme()
+// isToday tells, following now, whether day is today.
+func isToday(now *ui.Signal[time.Time], day time.Time) func() bool {
+	return func() bool { return midnight(now.Get()).Equal(day) }
+}
+
+func (a *App) weekView(start time.Time, list *ui.Memo[[]shown], now *ui.Signal[time.Time]) {
 	p := &a.cal
-	today := midnight(now)
 	days := make([]time.Time, 7)
 	for i := range days {
 		days[i] = start.AddDate(0, 0, i)
 	}
-	ui.Column(c).Grow(1).Basis(0).Children(func() {
-		ui.Row(c).PaddingStart(gutter).PaddingY(4).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
+		ui.Row().Style(style.PaddingStart(gutter), style.PaddingY(4)).Children(func() {
 			for _, d := range days {
-				ui.Column(c.Key("head-" + d.Format("0102"))).Grow(1).Basis(0).AlignItems(ui.Center).Gap(2).Children(func() {
-					ui.Text(c, formatDate(d, "E")).FontSize(12).TextColor(t.TextMuted)
-					dayNumber(c, d, d.Equal(today), 28, 18)
+				ui.Column().Key("head-"+d.Format("0102")).Style(style.Grow(1), style.Basis(0), style.Align(style.Center), style.Gap(2)).Children(func() {
+					ui.Text(formatDate(d, "E")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					dayNumber(d, isToday(now, d), 28, 18)
 				})
 			}
 		})
-		var anyAllDay bool
-		for _, s := range list {
-			anyAllDay = anyAllDay || s.allDay()
-		}
-		if anyAllDay {
-			ui.Row(c.Key("all-day")).PaddingStart(gutter).PaddingY(4).Children(func() {
+		ui.Show(func() bool { return slices.ContainsFunc(list.Get(), shown.allDay) }, func() {
+			ui.Row().Key("all-day").Style(style.PaddingStart(gutter), style.PaddingY(4)).Children(func() {
 				for i, d := range days {
-					ui.Column(c.Key("all-day-" + strconv.Itoa(i))).Grow(1).Basis(0).Gap(2).PaddingX(1).Children(func() {
-						for _, s := range list {
-							if s.allDay() && s.covers(d) {
-								a.eventChip(c, s, s.key+"@"+strconv.Itoa(i), true)
+					ui.Column().Key("all-day-"+strconv.Itoa(i)).Style(style.Grow(1), style.Basis(0), style.Gap(2), style.Padding(0, 1, 0, 1)).Children(func() {
+						ui.Dynamic(func() {
+							for _, s := range list.Get() {
+								if s.allDay() && s.covers(d) {
+									a.eventChip(s, s.key+"@"+strconv.Itoa(i), true)
+								}
 							}
-						}
+						})
 					})
 				}
 			})
-		}
-		ui.Box(c).Height(1).FillWidth().Background(t.Border)
-		if !p.scrolled {
-			// The morning shows first, its first hour's label whole.
-			p.hours.Y, p.scrolled = 7*hourHeight-12, true
-		}
-		ui.Scroll(c.Key("hours")).Grow(1).Basis(0).TrackScroll(&p.hours).Children(func() {
-			ui.Row(c).Height(24 * hourHeight).Children(func() {
-				ui.Column(c).Width(gutter).Children(func() {
+		})
+		ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
+		ui.ScrollView().Key("hours").TrackScroll(p.hours).Style(style.Grow(1), style.Basis(0)).Children(func() {
+			ui.Row().Style(style.Height(24 * hourHeight)).Children(func() {
+				ui.Column().Style(style.Width(gutter)).Children(func() {
 					for h := range 24 {
-						ui.Box(c.Key("hour-" + strconv.Itoa(h))).Height(hourHeight).Children(func() {
+						ui.Box().Key("hour-" + strconv.Itoa(h)).Style(style.Height(hourHeight)).Children(func() {
 							if h > 0 {
-								ui.Text(c, formatDate(time.Date(2000, 1, 1, h, 0, 0, 0, time.Local), "jm")).FontSize(11).TextColor(t.TextMuted).Absolute().Top(-7).Right(8)
+								ui.Text(formatDate(time.Date(2000, 1, 1, h, 0, 0, 0, time.Local), "jm")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Position(style.Absolute), style.Top(-7), style.Right(8))
 							}
 						})
 					}
 				})
 				for i, d := range days {
-					col := ui.Box(c.Key("day-" + strconv.Itoa(i))).Grow(1).Basis(0).FillHeight()
-					line := t.Border
+					col := ui.Box().Key("day-"+strconv.Itoa(i)).Style(style.Grow(1), style.Basis(0), style.Height(style.Fill))
+					line := style.Palette.Border
 					col.Draw(func(pt *ui.Painter, r ui.Rect) {
 						pt.Line(r.X, r.Y, r.X, r.Y+r.H, 1, line)
 						for h := 1; h < 24; h++ {
@@ -465,11 +528,11 @@ func (a *App) weekView(c *ui.Context, start time.Time, list []shown, now time.Ti
 						}
 					})
 					col.Children(func() {
-						a.dayEvents(c, d, list, i)
-						if d.Equal(today) {
-							at := float32(now.Sub(d).Minutes()) / (24 * 60) * 100
-							ui.Box(c.Key("now")).Absolute().TopPercent(at).Left(0).Right(0).Height(2).Background(t.Accent)
-						}
+						ui.Dynamic(func() { a.dayEvents(d, list.Get(), i) })
+						ui.Show(isToday(now, d), func() {
+							at := func() style.Length { return style.Percent(float32(now.Get().Sub(d).Minutes()) / (24 * 60) * 100) }
+							ui.Box().Key("now").Style(style.Position(style.Absolute), style.Top(at), style.Left(0), style.Right(0), style.Height(2), style.Background(style.Palette.Accent))
+						})
 					})
 				}
 			})
@@ -479,7 +542,7 @@ func (a *App) weekView(c *ui.Context, start time.Time, list []shown, now time.Ti
 
 // dayEvents lays the timed occurrences of a day side by side where they
 // overlap, as Outlook and Google Calendar do.
-func (a *App) dayEvents(c *ui.Context, day time.Time, list []shown, index int) {
+func (a *App) dayEvents(day time.Time, list []shown, index int) {
 	type placed struct {
 		s          shown
 		from, to   time.Time // the part on this day
@@ -534,100 +597,106 @@ func (a *App) dayEvents(c *ui.Context, day time.Time, list []shown, index int) {
 		top := min(float32(it.from.Sub(day).Minutes())/(24*60)*100, lowest)
 		height := float32(it.to.Sub(it.from).Minutes()) / (24 * 60) * 100
 		width := 100 / float32(it.wide)
-		a.eventBlock(c, it.s, it.s.key+"@"+strconv.Itoa(index), top, height, width*float32(it.lane), width)
+		a.eventBlock(it.s, it.s.key+"@"+strconv.Itoa(index), top, height, width*float32(it.lane), width)
 	}
 }
 
 // tint is a calendar's color laid faintly over the page, as the face of
 // its events.
-func tint(col ui.Color, t *ui.Theme) ui.Color {
+func tint(col style.Color, t *ui.Theme) style.Color {
 	f := float32(0.18)
 	if t.Dark {
 		f = 0.32
 	}
 	bg := t.Background
 	mix := func(x, y uint8) uint8 { return uint8(float32(x)*(1-f) + float32(y)*f) }
-	return ui.Color{R: mix(bg.R, col.R), G: mix(bg.G, col.G), B: mix(bg.B, col.B), A: 255}
+	return style.RGB(mix(bg.R, col.R), mix(bg.G, col.G), mix(bg.B, col.B))
 }
 
 // eventBlock is an occurrence in the hours of its day, top and height in
 // percents of the day, left and width of its column.
-func (a *App) eventBlock(c *ui.Context, s shown, key string, top, height, left, width float32) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Absolute().TopPercent(top).HeightPercent(height).MinHeight(20).
-		LeftPercent(left).WidthPercent(width).Radius(4).Background(tint(s.color, t)).Border(1, t.Background).
-		Clip().PaddingStart(7).PaddingEnd(4).PaddingY(2).Justify(ui.Start).AlignItems(ui.Start).Label(eventLabel(s))
+func (a *App) eventBlock(s shown, key string, top, height, left, width float32) {
+	c := ui.Current()
+	b := ui.ButtonBase().Key(key).Style(style.Position(style.Absolute), style.Top(style.Percent(top)), style.Height(style.Percent(height)), style.MinHeight(20),
+		style.Left(style.Percent(left)), style.Width(style.Percent(width)), style.Radius(4), style.Background(func() style.Color { return tint(s.color, c.Theme()) }),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Background), style.Overflow(style.Clip), style.PaddingStart(7), style.PaddingEnd(4), style.PaddingY(2),
+		style.Justify(style.Start), style.Align(style.Start)).Label(eventLabel(s))
 	b.Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(3).Background(s.color)
-		ui.Column(c).Children(func() {
-			ui.Text(c, summaryOf(s.Event)).FontSize(12).TextColor(t.Text).MaxLines(3)
+		ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(3), style.Background(s.color))
+		ui.Column().Children(func() {
+			ui.Text(summaryOf(s.Event)).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.MaxLines(3))
 			if s.End.Sub(s.Start) >= 45*time.Minute {
-				ui.Text(c, clock(s.Start)+" – "+clock(s.End)).FontSize(11).TextColor(t.TextMuted).NoWrap()
+				ui.Text(clock(s.Start)+" – "+clock(s.End)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 			}
 		})
 	})
-	a.eventDetails(c, b, s, key)
+	a.eventDetails(b, s, key)
 }
 
 // eventChip is an occurrence on a line of its own: all day in the week,
 // any in the month.
-func (a *App) eventChip(c *ui.Context, s shown, key string, filled bool) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Radius(4).PaddingX(6).PaddingY(1).Justify(ui.Start).AlignItems(ui.Start).Label(eventLabel(s)).Clip()
-	if filled || s.allDay() {
-		b.Background(tint(s.color, t))
+func (a *App) eventChip(s shown, key string, filled bool) {
+	c := ui.Current()
+	filled = filled || s.allDay()
+	b := ui.ButtonBase().Key(key).Style(style.Radius(4), style.Padding(1, 6, 1, 6), style.Justify(style.Start), style.Align(style.Start), style.Overflow(style.Clip)).Label(eventLabel(s))
+	if filled {
+		b.Style(style.Background(func() style.Color { return tint(s.color, c.Theme()) }))
 	}
 	b.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).FillWidth().Children(func() {
-			if !(filled || s.allDay()) {
-				ui.Box(c).Size(6, 6).Radius(3).Background(s.color)
-				ui.Text(c, clock(s.Start)).FontSize(12).TextColor(t.TextMuted).NoWrap()
+		ui.Row().Style(style.Gap(5), style.Align(style.Center), style.Width(style.Fill)).Children(func() {
+			if !filled {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(s.color))
+				ui.Text(clock(s.Start)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 			}
 			// SingleLine, not NoWrap: a title cut short asks for no
 			// width, where a whole one would widen the week past the window.
-			ui.Text(c, summaryOf(s.Event)).FontSize(12).TextColor(t.Text).SingleLine().Grow(1).Basis(0)
+			ui.Text(summaryOf(s.Event)).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.Basis(0))
 		})
 	})
-	a.eventDetails(c, b, s, key)
+	a.eventDetails(b, s, key)
 }
 
 // eventDetails opens the details of an occurrence below the element that
-// shows it, when it is clicked.
-func (a *App) eventDetails(c *ui.Context, b ui.Element, s shown, key string) {
+// shows it, when it is clicked. They stay open while the element is made
+// again, as the calendars change.
+func (a *App) eventDetails(b ui.Element, s shown, key string) {
 	p := &a.cal
-	if b.Clicked() {
-		p.chosen, p.open = key, true
-	}
-	if p.chosen != key || !p.open {
-		return
-	}
-	t := c.Theme()
-	kit.Popover(c, b, &p.open, func() {
-		ui.Column(c).Width(320).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(12, 12).Radius(3).Background(s.color).MarginY(5)
-				ui.Text(c, summaryOf(s.Event)).FontSize(16).FontWeight(600).Selectable().Grow(1).Basis(0)
+	open := ui.NewSignal(p.chosen.Peek() == key)
+	ui.Watch(open.Get, func(on, _ bool) {
+		switch {
+		case on:
+			p.chosen.Set(key)
+		case p.chosen.Peek() == key:
+			p.chosen.Set("")
+		}
+	})
+	b.OnClick(func() { open.Set(true) })
+	kit.Popover(b, open, func(ui.Element) {
+		ui.Column().Style(style.Width(320), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Start)).Children(func() {
+				ui.Box().Style(style.Width(12), style.Height(12), style.Radius(3), style.Background(s.color), style.Margin(5, 0, 5, 0))
+				ui.Text(summaryOf(s.Event)).Style(style.FontSize(16), style.FontWeight(600), style.Grow(1), style.Basis(0)).Selectable()
 			})
-			ui.Column(c).Gap(6).PaddingStart(22).Children(func() {
+			ui.Column().Style(style.Gap(6), style.PaddingStart(22)).Children(func() {
 				when := span(s.Occurrence)
 				if s.Recurs {
 					when = locales.CalendarRepeats(when)
 				}
-				ui.Text(c, when).Selectable()
+				ui.Text(when).Selectable()
 				// The labels' column is as wide as the longest label.
-				ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).Gap(8).Children(func() {
+				ui.Box().Style(style.Columns(style.Tracks(style.FitContent(), style.Fr(1))), style.Gap(8)).Children(func() {
 					for _, f := range [][2]string{{locales.CalendarLocation(), s.Location}, {locales.CalendarOrganizer(), s.Organizer}, {locales.CalendarCalendar(), s.calendar}} {
 						if f[1] == "" {
 							continue
 						}
-						ui.Text(c, f[0]).TextColor(t.TextMuted)
-						ui.Text(c, f[1]).Selectable()
+						ui.Text(f[0]).Style(style.TextColor(style.Palette.TextMuted))
+						ui.Text(f[1]).Selectable()
 					}
 				})
 			})
 			if d := strings.TrimSpace(s.Description); d != "" {
-				ui.Scroll(c.Key("description")).MaxHeight(220).Children(func() {
-					ui.Text(c, d).Selectable().PaddingStart(22)
+				ui.ScrollView().Key("description").Style(style.MaxHeight(220)).Children(func() {
+					ui.Text(d).Selectable().Style(style.PaddingStart(22))
 				})
 			}
 		})
@@ -669,40 +738,31 @@ func eventLabel(s shown) string {
 }
 
 // dayNumber is the day of the month, in the accent on today.
-func dayNumber(c *ui.Context, d time.Time, today bool, size, font float32) {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Radius(size / 2).Center()
-	if today {
-		box.Background(t.Accent)
-	}
-	box.Children(func() {
-		n := ui.Text(c, strconv.Itoa(d.Day())).FontSize(font)
-		if today {
-			n.TextColor(t.AccentText)
-		}
+func dayNumber(d time.Time, today func() bool, size, font float32) {
+	ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/2), style.Align(style.Center), style.Justify(style.Center),
+		style.When(today, style.Background(style.Palette.Accent))).Children(func() {
+		ui.Text(strconv.Itoa(d.Day())).Style(style.FontSize(font), style.When(today, style.TextColor(style.Palette.AccentText)))
 	})
 }
 
 // monthChips is how many occurrences a day of the month lists.
 const monthChips = 3
 
-func (a *App) monthView(c *ui.Context, start time.Time, list []shown, now time.Time) {
-	t := c.Theme()
-	p := &a.cal
-	month := midnight(p.day).Month()
-	today := midnight(now)
-	ui.Column(c).Grow(1).Basis(0).Children(func() {
-		ui.Row(c).PaddingY(4).Children(func() {
+func (a *App) monthView(start time.Time, list *ui.Memo[[]shown], now *ui.Signal[time.Time]) {
+	// The first week holds the month's first day.
+	month := start.AddDate(0, 0, 6).Month()
+	ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
+		ui.Row().Style(style.PaddingY(4)).Children(func() {
 			for i := range 7 {
-				ui.Text(c, formatDate(start.AddDate(0, 0, i), "E")).FontSize(12).TextColor(t.TextMuted).Grow(1).Basis(0).TextAlign(ui.Center)
+				ui.Text(formatDate(start.AddDate(0, 0, i), "E")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.Basis(0), style.TextAlign(style.Center))
 			}
 		})
-		ui.Column(c).Grow(1).Basis(0).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Basis(0)).Children(func() {
 			for w := range 6 {
-				ui.Row(c.Key("week-" + strconv.Itoa(w))).Grow(1).Basis(0).Children(func() {
+				ui.Row().Key("week-"+strconv.Itoa(w)).Style(style.Grow(1), style.Basis(0)).Children(func() {
 					for d := range 7 {
 						day := start.AddDate(0, 0, w*7+d)
-						a.monthDay(c, day, day.Month() == month, day.Equal(today), d == 0, list)
+						a.monthDay(day, day.Month() == month, isToday(now, day), d == 0, list)
 					}
 				})
 			}
@@ -710,27 +770,10 @@ func (a *App) monthView(c *ui.Context, start time.Time, list []shown, now time.T
 	})
 }
 
-func (a *App) monthDay(c *ui.Context, day time.Time, inMonth, today, firstColumn bool, list []shown) {
-	t := c.Theme()
+func (a *App) monthDay(day time.Time, inMonth bool, today func() bool, firstColumn bool, list *ui.Memo[[]shown]) {
 	p := &a.cal
-	var on []shown
-	for _, s := range list {
-		if s.covers(day) {
-			on = append(on, s)
-		}
-	}
-	// All-day ones first, as a calendar lists them.
-	slices.SortStableFunc(on, func(x, y shown) int {
-		if x.allDay() != y.allDay() {
-			if x.allDay() {
-				return -1
-			}
-			return 1
-		}
-		return 0
-	})
-	cell := ui.Column(c.Key("cell-" + day.Format("20060102"))).Grow(1).Basis(0).FillHeight().Padding(4).Gap(2).Clip()
-	line := t.Border
+	cell := ui.Column().Key("cell-"+day.Format("20060102")).Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.Padding(4), style.Gap(2), style.Overflow(style.Clip))
+	line := style.Palette.Border
 	cell.Draw(func(pt *ui.Painter, r ui.Rect) {
 		pt.Line(r.X, r.Y, r.X+r.W, r.Y, 1, line)
 		if !firstColumn {
@@ -738,33 +781,47 @@ func (a *App) monthDay(c *ui.Context, day time.Time, inMonth, today, firstColumn
 		}
 	})
 	cell.Children(func() {
-		ui.Row(c).Children(func() {
-			num := ui.ButtonBase(c.Key("day")).Radius(12).Label(dayName(day))
+		ui.Row().Children(func() {
+			num := ui.ButtonBase().Key("day").Style(style.Radius(12)).Label(dayName(day))
 			num.Children(func() {
-				if inMonth || today {
-					dayNumber(c, day, today, 24, 13)
-				} else {
-					ui.Box(c).Size(24, 24).Center().Children(func() {
-						ui.Text(c, strconv.Itoa(day.Day())).FontSize(13).TextColor(t.TextMuted)
+				ui.Show(func() bool { return inMonth || today() }, func() {
+					dayNumber(day, today, 24, 13)
+				}, func() {
+					ui.Box().Style(style.Width(24), style.Height(24), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Text(strconv.Itoa(day.Day())).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 					})
-				}
+				})
 			})
-			if num.Clicked() {
-				p.day, p.mode, p.scrolled = day, 0, false
+			num.OnClick(func() { p.showDay(day) })
+		})
+		ui.Dynamic(func() {
+			var on []shown
+			for _, s := range list.Get() {
+				if s.covers(day) {
+					on = append(on, s)
+				}
+			}
+			// All-day ones first, as a calendar lists them.
+			slices.SortStableFunc(on, func(x, y shown) int {
+				if x.allDay() != y.allDay() {
+					if x.allDay() {
+						return -1
+					}
+					return 1
+				}
+				return 0
+			})
+			for i, s := range on {
+				if i == monthChips && len(on) > monthChips+1 {
+					more := ui.ButtonBase().Key("more").Style(style.Padding(0, 6, 0, 6), style.Radius(4))
+					more.Children(func() {
+						ui.Text(locales.CalendarMore(len(on)-monthChips)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					})
+					more.OnClick(func() { p.showDay(day) })
+					break
+				}
+				a.eventChip(s, s.key+"@"+day.Format("0102"), false)
 			}
 		})
-		for i, s := range on {
-			if i == monthChips && len(on) > monthChips+1 {
-				more := ui.ButtonBase(c.Key("more")).PaddingX(6).Radius(4)
-				more.Children(func() {
-					ui.Text(c, locales.CalendarMore(len(on)-monthChips)).FontSize(12).TextColor(t.TextMuted)
-				})
-				if more.Clicked() {
-					p.day, p.mode, p.scrolled = day, 0, false
-				}
-				break
-			}
-			a.eventChip(c, s, s.key+"@"+day.Format("0102"), false)
-		}
 	})
 }

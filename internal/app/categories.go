@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	kit "github.com/Bush2021/mygo-kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
@@ -59,35 +60,43 @@ func inboxUnread(st *store.Store, account string, inbox int64, categories map[st
 }
 
 // tabBar shows the inbox's tabs above its threads.
-func (a *App) tabBar(c *ui.Context) {
+func (a *App) tabBar() {
 	l := &a.list
-	labels := make([]string, len(tabs))
-	chosen := 0
-	for i, t := range tabs {
-		labels[i] = t.label()
-		if n := l.unread[t.cat]; n > 0 {
-			labels[i] += " " + strconv.Itoa(n)
+	index := func() int {
+		cur := l.source().tab
+		for i, t := range tabs {
+			if t.cat == cur {
+				return i
+			}
 		}
-		if t.cat == l.tab {
-			chosen = i
-		}
+		return 0
 	}
-	ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
-		if kit.Segmented(c, "tabs", &chosen, labels...).Changed() {
-			a.showTab(tabs[chosen].cat)
-		}
+	chosen := ui.NewSignal(ui.Untrack(index))
+	ui.Watch(index, func(i, _ int) { chosen.Set(i) })
+	ui.Row().Style(s.Padding(0, 16, 8, kit.PageSide)).Children(func() {
+		// The labels count the unread threads of each tab.
+		ui.DynamicOn(l.unread.Get, func(unread [4]int) {
+			labels := make([]string, len(tabs))
+			for i, t := range tabs {
+				labels[i] = t.label()
+				if n := unread[t.cat]; n > 0 {
+					labels[i] += " " + strconv.Itoa(n)
+				}
+			}
+			kit.Segmented("tabs", chosen, labels...).OnChange(func() { a.showTab(tabs[chosen.Peek()].cat) })
+		})
 	})
 }
 
 func (a *App) showTab(cat store.Category) {
 	l := &a.list
-	if cat == l.tab {
+	src, unread := l.src.Peek(), l.unread.Peek()
+	if cat == src.tab {
 		return
 	}
-	src, unread := l.source(), l.unread
 	src.tab = cat
 	l.show(src)
-	l.unread = unread
+	l.unread.Set(unread)
 	a.reader.close()
 	a.reload()
 }
@@ -126,29 +135,28 @@ func (a *App) recategorize(threads []int64, cat store.Category) {
 	}
 	a.saveSettings()
 	var leaving []int64
-	for _, t := range a.list.threads {
-		if slices.Contains(from, a.list.from[t]) && cat != a.list.tab {
+	shown := a.list.src.Peek().tab
+	for _, t := range a.list.threads.Peek() {
+		if slices.Contains(from, a.list.from[t]) && cat != shown {
 			leaving = append(leaving, t)
 		}
 	}
 	a.advance(leaving)
-	a.toasts = append(a.toasts, func() ui.Toast {
+	a.toast(func() ui.Toast {
 		return ui.Toast{ID: "category", Title: locales.CategoriesMoved(len(from), from[0], label())}
 	})
 	a.reload()
 }
 
 // categoryMenu offers the tabs to move the senders of threads to.
-func (a *App) categoryMenu(m *ui.Menu, threads []int64, run *func()) {
-	if a.settings.OneInbox || !a.list.inbox || a.list.query != "" || len(a.senders(threads)) == 0 {
+func (a *App) categoryMenu(m *ui.Menu, threads []int64) {
+	src := a.list.src.Peek()
+	if a.settings.OneInbox || !src.inbox || src.query != "" || len(a.senders(threads)) == 0 {
 		return
 	}
 	m.Submenu(locales.CategoriesMoveTo(), func(m *ui.Menu) {
 		for _, t := range tabs {
-			if m.Item(t.label()).Disabled(t.cat == a.list.tab).Chosen() {
-				cat := t.cat
-				*run = func() { a.recategorize(threads, cat) }
-			}
+			m.Item(t.label()).Disabled(t.cat == src.tab).OnClick(func() { a.recategorize(threads, t.cat) })
 		}
 	})
 }

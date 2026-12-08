@@ -11,6 +11,7 @@ import (
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -22,155 +23,187 @@ import (
 
 var themes = []string{desk.ThemeSystem, desk.ThemeLight, desk.ThemeDark}
 
-func (a *App) settingsPage(c *ui.Context) {
-	kit.NarrowPage(c, func() {
-		kit.PageTitle(c, locales.SettingsTitle(), &kit.Back{Parent: a.navName(a.back), Label: locales.SettingsBack(), Go: func() { a.nav = a.back }})
-		theme := 0
-		for i, name := range themes {
-			if name == a.settings.Theme {
-				theme = i
-			}
-		}
-		langs := locales.Catalog.Languages()
-		names := []string{locales.SettingsLanguageSystem()}
-		for _, l := range langs {
-			names = append(names, i18n.Autonym(l))
-		}
-		if !slices.Contains(names, a.languageName) {
-			// First shown, or the system's label changed with the language.
-			a.languageName = names[slices.Index(langs, a.language)+1]
-		}
-		kit.Panel(c, func() {
-			kit.SettingRow(c.Key("language"), locales.SettingsLanguage(), "", func() {
-				kit.Select(c.Key("language"), &a.languageName, names, func() {
-					a.language = ""
-					if i := slices.Index(names, a.languageName); i > 0 {
-						a.language = langs[i-1]
-					}
-					mygo.App.SetLocale(a.language)
-				}).Label(locales.SettingsLanguage())
+func (a *App) settingsPage() {
+	kit.NarrowPage(func() {
+		back := a.back
+		kit.PageTitle(locales.SettingsTitle(), &kit.Back{Parent: a.navName(back), Label: locales.SettingsBack(), Go: func() { a.nav.Set(back) }})
+		a.lookSettings()
+		a.mailSettings()
+		kit.Heading(locales.SettingsAccounts())
+		kit.Panel(func() {
+			ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
+				a.accountRow(acc.ID)
 			})
-			kit.SettingRow(c, locales.SettingsTheme(), "", func() {
-				if kit.Segmented(c, "theme", &theme, locales.SettingsThemeSystem(), locales.SettingsThemeLight(), locales.SettingsThemeDark()).Changed() {
-					a.settings.Theme = themes[theme]
-					desk.ShowTheme(a.settings.Theme)
-					a.saveSettings()
-				}
-			})
+			kit.SettingRow(locales.AccountAdd(), "", func() {
+				kit.Button(locales.SettingsAddAccountButton()).OnClick(a.form.start)
+			}).Key("add")
 		})
-		kit.Panel(c, func() {
-			kit.SettingRow(c.Key("tabs"), locales.SettingsInboxTabs(), locales.SettingsInboxTabsNote(), func() {
-				on := !a.settings.OneInbox
-				if ui.Switch(c, &on).Label(locales.SettingsInboxTabs()).Changed() {
-					a.settings.OneInbox = !on
-					a.saveSettings()
-					a.reload()
-				}
-			})
-			notifyDetail := locales.SettingsNotifyNote()
-			if a.settings.OneInbox {
-				notifyDetail = ""
-			}
-			kit.SettingRow(c.Key("notify"), locales.SettingsNotify(), notifyDetail, func() {
-				on := !a.settings.Quiet
-				if ui.Switch(c, &on).Label(locales.SettingsNotify()).Changed() {
-					a.settings.Quiet = !on
-					a.saveSettings()
-				}
-			})
-			kit.SettingRow(c.Key("remote"), locales.SettingsRemoteImages(), locales.SettingsRemoteImagesNote(), func() {
-				on := !a.settings.AskRemote
-				if ui.Switch(c, &on).Label(locales.SettingsRemoteImages()).Changed() {
-					a.settings.AskRemote = !on
-					a.saveSettings()
-				}
-			})
-			undo := max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0)
-			undoLabels := make([]string, len(undoChoices))
-			for i, s := range undoChoices {
-				undoLabels[i] = locales.SettingsUndoSendSeconds(s)
-			}
-			kit.SettingRow(c.Key("undo"), locales.SettingsUndoSend(), "", func() {
-				if kit.Segmented(c, "undo", &undo, undoLabels...).Changed() {
-					a.settings.UndoSend = undoChoices[undo]
-					a.saveSettings()
-				}
-			})
-			loginNote := locales.SettingsOpenAtLoginNoteTray()
-			if runtime.GOOS == "darwin" {
-				loginNote = locales.SettingsOpenAtLoginNoteMenuBar()
-			}
-			kit.SettingRow(c.Key("login"), locales.SettingsOpenAtLogin(), loginNote, func() {
-				on := a.openAtLogin
-				if ui.Switch(c, &on).Label(locales.SettingsOpenAtLogin()).Changed() {
-					a.setOpenAtLogin(on)
-				}
-			})
-		})
-		kit.Heading(c, locales.SettingsAccounts())
-		kit.Panel(c, func() {
-			for _, acc := range a.accounts.List {
-				detail := "IMAP " + discover.Label(acc.IMAP)
-				switch {
-				case acc.Kind != config.KindIMAP:
-					detail = kindName(acc.Kind)
-				case acc.SMTP.Host != "":
-					detail += " · SMTP " + discover.Label(acc.SMTP)
-				default:
-					detail += " · " + locales.SettingsNoSmtp()
-				}
-				failed := false
-				if r := a.engines[acc.ID]; r != nil && r.status.Err != nil &&
-					(r.status.State == backend.Failed || r.status.State == backend.Offline) {
-					detail = errorText(r.status.Err)
-					failed = r.status.State == backend.Failed
-				}
-				id := acc.ID
-				kit.SettingRow(c.Key(id), acc.Label(), detail, func() {
-					if len(a.accounts.List) > 1 {
-						color := ui.Hex(acc.Color)
-						if ui.ColorWell(c.Key("color"), &color).Label(locales.SettingsAccountColor()).Tooltip(locales.SettingsAccountColorTip()).Changed() {
-							a.setAccountColor(id, color)
-						}
-					}
-					if kit.Button(c.Key("identities"), locales.SettingsIdentitiesButton()).Clicked() {
-						a.editIdentities(acc)
-					}
-					if kit.Button(c.Key("signature"), locales.SettingsSignatureButton()).Clicked() {
-						a.editSignature(acc)
-					}
-					switch {
-					case acc.Kind == config.KindIMAP:
-						if kit.Button(c.Key("servers"), locales.SettingsServersButton()).Clicked() {
-							a.editServers(acc)
-						}
-					case failed || a.signing == id:
-						if kit.Button(c.Key("signin"), locales.SignInAgain()).Disabled(a.signing != "").Clicked() {
-							a.signIn(acc.Kind, id)
-						}
-					}
-					kit.Button(c.Key("remove"), locales.Remove()).OnClick(func() { a.removeAccount(id) })
-				})
-			}
-			kit.SettingRow(c.Key("add"), locales.AccountAdd(), "", func() {
-				if kit.Button(c, locales.SettingsAddAccountButton()).Clicked() {
-					a.form.start()
-				}
-			})
-		})
-		a.templateSettings(c)
-		a.blockedSettings(c)
-		a.clientSettings(c)
+		a.templateSettings()
+		a.blockedSettings()
+		a.clientSettings()
 	})
 }
 
-func (a *App) setAccountColor(id string, c ui.Color) {
+func (a *App) lookSettings() {
+	langs := locales.Catalog.Languages()
+	names := []string{locales.SettingsLanguageSystem()}
+	for _, l := range langs {
+		names = append(names, i18n.Autonym(l))
+	}
+	if !slices.Contains(names, a.languageName.Peek()) {
+		// First shown, or the system's label changed with the language.
+		a.languageName.Set(names[slices.Index(langs, a.language)+1])
+	}
+	theme := ui.NewSignal(max(slices.Index(themes, a.settings.Theme), 0))
+	kit.Panel(func() {
+		kit.SettingRow(locales.SettingsLanguage(), "", func() {
+			kit.Select(a.languageName, names, func() {
+				a.language = ""
+				if i := slices.Index(names, a.languageName.Peek()); i > 0 {
+					a.language = langs[i-1]
+				}
+				mygo.App.SetLocale(a.language)
+			}).Key("language").Label(locales.SettingsLanguage())
+		}).Key("language")
+		kit.SettingRow(locales.SettingsTheme(), "", func() {
+			kit.Segmented("theme", theme, locales.SettingsThemeSystem(), locales.SettingsThemeLight(), locales.SettingsThemeDark()).OnChange(func() {
+				a.settings.Theme = themes[theme.Peek()]
+				desk.ShowTheme(a.settings.Theme)
+				a.saveSettings()
+			})
+		})
+	})
+}
+
+// settingSwitch is a row with a switch, which sets what it says in the
+// settings and saves them.
+func (a *App) settingSwitch(key, label, detail string, on bool, set func(on bool)) {
+	sw := ui.NewSignal(on)
+	kit.SettingRow(label, detail, func() {
+		ui.Switch(sw, "").Label(label).OnChange(func() {
+			set(sw.Peek())
+			a.saveSettings()
+		})
+	}).Key(key)
+}
+
+func (a *App) mailSettings() {
+	kit.Panel(func() {
+		tabs := ui.NewSignal(!a.settings.OneInbox)
+		kit.SettingRow(locales.SettingsInboxTabs(), locales.SettingsInboxTabsNote(), func() {
+			ui.Switch(tabs, "").Label(locales.SettingsInboxTabs()).OnChange(func() {
+				a.settings.OneInbox = !tabs.Peek()
+				a.saveSettings()
+				a.reload()
+			})
+		}).Key("tabs")
+		ui.DynamicOn(func() bool { return a.shownSettings.Get().OneInbox }, func(one bool) {
+			detail := locales.SettingsNotifyNote()
+			if one {
+				detail = ""
+			}
+			a.settingSwitch("notify", locales.SettingsNotify(), detail, !a.settings.Quiet, func(on bool) { a.settings.Quiet = !on })
+		})
+		a.settingSwitch("remote", locales.SettingsRemoteImages(), locales.SettingsRemoteImagesNote(), !a.settings.AskRemote, func(on bool) { a.settings.AskRemote = !on })
+		undo := ui.NewSignal(max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0))
+		undoLabels := make([]string, len(undoChoices))
+		for i, n := range undoChoices {
+			undoLabels[i] = locales.SettingsUndoSendSeconds(n)
+		}
+		kit.SettingRow(locales.SettingsUndoSend(), "", func() {
+			kit.Segmented("undo", undo, undoLabels...).OnChange(func() {
+				a.settings.UndoSend = undoChoices[undo.Peek()]
+				a.saveSettings()
+			})
+		}).Key("undo")
+		loginNote := locales.SettingsOpenAtLoginNoteTray()
+		if runtime.GOOS == "darwin" {
+			loginNote = locales.SettingsOpenAtLoginNoteMenuBar()
+		}
+		kit.SettingRow(locales.SettingsOpenAtLogin(), loginNote, func() {
+			ui.Switch(a.openAtLogin, "").Label(locales.SettingsOpenAtLogin()).OnChange(func() {
+				a.setOpenAtLogin(a.openAtLogin.Peek())
+			})
+		}).Key("login")
+	})
+}
+
+// accountLine is what an account's row of Settings says and offers.
+type accountLine struct {
+	label, detail, color string
+	kind                 string
+	several              bool // there are other accounts, so it has a color
+	signIn               bool // it offers to sign in again
+}
+
+func (a *App) accountLine(id string) accountLine {
+	list := a.shownAccounts.Get().List
+	i := slices.IndexFunc(list, func(acc config.Account) bool { return acc.ID == id })
+	if i < 0 {
+		return accountLine{}
+	}
+	acc := list[i]
+	detail := "IMAP " + discover.Label(acc.IMAP)
+	switch {
+	case acc.Kind != config.KindIMAP:
+		detail = kindName(acc.Kind)
+	case acc.SMTP.Host != "":
+		detail += " · SMTP " + discover.Label(acc.SMTP)
+	default:
+		detail += " · " + locales.SettingsNoSmtp()
+	}
+	failed := false
+	if r := a.engines[id]; r != nil {
+		if st := r.status.Get(); st.Err != nil && (st.State == backend.Failed || st.State == backend.Offline) {
+			detail = errorText(st.Err)
+			failed = st.State == backend.Failed
+		}
+	}
+	return accountLine{label: acc.Label(), detail: detail, color: acc.Color, kind: acc.Kind, several: len(list) > 1,
+		signIn: acc.Kind != config.KindIMAP && (failed || a.signing.Get() == id)}
+}
+
+func (a *App) accountRow(id string) {
+	ui.DynamicOn(func() accountLine { return a.accountLine(id) }, func(line accountLine) {
+		if line.label == "" {
+			return
+		}
+		kit.SettingRow(line.label, line.detail, func() {
+			if line.several {
+				color := ui.NewSignal(s.Hex(line.color))
+				ui.ColorWell(color).Key("color").Label(locales.SettingsAccountColor()).Tooltip(locales.SettingsAccountColorTip()).OnChange(func() {
+					a.setAccountColor(id, color.Peek())
+				})
+			}
+			withAccount := func(fn func(config.Account)) func() {
+				return func() {
+					if acc, ok := a.account(id); ok {
+						fn(acc)
+					}
+				}
+			}
+			kit.Button(locales.SettingsIdentitiesButton()).Key("identities").OnClick(withAccount(a.editIdentities))
+			kit.Button(locales.SettingsSignatureButton()).Key("signature").OnClick(withAccount(a.editSignature))
+			switch {
+			case line.kind == config.KindIMAP:
+				kit.Button(locales.SettingsServersButton()).Key("servers").OnClick(withAccount(a.editServers))
+			case line.signIn:
+				kit.Button(locales.SignInAgain()).Key("signin").Disabled(func() bool { return a.signing.Get() != "" }).OnClick(func() {
+					a.signIn(line.kind, id)
+				})
+			}
+			kit.Button(locales.Remove()).Key("remove").OnClick(func() { a.removeAccount(id) })
+		}).Key(id)
+	})
+}
+
+func (a *App) setAccountColor(id string, c s.Color) {
 	for i := range a.accounts.List {
 		if a.accounts.List[i].ID == id {
 			a.accounts.List[i].Color = fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 		}
 	}
-	if err := a.accounts.Save(); err != nil {
+	if err := a.saveAccounts(); err != nil {
 		a.fail(func() string { return locales.CouldNotSave(err.Error()) })
 	}
 }
@@ -178,57 +211,80 @@ func (a *App) setAccountColor(id string, c ui.Color) {
 // identityForm is the dialog that names an account's sender and lists its
 // other addresses.
 type identityForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	account string
 	email   string
-	name    string
-	aliases []config.Identity
-	err     string
+	name    *ui.Signal[string]
+	aliases *ui.Signal[[]aliasRow]
+	err     *ui.Signal[string]
+	rows    int // how many alias rows were made, to key the next
+}
+
+// aliasRow is an address of the identity dialog's list.
+type aliasRow struct {
+	id          int
+	name, email *ui.Signal[string]
+}
+
+func (f *identityForm) init() {
+	if f.open != nil {
+		return
+	}
+	f.open, f.name, f.err = ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal("")
+	f.aliases = ui.NewSignalFunc([]aliasRow(nil), nil)
+}
+
+func (f *identityForm) row(id config.Identity) aliasRow {
+	f.rows++
+	return aliasRow{f.rows, ui.NewSignal(id.Name), ui.NewSignal(id.Email)}
 }
 
 func (a *App) editIdentities(acc config.Account) {
-	a.idForm = identityForm{open: true, account: acc.ID, email: acc.Email, name: acc.Name, aliases: slices.Clone(acc.Aliases)}
+	f := &a.idForm
+	f.init()
+	f.account, f.email = acc.ID, acc.Email
+	f.name.Set(acc.Name)
+	var rows []aliasRow
+	for _, id := range acc.Aliases {
+		rows = append(rows, f.row(id))
+	}
+	f.aliases.Set(rows)
+	f.err.Set("")
+	f.open.Set(true)
 }
 
-func (a *App) identityDialog(c *ui.Context) {
+func (a *App) identityDialog() {
 	f := &a.idForm
-	if !f.open {
-		return
-	}
-	t := c.Theme()
-	ui.Modal(c, &f.open, func() {
-		ui.Column(c).Width(520).Gap(14).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, locales.SettingsIdentitiesTitle()).FontSize(20).FontWeight(600)
-				kit.Muted(c, f.email)
+	f.init()
+	ui.Dialog(f.open, func(ui.Element) {
+		ui.Column().Style(s.Width(520), s.Gap(14)).Children(func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Text(locales.SettingsIdentitiesTitle()).Style(s.FontSize(20), s.FontWeight(600))
+				kit.Muted(f.email)
 			})
-			ui.Field(c, locales.SettingsDisplayName(), func() {
-				ui.TextInput(c.Key("name"), &f.name).AutoFocus().Placeholder(locales.SettingsDisplayNameHint()).Label(locales.SettingsDisplayName())
+			ui.Field(locales.SettingsDisplayName(), func() {
+				ui.TextInput(f.name).Placeholder(locales.SettingsDisplayNameHint()).Key("name").AutoFocus().Label(locales.SettingsDisplayName())
 			})
-			ui.Text(c, locales.SettingsAliases()).FontWeight(600)
-			kit.Muted(c, locales.SettingsAliasesNote())
-			for i := range f.aliases {
-				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("alias-name"), &f.aliases[i].Name).Placeholder(locales.SettingsAliasName()).Label(locales.SettingsAliasNameLabel()).Width(150)
-					ui.TextInput(c.Key("alias-email"), &f.aliases[i].Email).Placeholder(locales.SettingsAliasAddress()).Label(locales.SettingsAliasAddressLabel()).Grow(1)
-					if kit.IconButton(c, "remove", iconClose, locales.SettingsRemoveAlias(), "").Clicked() {
-						f.aliases = slices.Delete(slices.Clone(f.aliases), i, i+1)
-					}
+			ui.Text(locales.SettingsAliases()).Style(s.FontWeight(600))
+			kit.Muted(locales.SettingsAliasesNote())
+			ui.For(f.aliases, func(r aliasRow) int { return r.id }, func(r aliasRow) {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.TextInput(r.name).Placeholder(locales.SettingsAliasName()).Key("alias-name").Label(locales.SettingsAliasNameLabel()).Style(s.Width(150))
+					ui.TextInput(r.email).Placeholder(locales.SettingsAliasAddress()).Key("alias-email").Label(locales.SettingsAliasAddressLabel()).Style(s.Grow(1))
+					kit.IconButton("remove", iconClose, locales.SettingsRemoveAlias(), "").OnClick(func() {
+						f.aliases.Set(slices.DeleteFunc(slices.Clone(f.aliases.Peek()), func(x aliasRow) bool { return x.id == r.id }))
+					})
 				})
-			}
-			if kit.Button(c.Key("add-alias"), locales.SettingsAddAlias()).AlignSelf(ui.Start).Clicked() {
-				f.aliases = append(f.aliases, config.Identity{Name: f.name})
-			}
-			if f.err != "" {
-				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, locales.Cancel()).Clicked() {
-					f.open = false
-				}
-				if ui.PrimaryButton(c, locales.Save()).Clicked() {
-					a.saveIdentities()
-				}
+			})
+			kit.Button(locales.SettingsAddAlias()).Key("add-alias").Style(s.AlignSelf(s.Start)).OnClick(func() {
+				f.aliases.Set(append(slices.Clone(f.aliases.Peek()), f.row(config.Identity{Name: f.name.Peek()})))
+			})
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Text(f.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				kit.Button(locales.Cancel()).OnClick(func() { f.open.Set(false) })
+				ui.PrimaryButton(locales.Save()).OnClick(a.saveIdentities)
 			})
 		})
 	})
@@ -238,13 +294,13 @@ func (a *App) saveIdentities() {
 	f := &a.idForm
 	var aliases []config.Identity
 	seen := map[string]bool{strings.ToLower(f.email): true}
-	for _, id := range f.aliases {
-		id.Name, id.Email = strings.TrimSpace(id.Name), strings.ToLower(strings.TrimSpace(id.Email))
+	for _, r := range f.aliases.Peek() {
+		id := config.Identity{Name: strings.TrimSpace(r.name.Peek()), Email: strings.ToLower(strings.TrimSpace(r.email.Peek()))}
 		if id.Email == "" {
 			continue
 		}
 		if ad, err := parseToken(id.Email); err != nil || ad.Name != "" {
-			f.err = locales.SettingsNotAnAddress(id.Email)
+			f.err.Set(locales.SettingsNotAnAddress(id.Email))
 			return
 		}
 		if seen[id.Email] {
@@ -255,26 +311,32 @@ func (a *App) saveIdentities() {
 	}
 	for i := range a.accounts.List {
 		if a.accounts.List[i].ID == f.account {
-			a.accounts.List[i].Name = strings.TrimSpace(f.name)
+			a.accounts.List[i].Name = strings.TrimSpace(f.name.Peek())
 			a.accounts.List[i].Aliases = aliases
 		}
 	}
-	if err := a.accounts.Save(); err != nil {
-		f.err = locales.CouldNotSave(err.Error())
+	if err := a.saveAccounts(); err != nil {
+		f.err.Set(locales.CouldNotSave(err.Error()))
 		return
 	}
-	f.open = false
+	f.open.Set(false)
 }
 
 // signatureForm is the dialog that writes an account's signature.
 type signatureForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	account string
 	label   string
 	doc     *richtext.Document
 	bar     formatBar
-	body    ui.Handle
-	err     string
+	body    ui.Element
+	err     *ui.Signal[string]
+}
+
+func (f *signatureForm) init() {
+	if f.open == nil {
+		f.open, f.err = ui.NewSignal(false), ui.NewSignal("")
+	}
 }
 
 func (a *App) editSignature(acc config.Account) {
@@ -282,37 +344,34 @@ func (a *App) editSignature(acc config.Account) {
 	if acc.Signature != "" {
 		t = richtext.ParseHTML(acc.Signature)
 	}
-	a.sigForm = signatureForm{open: true, account: acc.ID, label: acc.Label(), doc: richtext.NewDocument(t)}
-	a.sigForm.body.Focus()
+	f := &a.sigForm
+	f.init()
+	f.account, f.label, f.doc = acc.ID, acc.Label(), richtext.NewDocument(t)
+	f.err.Set("")
+	f.open.Set(true)
 }
 
-func (a *App) signatureDialog(c *ui.Context) {
+func (a *App) signatureDialog() {
 	f := &a.sigForm
-	if !f.open {
-		return
-	}
-	t := c.Theme()
-	ui.Modal(c, &f.open, func() {
-		ui.Column(c).Width(560).Gap(12).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, locales.SettingsSignature()).FontSize(20).FontWeight(600)
-				kit.Muted(c, f.label)
+	f.init()
+	// The panel is made as it opens, after editSignature made the document.
+	ui.Dialog(f.open, func(ui.Element) {
+		ui.Column().Style(s.Width(520), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Text(locales.SettingsSignature()).Style(s.FontSize(20), s.FontWeight(600))
+				kit.Muted(f.label)
 			})
-			formatToolbar(c, f.doc, &f.bar, &f.body, nil)
-			richtext.Editor(c.Key("signature"), f.doc, richtext.EditorOptions{
+			formatToolbar(f.doc, &f.bar, &f.body, nil)
+			richtext.Editor(f.doc, richtext.EditorOptions{
 				Label: locales.SettingsSignature(), Placeholder: locales.SettingsSignatureHint(),
 				OnLinkCommand: func() { f.bar.openLink(f.doc) },
-			}).FillWidth().Height(180).Bind(&f.body)
-			if f.err != "" {
-				ui.Text(c, f.err).TextColor(t.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, locales.Cancel()).Clicked() {
-					f.open = false
-				}
-				if ui.PrimaryButton(c, locales.Save()).Clicked() {
-					a.saveSignature()
-				}
+			}).Key("signature").Style(s.Width(s.Fill), s.Height(180)).Ref(&f.body).AutoFocus()
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Text(f.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				kit.Button(locales.Cancel()).OnClick(func() { f.open.Set(false) })
+				ui.PrimaryButton(locales.Save()).OnClick(a.saveSignature)
 			})
 		})
 	})
@@ -330,9 +389,9 @@ func (a *App) saveSignature() {
 			a.accounts.List[i].Signature = html
 		}
 	}
-	if err := a.accounts.Save(); err != nil {
-		f.err = locales.CouldNotSave(err.Error())
+	if err := a.saveAccounts(); err != nil {
+		f.err.Set(locales.CouldNotSave(err.Error()))
 		return
 	}
-	f.open = false
+	f.open.Set(false)
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -16,7 +17,7 @@ func TestRemoteImages(t *testing.T) {
 	if !h.showsRemote(m) {
 		t.Error("remote images ask by default")
 	}
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	h.shot(t, "settings-remote")
 	// The switch is at the end of the row its label starts.
@@ -24,7 +25,7 @@ func TestRemoteImages(t *testing.T) {
 	if !ok {
 		t.Fatalf("%q", h.tt.Texts())
 	}
-	h.tt.ClickAt(1214, r.Y+r.H)
+	h.tt.ClickAt(ui.Point{X: 1214, Y: r.Y + r.H})
 	h.settle()
 	if !h.settings.AskRemote || h.showsRemote(m) {
 		t.Errorf("switched off: ask %v, shows %v", h.settings.AskRemote, h.showsRemote(m))
@@ -83,19 +84,19 @@ func TestRowActions(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("GitHub")
 	h.settle()
-	open := h.reader.thread
+	open := h.reader.thread.Peek()
 	r, ok := h.tt.Find("Fastmail")
 	if !ok {
 		t.Fatal("no Fastmail")
 	}
-	h.tt.Move(r.X+r.W+40, r.Y+r.H)
+	h.tt.MoveTo(ui.Point{X: r.X + r.W + 40, Y: r.Y + r.H})
 	h.settle()
 	h.shot(t, "row-hover")
 	// The row's own 归档, not the toolbar's, the first of the buttons at the
 	// row's end, a fixed way from its sender.
-	h.tt.ClickAt(r.X+186, r.Y+10)
+	h.tt.ClickAt(ui.Point{X: r.X + 186, Y: r.Y + 10})
 	h.settle()
-	if h.tt.HasText("Fastmail") || h.reader.thread != open {
-		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread, open)
+	if h.tt.HasText("Fastmail") || h.reader.thread.Peek() != open {
+		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread.Peek(), open)
 	}
 }

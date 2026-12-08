@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-ical"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -45,11 +46,11 @@ func calendarHarness(t *testing.T, dark bool) *harness {
 		vevent("holiday", "感恩节", ";VALUE=DATE:20261126", ";VALUE=DATE:20261127")+
 		vevent("trip", "出差", ";VALUE=DATE:20261127", ";VALUE=DATE:20261130"))
 	personal := events(t, vevent("dinner", "晚餐", ":20261127T190000", ":20261127T210000"))
-	h.calendars["a"] = &calRunning{cancel: func() {}, status: backend.Status{State: backend.Ready}, cals: []caldav.Calendar{
+	h.calendars["a"] = &calRunning{cancel: func() {}, status: ui.NewSignal(backend.Status{State: backend.Ready}), cals: ui.NewSignalFunc([]caldav.Calendar{
 		{Path: "/cal/work/", Name: "工作", Events: work},
 		{Path: "/cal/personal/", Name: "个人", Color: "#10b981", Events: personal},
-	}}
-	h.cal.day = time.Date(2026, 11, 25, 0, 0, 0, 0, time.Local)
+	}, nil)}
+	h.cal.ready().day.Set(time.Date(2026, 11, 25, 0, 0, 0, 0, time.Local))
 	h.settle()
 	if err := h.tt.Click("日历"); err != nil {
 		t.Fatal(err)
@@ -89,9 +90,10 @@ func TestCalendarWeek(t *testing.T) {
 func TestCalendarLateEvent(t *testing.T) {
 	h := calendarHarness(t, false)
 	r := h.calendars["a"]
-	r.cals[0].Events = append(r.cals[0].Events, events(t, vevent("due", "截止", ":20261127T235900", ":20261127T235900"))...)
-	h.cal.version++
-	h.cal.hours.Y = 24 * hourHeight
+	cals := r.cals.Peek()
+	cals[0].Events = append(cals[0].Events, events(t, vevent("due", "截止", ":20261127T235900", ":20261127T235900"))...)
+	r.cals.Set(cals)
+	h.cal.hours.ScrollTo(0, 24*hourHeight)
 	h.settle()
 	ev, ok := h.tt.Find("截止")
 	end, ok2 := h.tt.Find("23:00")
@@ -110,14 +112,15 @@ func TestCalendarLongTitles(t *testing.T) {
 	holiday, _ := h.tt.Find("感恩节")
 	dinner, _ := h.tt.Find("晚餐")
 	r := h.calendars["a"]
+	cals := r.cals.Peek()
 	for d := 23; d <= 29; d++ {
 		day := "202611" + strconv.Itoa(d)
 		for i := range 3 {
 			uid := day + "-" + strconv.Itoa(i)
-			r.cals[0].Events = append(r.cals[0].Events, events(t, vevent(uid, "Draft "+strconv.Itoa(i)+" Self Reflection, written in class with the Writing Center", ";VALUE=DATE:"+day, ";VALUE=DATE:"+day))...)
+			cals[0].Events = append(cals[0].Events, events(t, vevent(uid, "Draft "+strconv.Itoa(i)+" Self Reflection, written in class with the Writing Center", ";VALUE=DATE:"+day, ";VALUE=DATE:"+day))...)
 		}
 	}
-	h.cal.version++
+	r.cals.Set(cals)
 	h.settle()
 	side2, ok := h.tt.Find("工作")
 	holiday2, ok2 := h.tt.Find("感恩节")
@@ -126,7 +129,7 @@ func TestCalendarLongTitles(t *testing.T) {
 		t.Errorf("工作 at %+v, was %+v; 感恩节 at %+v, was %+v; 晚餐 at %+v, was %+v", side2, side, holiday2, holiday, dinner2, dinner)
 	}
 	h.shot(t, "calendar-long-titles")
-	h.cal.mode = 1
+	h.cal.mode.Set(1)
 	h.settle()
 	if side3, ok := h.tt.Find("工作"); !ok || side3 != side {
 		t.Errorf("in the month, 工作 at %+v, was %+v", side3, side)
@@ -136,7 +139,7 @@ func TestCalendarLongTitles(t *testing.T) {
 
 func TestCalendarMonth(t *testing.T) {
 	h := calendarHarness(t, false)
-	h.cal.mode = 1
+	h.cal.mode.Set(1)
 	h.settle()
 	if !h.tt.HasText("2026年11月") || !h.tt.HasText("晚餐") {
 		t.Fatalf("month: %q", h.tt.Texts())
@@ -167,9 +170,8 @@ func TestCalendarHide(t *testing.T) {
 
 func TestCalendarNoServer(t *testing.T) {
 	h := calendarHarness(t, false)
-	h.calendars["a"].cals = nil
-	h.calendars["a"].status = backend.Status{State: backend.Failed, Err: caldav.ErrNoServer}
-	h.cal.version++
+	h.calendars["a"].cals.Set(nil)
+	h.calendars["a"].status.Set(backend.Status{State: backend.Failed, Err: caldav.ErrNoServer})
 	h.settle()
 	if !h.tt.HasText("没有找到这个账户的日历服务器。") || h.tt.HasText("设计评审") {
 		t.Errorf("%q", h.tt.Texts())

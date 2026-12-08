@@ -24,14 +24,15 @@ func replying(t *testing.T, h *harness) *composer {
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
 	h.settle()
-	if h.inline == nil {
+	cm := h.inline.Peek()
+	if cm == nil {
 		t.Fatal("no composer")
 	}
-	return h.inline
+	return cm
 }
 
-// sent reads the one message of the outbox.
-func sent(t *testing.T, h *harness) (*mailmime.Raw, string, string) {
+// outboxMessage reads the one message of the outbox.
+func outboxMessage(t *testing.T, h *harness) (*mailmime.Raw, string, string) {
 	t.Helper()
 	items, _ := h.outbox.List()
 	if len(items) != 1 {
@@ -72,7 +73,7 @@ func TestFormatToolbar(t *testing.T) {
 	h.shot(t, "format")
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
-	_, _, html := sent(t, h)
+	_, _, html := outboxMessage(t, h)
 	if !strings.Contains(html, "<b>hello world</b>") || !strings.Contains(html, "<ul>") {
 		t.Errorf("html %q", html)
 	}
@@ -83,10 +84,10 @@ func TestLinkPopover(t *testing.T) {
 	cm := replying(t, h)
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if !cm.bar.linkOpen || !cm.bar.withText {
+	if !cm.bar.linkOpen.Peek() || !cm.bar.withText.Peek() {
 		t.Fatalf("no link popover: %+v", cm.bar)
 	}
-	if h.palette.open {
+	if h.palette.open.Peek() {
 		t.Error("Ctrl+K in the editor opened the palette")
 	}
 	h.shot(t, "link")
@@ -96,8 +97,8 @@ func TestLinkPopover(t *testing.T) {
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
 	text := cm.doc.Text()
-	if cm.bar.linkOpen || !strings.HasPrefix(text.String(), "Fumi") || text.AttributesAt(0).Link != "https://fumi.dev" {
-		t.Fatalf("link %q %q open %v", text.String(), text.AttributesAt(0).Link, cm.bar.linkOpen)
+	if cm.bar.linkOpen.Peek() || !strings.HasPrefix(text.String(), "Fumi") || text.AttributesAt(0).Link != "https://fumi.dev" {
+		t.Fatalf("link %q %q open %v", text.String(), text.AttributesAt(0).Link, cm.bar.linkOpen.Peek())
 	}
 	h.tt.Type(" ok")
 	h.settle()
@@ -145,7 +146,7 @@ func TestSignature(t *testing.T) {
 	}
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
-	_, text, _ := sent(t, h)
+	_, text, _ := outboxMessage(t, h)
 	if !strings.HasPrefix(text, "好的\n\nKaede · Fumi\n\n") || !strings.Contains(text, "写道：") {
 		t.Errorf("text %q", text)
 	}
@@ -175,7 +176,7 @@ func TestSignatureDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.sigForm.open || h.accounts.List[0].Signature != "<p><b>Kaede</b></p>" {
+	if h.sigForm.open.Peek() || h.accounts.List[0].Signature != "<p><b>Kaede</b></p>" {
 		t.Errorf("signature %q", h.accounts.List[0].Signature)
 	}
 }
@@ -215,10 +216,10 @@ func TestInlineImage(t *testing.T) {
 	if !ok {
 		t.Fatal("no editor")
 	}
-	h.tt.DropFiles(r.X+r.W/2, r.Y+r.H/2, pic, doc)
+	h.tt.DropFiles(r.Center(), pic, doc)
 	h.settle()
-	if n := len(cm.inlineImages()); n != 2 || len(cm.files) != 1 || cm.files[0].name != "notes.txt" {
-		t.Errorf("after the drop: %d pictures, files %+v, err %q", n, cm.files, cm.err)
+	if n := len(cm.inlineImages()); n != 2 || len(cm.files.Peek()) != 1 || cm.files.Peek()[0].name != "notes.txt" {
+		t.Errorf("after the drop: %d pictures, files %+v, err %q", n, cm.files.Peek(), cm.err.Peek())
 	}
 
 	done := make(chan struct{})
@@ -235,7 +236,7 @@ func TestInlineImage(t *testing.T) {
 	cid := imgs[0].cid
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
-	m, _, html := sent(t, h)
+	m, _, html := outboxMessage(t, h)
 	if len(m.Structure.Related) != 2 || m.Structure.Related[0].ContentID != cid || !strings.Contains(html, `src="cid:`+cid+`"`) {
 		t.Errorf("related %+v html %q", m.Structure.Related, html)
 	}

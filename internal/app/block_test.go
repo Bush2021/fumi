@@ -48,7 +48,7 @@ func TestBlock(t *testing.T) {
 	if moves() != 2 || h.tt.HasText("Your December invoice") {
 		t.Fatalf("%d moves, %q", moves(), h.tt.Texts())
 	}
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	if !h.tt.HasText("billing@fastmail.com") {
 		t.Fatalf("%q", h.tt.Texts())

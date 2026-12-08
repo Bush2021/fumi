@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -30,7 +32,7 @@ const snoozeGrace = 24 * time.Hour
 func isSnooze(b store.Mailbox) bool { return b.Role == "" && b.Leaf() == snoozeName }
 
 func (a *App) snoozeBox(account string) (store.Mailbox, bool) {
-	return snoozeBoxOf(a.boxes[account])
+	return snoozeBoxOf(a.boxes.Peek()[account])
 }
 
 func snoozeBoxOf(boxes []store.Mailbox) (store.Mailbox, bool) {
@@ -67,63 +69,65 @@ func snoozeTimes(now time.Time) []time.Time {
 	return out
 }
 
-// snoozeMenu offers the times to put threads away until; run, when not
-// nil, takes the action to run after the menu.
-func (a *App) snoozeMenu(m *ui.Menu, threads []int64, run *func()) {
+// snoozeMenu offers the times to put threads away until.
+func (a *App) snoozeMenu(m *ui.Menu, threads []int64) {
 	now := time.Now()
 	for _, t := range snoozeTimes(now) {
-		if m.Item(scheduleText(t, now)).Chosen() {
-			act := func() { a.snooze(threads, t) }
-			if run != nil {
-				*run = act
-			} else {
-				act()
-			}
-		}
+		m.Item(scheduleText(t, now)).OnClick(func() { a.snooze(threads, t) })
 	}
 	m.Separator()
-	if m.Item(locales.PickDateTime()).Chosen() {
-		a.snoozeQ = snoozing{open: true, threads: threads, when: snoozeTimes(now)[0]}
-	}
+	m.Item(locales.PickDateTime()).OnClick(func() {
+		q := &a.snoozeQ
+		q.init()
+		q.threads = threads
+		q.when.Set(snoozeTimes(time.Now())[0])
+		q.err.Set("")
+		q.open.Set(true)
+	})
 }
 
 // snoozing is the dialog that chooses when snoozed threads come back.
 type snoozing struct {
-	open    bool
+	open    *ui.Signal[bool]
 	threads []int64
-	when    time.Time
-	err     string
+	when    *ui.Signal[time.Time]
+	err     *ui.Signal[string]
 }
 
-func (a *App) snoozeDialog(c *ui.Context) {
-	f := &a.snoozeQ
-	if !f.open {
-		return
+func (q *snoozing) init() {
+	if q.open == nil {
+		q.open, q.when, q.err = ui.NewSignal(false), ui.NewSignal(time.Time{}), ui.NewSignal("")
 	}
-	t := c.Theme()
-	ui.Modal(c, &f.open, func() {
-		ui.Column(c).Width(360).Gap(16).Children(func() {
-			ui.Text(c, locales.Snooze()).FontSize(20).FontWeight(600)
-			ui.Row(c).Gap(12).Children(func() {
-				ui.Field(c, locales.Date(), func() { ui.DateInput(c.Key("snooze-day"), &f.when).Label(locales.Date()) }).Grow(1)
-				ui.Field(c, locales.Time(), func() { ui.TimeInput(c.Key("snooze-time"), &f.when).Label(locales.Time()) })
+}
+
+func (a *App) snoozeDialog() {
+	q := &a.snoozeQ
+	q.init()
+	ui.Dialog(q.open, func(ui.Element) {
+		ui.Column().Style(s.Width(360), s.Gap(16)).Children(func() {
+			ui.Text(locales.Snooze()).Style(dialogTitle)
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				ui.Field(locales.Date(), func() {
+					ui.DateInput(q.when).Key("snooze-day").Label(locales.Date())
+				}).Style(s.Grow(1))
+				ui.Field(locales.Time(), func() {
+					ui.TimeInput(q.when).Key("snooze-time").Label(locales.Time())
+				})
 			})
-			if f.err != "" {
-				ui.Text(c, f.err).TextColor(t.Danger)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, locales.Cancel()).Clicked() {
-					*f = snoozing{}
-				}
-				if ui.PrimaryButton(c.Key("snooze-ok"), locales.Ok()).Clicked() {
-					if !f.when.After(time.Now()) {
-						f.err = locales.SnoozePastTime()
+			ui.Show(func() bool { return q.err.Get() != "" }, func() {
+				ui.Text(q.err).Style(s.TextColor(s.Palette.Danger))
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				kit.Button(locales.Cancel()).OnClick(func() { q.open.Set(false) })
+				ui.PrimaryButton(locales.Ok()).Key("snooze-ok").OnClick(func() {
+					when := q.when.Peek()
+					if !when.After(time.Now()) {
+						q.err.Set(locales.SnoozePastTime())
 						return
 					}
-					threads, when := f.threads, f.when
-					*f = snoozing{}
-					a.snooze(threads, when)
-				}
+					q.open.Set(false)
+					a.snooze(q.threads, when)
+				})
 			})
 		})
 	})
@@ -163,17 +167,19 @@ func (a *App) snooze(threads []int64, until time.Time) {
 			errs = append(errs, err)
 		}
 		err := errors.Join(errs...)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				log.Printf("snooze: %v", err)
 				a.fail(func() string { return locales.SnoozeCreateFailed(locales.ViewSnoozed(), errorText(err)) })
 				return
 			}
+			boxes := maps.Clone(a.boxes.Peek())
 			for account, b := range made {
-				if _, ok := a.snoozeBox(account); !ok {
-					a.boxes[account] = append(slices.Clone(a.boxes[account]), b)
+				if _, ok := snoozeBoxOf(boxes[account]); !ok {
+					boxes[account] = append(slices.Clone(boxes[account]), b)
 				}
 			}
+			a.boxes.Set(boxes)
 			a.do(verbSnooze, threads, 0, false, until)
 		})
 	}()
@@ -244,7 +250,7 @@ func (a *App) scheduleWake() {
 	if next.IsZero() {
 		return
 	}
-	a.wakeTimer = time.AfterFunc(time.Until(next), func() { a.update(a.reload) })
+	a.wakeTimer = time.AfterFunc(time.Until(next), func() { a.post(a.reload) })
 }
 
 // woken is a thread back from Snoozed, to tell of.
@@ -302,7 +308,7 @@ func (a *App) wakeSnoozed(snoozed []config.Snooze, boxes map[string][]store.Mail
 	if len(done) == 0 {
 		return
 	}
-	a.update(func() {
+	a.post(func() {
 		a.settings.Snoozed = slices.DeleteFunc(slices.Clone(a.settings.Snoozed), func(s config.Snooze) bool {
 			return slices.ContainsFunc(done, func(d config.Snooze) bool {
 				return d.Account == s.Account && d.Until.Equal(s.Until) && slices.Equal(d.MessageIDs, s.MessageIDs)
@@ -312,7 +318,7 @@ func (a *App) wakeSnoozed(snoozed []config.Snooze, boxes map[string][]store.Mail
 		a.scheduleWake()
 		for _, w := range back {
 			if a.win != nil && a.win.IsFocused() {
-				a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.SnoozeBackWithSubject(subject(w.subject))} })
+				a.toast(func() ui.Toast { return ui.Toast{Title: locales.SnoozeBackWithSubject(subject(w.subject))} })
 				continue
 			}
 			if !a.settings.Quiet {

@@ -16,8 +16,11 @@ import (
 // tints: unread is the icon while Primary has unread mail.
 func (a *App) AddTray(icon, unread []byte, show func()) error {
 	a.loginItem = &mygo.MenuItem{Label: locales.SettingsOpenAtLogin(), Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
-		Click: func(it *mygo.MenuItem, _ *mygo.Window) { a.setOpenAtLogin(it.Checked) }}
-	compose := &mygo.MenuItem{Label: locales.Compose(), Click: func(*mygo.MenuItem, *mygo.Window) { a.compose() }}
+		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+			on := it.Checked
+			a.post(func() { a.setOpenAtLogin(on) })
+		}}
+	compose := &mygo.MenuItem{Label: locales.Compose(), Click: func(*mygo.MenuItem, *mygo.Window) { a.post(a.compose) }}
 	open := &mygo.MenuItem{Label: locales.TrayOpen(), Click: func(*mygo.MenuItem, *mygo.Window) { show() }}
 	quit := &mygo.MenuItem{Label: locales.TrayQuit(), Role: mygo.RoleQuit}
 	tray, err := desk.Tray(mygo.TrayOptions{
@@ -77,8 +80,9 @@ func (a *App) showUnread() {
 // unread counts the unread threads of every inbox's Primary.
 func (a *App) unread() int {
 	n := 0
-	for _, acc := range a.accounts.List {
-		for _, b := range a.boxes[acc.ID] {
+	boxes := a.boxes.Get()
+	for _, acc := range a.shownAccounts.Get().List {
+		for _, b := range boxes[acc.ID] {
 			if b.Role == store.RoleInbox {
 				n += b.Unread
 			}
@@ -94,11 +98,9 @@ func (a *App) setOpenAtLogin(on bool) {
 		log.Printf("starting at login: %v", err)
 		a.fail(func() string { return locales.TrayOpenAtLoginFailed(err.Error()) })
 	}
-	a.openAtLogin = mygo.App.OpenAtLogin()
+	on = mygo.App.OpenAtLogin()
+	a.openAtLogin.Set(on)
 	if a.loginItem != nil {
-		a.loginItem.SetChecked(a.openAtLogin)
-	}
-	if a.win != nil {
-		a.win.Invalidate()
+		a.loginItem.SetChecked(on)
 	}
 }

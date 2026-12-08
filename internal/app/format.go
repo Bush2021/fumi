@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
@@ -136,7 +136,7 @@ func size(n uint32) string {
 }
 
 // css writes a color for a style sheet.
-func css(c ui.Color) string {
+func css(c style.Color) string {
 	return fmt.Sprintf("rgba(%d,%d,%d,%.3f)", c.R, c.G, c.B, float32(c.A)/255)
 }
 

@@ -10,6 +10,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -20,35 +21,40 @@ import (
 
 // messageMenu is the menu of a message of the thread the reader shows.
 func (a *App) messageMenu(m *ui.Menu, msg store.Message) {
-	if m.Item(locales.OriginalShow()).Chosen() {
+	m.Item(locales.OriginalShow()).OnClick(func() {
 		a.showOriginal(msg)
-	}
-	if m.Item(locales.OriginalSaveEml()).Chosen() {
+	})
+	m.Item(locales.OriginalSaveEml()).OnClick(func() {
 		a.saveEML(msg, nil)
-	}
-	if m.Item(locales.OriginalPrint()).Chosen() {
+	})
+	m.Item(locales.OriginalPrint()).OnClick(func() {
 		a.printMessage(msg)
-	}
+	})
 	a.blockMenu(m, msg)
 }
 
 // original is a message as the server keeps it, in a window of its own.
 type original struct {
-	msg   store.Message
-	raw   []byte
-	err   string
-	state editor.State
-	win   *mygo.Window
+	msg    store.Message
+	raw    []byte
+	loaded *ui.Signal[bool] // raw and state hold the source
+	err    *ui.Signal[string]
+	state  editor.State
+	win    *mygo.Window
+}
+
+func newOriginal(m store.Message) *original {
+	return &original{msg: m, loaded: ui.NewSignal(false), err: ui.NewSignal("")}
 }
 
 // showOriginal opens a window with the source of a message.
 func (a *App) showOriginal(m store.Message) {
-	o := &original{msg: m}
+	o := newOriginal(m)
 	o.win = mygo.NewWindow(kitWindow(mygo.WindowOptions{
 		Title: locales.OriginalWindowTitle(subject(m.Subject)), Width: 860, Height: 720, MinWidth: 480, MinHeight: 360,
-		Content: ui.View(func(c *ui.Context) {
-			kit.Apply(c)
-			a.originalView(c, o)
+		Content: ui.View(func() {
+			kit.Apply()
+			a.originalView(o)
 		}),
 	}))
 	relabel := mygo.App.OnLocaleChanged(func(string) { o.win.SetTitle(locales.OriginalWindowTitle(subject(m.Subject))) })
@@ -57,22 +63,15 @@ func (a *App) showOriginal(m store.Message) {
 		o.win = nil
 	})
 	o.win.Show()
-	a.loadOriginal(o, func(fn func()) {
-		a.post(func() {
-			fn()
-			if o.win != nil {
-				o.win.Invalidate()
-			}
-		})
-	})
+	a.loadOriginal(o, o.win.Update)
 }
 
 // loadOriginal fetches the source of a message for its window; update runs
-// a function on the main thread and draws the window again.
+// a function on the main thread as the window's handlers run.
 func (a *App) loadOriginal(o *original, update func(func())) {
 	e := a.engine(o.msg.Account)
 	if e == nil {
-		o.err = locales.OriginalNoAccount()
+		o.err.Set(locales.OriginalNoAccount())
 		return
 	}
 	go func() {
@@ -81,7 +80,7 @@ func (a *App) loadOriginal(o *original, update func(func())) {
 		raw, err := e.FetchRaw(ctx, o.msg)
 		update(func() {
 			if err != nil {
-				o.err = errorText(err)
+				o.err.Set(errorText(err))
 				return
 			}
 			o.raw = raw
@@ -89,27 +88,29 @@ func (a *App) loadOriginal(o *original, update func(func())) {
 				Buffer:   editor.NewBuffer(strings.ToValidUTF8(string(raw), "\uFFFD")),
 				ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true,
 			}
+			o.loaded.Set(true)
 		})
 	}()
 }
 
-func (a *App) originalView(c *ui.Context, o *original) {
-	t := c.Theme()
-	ui.Column(c).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Gap(12).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.Title(c, locales.OriginalTitle()).Grow(1)
-			if kit.Button(c.Key("save"), locales.OriginalSaveEml()).Disabled(o.raw == nil).Clicked() {
-				a.saveEML(o.msg, o.raw)
-			}
+var fillCenter = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center))
+
+func (a *App) originalView(o *original) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), kit.TopPadding(kit.PageSide, kit.PageSide, kit.PageSide)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			kit.Title(locales.OriginalTitle()).Style(s.Grow(1))
+			kit.Button(locales.OriginalSaveEml()).Key("save").Disabled(func() bool { return !o.loaded.Get() }).
+				OnClick(func() { a.saveEML(o.msg, o.raw) })
 		})
-		switch {
-		case o.err != "":
-			ui.Text(c, locales.OriginalLoadFailed(o.err)).TextColor(t.Danger).Selectable()
-		case o.raw == nil:
-			ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c).Label(locales.Loading()) })
-		default:
-			editor.View(c.Key("source"), &o.state).Grow(1).FillWidth().Label(locales.OriginalTitle())
-		}
+		ui.Show(func() bool { return o.err.Get() != "" }, func() {
+			ui.Text(func() string { return locales.OriginalLoadFailed(o.err.Get()) }).Style(s.TextColor(s.Palette.Danger)).Selectable()
+		}, func() {
+			ui.Show(o.loaded, func() {
+				editor.View(&o.state).Key("source").Label(locales.OriginalTitle()).Style(s.Grow(1), s.Width(s.Fill))
+			}, func() {
+				ui.Column().Style(fillCenter).Children(func() { ui.Spinner().Label(locales.Loading()) })
+			})
+		})
 	})
 }
 
@@ -147,12 +148,12 @@ func (a *App) saveEML(m store.Message, raw []byte) {
 		if err == nil {
 			err = os.WriteFile(path, raw, 0o644)
 		}
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				a.fail(func() string { return locales.CouldNotSave(errorText(err)) })
 				return
 			}
-			a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.ReaderSavedTo(path), Type: "success"} })
+			a.toast(func() ui.Toast { return ui.Toast{Title: locales.ReaderSavedTo(path), Type: "success"} })
 		})
 	}()
 }
@@ -218,7 +219,7 @@ func (a *App) printMessage(m store.Message) {
 		if err == nil {
 			page = printPage(m, b, remote)
 		}
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				a.fail(func() string { return locales.OriginalPrintFailed(errorText(err)) })
 				return

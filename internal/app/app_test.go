@@ -52,6 +52,14 @@ func newHarness(t *testing.T, dark bool) *harness {
 	h.reload()
 	h.tt = ui.NewTesterWith(h.view, 1280, 800, ui.TesterOptions{Dark: dark})
 	h.tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+	t.Cleanup(func() {
+		if u := h.tt.Untracked(); len(u) > 0 {
+			t.Errorf("signals read once: %q", u)
+		}
+		if s := h.tt.StaticEffects(); len(s) > 0 {
+			t.Errorf("effects that read no signal: %q", s)
+		}
+	})
 	h.settle()
 	return h
 }
@@ -124,6 +132,13 @@ func seed(t *testing.T, st *store.Store) {
 	}
 }
 
+// clickWith clicks s with mods held.
+func (h *harness) clickWith(mods ui.Modifiers, s string) error {
+	h.tt.HoldModifiers(mods)
+	defer h.tt.HoldModifiers(0)
+	return h.tt.Click(s)
+}
+
 // shot writes the window to FUMI_SHOTS, and again in each language of
 // FUMI_SHOTS_LANG (as "en"), as name.en.png.
 func (h *harness) shot(t *testing.T, name string) {
@@ -183,8 +198,7 @@ func TestSearch(t *testing.T) {
 	h.tt.Advance(time.Second)
 	h.settle()
 	h.tt.Type("")
-	h.App.typed = "invoice"
-	h.App.typedAt = time.Time{}
+	h.search("invoice")
 	h.settle()
 	if !h.tt.HasText("Your November invoice") || h.tt.HasText("本周周报") {
 		t.Fatalf("results %q", h.tt.Texts())
@@ -194,7 +208,7 @@ func TestSearch(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	h := newHarness(t, false)
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	if !h.tt.HasText("me@kaede.dev") {
 		t.Fatalf("%q", h.tt.Texts())
@@ -211,8 +225,7 @@ func TestSearchServer(t *testing.T) {
 	g, _ := h.store.Search("a", store.ParseQuery("from:github"), 1)
 	msgs, _ := h.store.ThreadMessages(g[0].Thread, 0)
 	f.found = []int64{msgs[0].ID}
-	h.App.typed = "合同"
-	h.App.typedAt = time.Time{}
+	h.search("合同")
 	h.settle()
 	if h.tt.HasText("GitHub") || !h.tt.HasText("在服务器上搜索") {
 		t.Fatalf("%q", h.tt.Texts())
@@ -224,10 +237,9 @@ func TestSearchServer(t *testing.T) {
 	}
 	h.shot(t, "search-server")
 	// Another search starts with the cache's alone.
-	h.App.typed = "invoice"
-	h.App.typedAt = time.Time{}
+	h.search("invoice")
 	h.settle()
-	if h.list.server || !h.tt.HasText("在服务器上搜索") {
-		t.Errorf("%v %q", h.list.server, h.tt.Texts())
+	if h.list.src.Peek().server || !h.tt.HasText("在服务器上搜索") {
+		t.Errorf("%v %q", h.list.src.Peek().server, h.tt.Texts())
 	}
 }

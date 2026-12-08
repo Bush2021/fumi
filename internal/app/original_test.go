@@ -20,7 +20,7 @@ func TestMessageMenu(t *testing.T) {
 	f := h.fake()
 	h.tt.Click("Fastmail")
 	h.settle()
-	m := h.reader.msgs[0]
+	m := h.reader.msgs.Peek()[0]
 	raw := "From: billing@fastmail.com\r\nSubject: Your November invoice\r\n\r\nThanks\r\n"
 	f.raw[m.ID] = []byte(raw)
 	if err := h.tt.Click("更多操作"); err != nil {
@@ -45,16 +45,16 @@ func TestMessageMenu(t *testing.T) {
 		t.Errorf("saved %q, %v, asked %q", b, err, asked)
 	}
 
-	o := &original{msg: m}
+	o := newOriginal(m)
 	h.loadOriginal(o, h.post)
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		kit.Apply(c)
-		h.originalView(c, o)
+	tt := ui.NewTesterWith(func() {
+		kit.Apply()
+		h.originalView(o)
 	}, 860, 720, ui.TesterOptions{})
 	h.settle()
 	tt.Frame()
 	if string(o.raw) != raw || o.state.Buffer == nil || !strings.Contains(o.state.Buffer.String(), "Thanks") {
-		t.Fatalf("original %q %q", o.raw, o.err)
+		t.Fatalf("original %q %q", o.raw, o.err.Peek())
 	}
 	if dir := os.Getenv("FUMI_SHOTS"); dir != "" {
 		out, _ := os.Create(filepath.Join(dir, "original.png"))

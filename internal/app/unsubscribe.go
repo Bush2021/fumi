@@ -11,6 +11,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
 
@@ -22,10 +23,15 @@ import (
 
 // unsubscription is the question an unsubscribe asks first.
 type unsubscription struct {
-	open bool
+	open *ui.Signal[bool]
 	m    store.Message
 	u    mailmime.Unsubscribe
-	busy bool
+}
+
+func (q *unsubscription) init() {
+	if q.open == nil {
+		q.open = ui.NewSignal(false)
+	}
 }
 
 // unsubscribeOf is how a message lets its reader leave its list, none
@@ -47,49 +53,50 @@ func (a *App) unsubscribeOf(m store.Message) (mailmime.Unsubscribe, bool) {
 
 // unsubscribed tells a sender the user left the list of.
 func (a *App) unsubscribed(addr string) bool {
-	return slices.Contains(a.settings.Unsubscribed, strings.ToLower(addr))
+	return slices.Contains(a.shownSettings.Get().Unsubscribed, strings.ToLower(addr))
 }
 
 // unsubscribeButton offers to leave the list a message came from, beside
 // its sender.
-func (a *App) unsubscribeButton(c *ui.Context, m store.Message) {
+func (a *App) unsubscribeButton(m store.Message) {
 	u, ok := a.unsubscribeOf(m)
 	if !ok {
 		return
 	}
-	if a.unsubscribed(m.From.Addr) {
-		kit.Muted(c, locales.UnsubscribeDone()).Shrink(0)
-		return
-	}
-	btn := ui.ButtonBase(c.Key("unsubscribe")).Label(locales.UnsubscribeButton()).Padding(0, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
-	btn.Children(func() {
-		ui.Text(c, locales.UnsubscribeButton()).FontSize(12).TextColor(c.Theme().TextMuted).Underline()
+	ui.Show(func() bool { return a.unsubscribed(m.From.Addr) }, func() {
+		kit.Muted(locales.UnsubscribeDone()).Style(s.NoShrink(true))
+	}, func() {
+		ui.ButtonBase().Key("unsubscribe").Label(locales.UnsubscribeButton()).Style(unsubscribeLook).Children(func() {
+			ui.Text(locales.UnsubscribeButton()).Style(unsubscribeText)
+		}).OnClick(func() {
+			q := &a.unsub
+			q.init()
+			q.m, q.u = m, u
+			q.open.Set(true)
+		})
 	})
-	if btn.Clicked() {
-		a.unsub = unsubscription{open: true, m: m, u: u}
-	}
 }
 
-func (a *App) unsubscribeDialog(c *ui.Context) {
-	f := &a.unsub
-	if !f.open {
-		return
+var (
+	unsubscribeLook = s.Of(s.Padding(0, 6), s.Radius(4), s.Cursor(s.CursorPointer), s.NoShrink(true))
+	unsubscribeText = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Underline(true))
+)
+
+func (a *App) unsubscribeDialog() {
+	q := &a.unsub
+	q.init()
+	how := func() string {
+		switch {
+		case q.u.OneClick:
+			return locales.UnsubscribeOneClick()
+		case q.u.Mail == "":
+			return locales.UnsubscribeByWeb()
+		}
+		return locales.UnsubscribeByMail()
 	}
-	who := f.m.From.Label()
-	how := locales.UnsubscribeByMail()
-	switch {
-	case f.u.OneClick:
-		how = locales.UnsubscribeOneClick()
-	case f.u.Mail == "":
-		how = locales.UnsubscribeByWeb()
-	}
-	switch ui.AlertDialog(c, &f.open, locales.UnsubscribeTitle(who), how, locales.Cancel(), locales.UnsubscribeConfirm()) {
-	case 1:
-		a.unsubscribe(f.m, f.u)
-		*f = unsubscription{}
-	case 0, ui.AlertDismissed:
-		*f = unsubscription{}
-	}
+	ui.AlertDialog(q.open, func() string { return locales.UnsubscribeTitle(q.m.From.Label()) }, how,
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.UnsubscribeConfirm(), OnClick: func() { a.unsubscribe(q.m, q.u) }})
 }
 
 // unsubscribe leaves the list of a message: by a POST where it takes one
@@ -103,7 +110,7 @@ func (a *App) unsubscribe(m store.Message, u mailmime.Unsubscribe) {
 		}
 		a.settings.Unsubscribed = append(a.settings.Unsubscribed, strings.ToLower(m.From.Addr))
 		a.saveSettings()
-		a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.UnsubscribeDoneFrom(m.From.Label()), Type: "success"} })
+		a.toast(func() ui.Toast { return ui.Toast{Title: locales.UnsubscribeDoneFrom(m.From.Label()), Type: "success"} })
 	}
 	switch {
 	case u.OneClick:
@@ -113,7 +120,7 @@ func (a *App) unsubscribe(m store.Message, u mailmime.Unsubscribe) {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		go func() {
 			err := postUnsubscribe(&client, u.Web)
-			a.update(func() { done(err) })
+			a.post(func() { done(err) })
 		}()
 	case u.Mail != "":
 		addr, subject, body, ok := mailmime.MailTo(u.Mail)

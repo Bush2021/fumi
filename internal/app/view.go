@@ -8,9 +8,11 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
 )
@@ -19,40 +21,42 @@ import (
 // finds.
 const searchDelay = 250 * time.Millisecond
 
-func (a *App) view(c *ui.Context) {
-	kit.Apply(c)
-	a.web.frame++
-	kit.Shell(c, func() { a.sidebar(c) }, func() { a.page(c) })
-	a.accountDialog(c)
-	a.confirmDialog(c)
-	a.serverDialog(c)
-	a.signatureDialog(c)
-	a.identityDialog(c)
-	a.unsubscribeDialog(c)
-	a.blockDialog(c)
-	a.snoozeDialog(c)
-	a.folderDialog(c)
-	a.folderDeletionDialog(c)
-	a.subscriptionDialog(c)
-	a.unsubscribeCalendarDialog(c)
-	a.paletteView(c)
-	a.shortcuts(c)
-	if l := i18n.Locale(); l != a.lang {
-		if a.lang != "" {
+func (a *App) view() {
+	c := ui.Current()
+	a.c = c
+	kit.Apply()
+	kit.Shell(a.sidebar, a.page)
+	a.accountDialog()
+	a.confirmDialog()
+	a.serverDialog()
+	a.signatureDialog()
+	a.identityDialog()
+	a.unsubscribeDialog()
+	a.blockDialog()
+	a.snoozeDialog()
+	a.folderDialog()
+	a.folderDeletionDialog()
+	a.subscriptionDialog()
+	a.unsubscribeCalendarDialog()
+	a.paletteView()
+	a.shortcuts()
+	// The toasts asked for while the window was closed.
+	if waiting := a.toasts; len(waiting) > 0 {
+		a.toasts = nil
+		c.Post(func() {
+			for _, mk := range waiting {
+				a.showToast(mk)
+			}
+		})
+	}
+	// The toasts showing say it again in another language.
+	ui.Watch(i18n.Locale, func(_, prev string) {
+		if prev != "" {
 			for _, mk := range a.shown {
-				a.showToast(c, mk)
+				a.showToast(mk)
 			}
 		}
-		a.lang = l
-	}
-	for _, mk := range a.toasts {
-		a.showToast(c, mk)
-	}
-	a.toasts = nil
-	for _, id := range a.closing {
-		c.CloseToast(id)
-	}
-	a.closing = nil
+	})
 }
 
 // roleOrder is the order of an account's mailboxes in the sidebar.
@@ -114,401 +118,567 @@ func sorted(boxes []store.Mailbox) []store.Mailbox {
 	return out
 }
 
-func (a *App) sidebar(c *ui.Context) {
-	kit.SidebarHeader(c, "Fumi", "")
-	if len(a.accounts.List) > 0 {
-		ui.Row(c).Padding(0, 12, 8).Children(func() {
-			compose := ui.PrimaryButton(c.Key("compose"), locales.Compose()).Grow(1).Tooltip("C")
-			if compose.Clicked() {
-				a.compose()
-			}
-		})
-	}
-	nav := a.nav
-	var menuRun func()
-	side := ui.Sidebar(c, &nav, func() {
-		// Any account may subscribe to calendars, even one whose own the
-		// app does not read.
-		if len(a.accounts.List) > 0 || len(a.settings.Subscriptions) > 0 {
-			kit.NavItem(c.Key(navCalendar), navCalendar, iconCalendar, locales.ViewCalendar(), a.nav == navCalendar, nil)
-		}
-		if len(a.accounts.List) > 1 {
-			n := a.unread()
-			var badge func()
-			if n > 0 {
-				badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(n))) }
-			}
-			kit.NavItem(c.Key(navUnified), navUnified, iconInboxes, locales.ViewAllInboxes(), a.nav == navUnified, badge)
-		}
-		for _, acc := range a.accounts.List {
-			open, ok := a.open[acc.ID]
-			if !ok {
-				open = new(bool)
-				*open = true
-				a.open[acc.ID] = open
-			}
-			ui.SidebarSection(c.Key(acc.ID), acc.Label(), open, func() {
-				for _, b := range sorted(a.boxes[acc.ID]) {
-					if b.NoSelect {
-						continue
-					}
-					id := "m" + strconv.FormatInt(b.ID, 10)
-					icon := boxIcon(b)
-					var badge func()
-					if b.Unread > 0 && (b.Role == store.RoleInbox || b.Role == "" || b.Role == store.RoleArchive) {
-						badge = func() { kit.Figure(ui.Badge(c, strconv.Itoa(b.Unread))) }
-					}
-					// A search looks through the whole account: no mailbox is chosen.
-					item := kit.NavItem(c.Key(id), id, icon, mailboxName(b), a.nav == id && a.list.query == "", badge)
-					if item.Clicked() && a.list.query != "" {
-						a.endSearch()
-						a.choose(id)
-					}
-					item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, b, &menuRun) })
-					a.dropTarget(c, item, b)
-					if b.Role == "" && b.Depth() > 0 {
-						item.PaddingStart(float32(12 * b.Depth()))
-					}
-				}
-			})
-		}
-		if waiting := len(a.outgoing) - len(a.undoing); waiting > 0 {
-			n := strconv.Itoa(waiting)
-			kit.NavItem(c.Key(navOutbox), navOutbox, iconSend, locales.ViewOutbox(), a.nav == navOutbox, func() { kit.Figure(ui.Badge(c, n)) })
-		}
-	}).Grow(1).Background(ui.Transparent)
-	if side.Changed() {
-		a.choose(nav)
-	}
-	if menuRun != nil {
-		menuRun()
-	}
-	a.statusFoot(c)
+// navBox is what the sidebar shows of a mailbox, which its item is made
+// of.
+type navBox struct {
+	id    int64
+	name  string
+	icon  *ui.SVG
+	depth int
 }
 
-// statusFoot says at the sidebar's foot what the engines are doing.
-func (a *App) statusFoot(c *ui.Context) {
-	t := c.Theme()
-	var color ui.Color
-	word, tip := "", ""
+func (a *App) sidebar() {
+	kit.SidebarHeader("Fumi", "")
+	ui.Show(func() bool { return len(a.shownAccounts.Get().List) > 0 }, func() {
+		ui.Row().Style(s.Padding(0, 12, 8)).Children(func() {
+			ui.PrimaryButton(locales.Compose()).Key("compose").Style(s.Grow(1)).Tooltip("C").OnClick(a.compose)
+		})
+	})
+	// A search looks through the whole account: no mailbox is chosen.
+	shown := ui.NewSignal(a.nav.Peek())
+	ui.Watch(func() string {
+		if a.list.source().query != "" {
+			return ""
+		}
+		return a.nav.Get()
+	}, func(nav, _ string) { shown.Set(nav) })
+	ui.Sidebar(shown, func() {
+		// Any account may subscribe to calendars, even one whose own the
+		// app does not read.
+		ui.Show(func() bool {
+			return len(a.shownAccounts.Get().List) > 0 || len(a.shownSettings.Get().Subscriptions) > 0
+		}, func() {
+			kit.NavItem(shown, navCalendar, iconCalendar, locales.ViewCalendar(), nil)
+		})
+		ui.Show(func() bool { return len(a.shownAccounts.Get().List) > 1 }, func() {
+			kit.NavItem(shown, navUnified, iconInboxes, locales.ViewAllInboxes(), func() { badge(a.unread) })
+		})
+		ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
+			open, ok := a.open[acc.ID]
+			if !ok {
+				open = ui.NewSignal(true)
+				a.open[acc.ID] = open
+			}
+			ui.SidebarSection(acc.Label(), open, func() {
+				ui.For(func() []navBox { return a.navBoxes(acc.ID) }, func(b navBox) int64 { return b.id }, func(b navBox) {
+					a.mailboxItem(shown, b)
+				})
+			}).Key(acc.ID)
+		})
+		ui.Show(func() bool { return a.waiting() > 0 }, func() {
+			kit.NavItem(shown, navOutbox, iconSend, locales.ViewOutbox(), func() { badge(a.waiting) })
+		})
+	}).Style(s.Grow(1), s.Background(s.Transparent)).OnChange(func() {
+		if a.list.source().query != "" {
+			a.endSearch()
+		}
+		a.choose(shown.Peek())
+	})
+	a.statusFoot()
+}
+
+// badge shows a count beside a sidebar's item while it is not zero.
+func badge(n func() int) {
+	ui.Show(func() bool { return n() > 0 }, func() {
+		kit.Figure(ui.Badge(func() string { return strconv.Itoa(n()) }))
+	})
+}
+
+// waiting counts the messages of the outbox the sidebar tells of: those
+// the user can no longer take back.
+func (a *App) waiting() int { return len(a.outgoing.Get()) - a.undoing.Len() }
+
+// navBoxes are the mailboxes of an account the sidebar lists.
+func (a *App) navBoxes(account string) []navBox {
+	var out []navBox
+	for _, b := range sorted(a.boxes.Get()[account]) {
+		if b.NoSelect {
+			continue
+		}
+		nb := navBox{id: b.ID, name: mailboxName(b), icon: boxIcon(b)}
+		if b.Role == "" {
+			nb.depth = b.Depth()
+		}
+		out = append(out, nb)
+	}
+	return out
+}
+
+// mailboxItem is a mailbox's item of the sidebar.
+func (a *App) mailboxItem(shown *ui.Signal[string], b navBox) {
+	id := "m" + strconv.FormatInt(b.id, 10)
+	box := func() store.Mailbox {
+		got, _ := a.mailbox(id)
+		return got
+	}
+	item := kit.NavItem(shown, id, b.icon, b.name, func() {
+		badge(func() int {
+			if got := box(); got.Role == store.RoleInbox || got.Role == "" || got.Role == store.RoleArchive {
+				return got.Unread
+			}
+			return 0
+		})
+	})
+	item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, box()) })
+	a.dropTarget(item, b.id)
+	if b.depth > 0 {
+		item.Style(s.PaddingStart(float32(12 * b.depth)))
+	}
+}
+
+// footStatus is what the sidebar's foot says of the engines.
+type footStatus struct {
+	word, tip string
+	color     s.Color
+}
+
+// footStatus is the state of the account that fares worst.
+func (a *App) footStatus() footStatus {
+	var out footStatus
 	worst := -1
-	for _, acc := range a.accounts.List {
+	for _, acc := range a.shownAccounts.Get().List {
 		r := a.engines[acc.ID]
 		if r == nil {
 			continue
 		}
-		rank, w, col := 0, locales.ViewSynced(), t.Success
-		switch r.status.State {
+		st := r.status.Get()
+		rank, w, col := 0, locales.ViewSynced(), s.Palette.Success
+		switch st.State {
 		case backend.Connecting, backend.Syncing:
-			rank, w, col = 1, locales.ViewSyncing(), t.Warning
+			rank, w, col = 1, locales.ViewSyncing(), s.Palette.Warning
 		case backend.Offline:
-			rank, w, col = 2, locales.ViewOffline(), t.Danger
+			rank, w, col = 2, locales.ViewOffline(), s.Palette.Danger
 		case backend.Failed:
-			rank, w, col = 3, locales.ViewSignInFailed(), t.Danger
+			rank, w, col = 3, locales.ViewSignInFailed(), s.Palette.Danger
 		}
 		if rank > worst {
-			worst, word, color = rank, w, col
-			tip = ""
-			if r.status.Err != nil {
-				tip = locales.ViewAccountError(acc.Label(), errorText(r.status.Err))
+			worst, out = rank, footStatus{word: w, color: col}
+			if st.Err != nil {
+				out.tip = locales.ViewAccountError(acc.Label(), errorText(st.Err))
 			}
 		}
 	}
-	ui.Row(c).Padding(4, 12, 0).Gap(8).AlignItems(ui.Center).MinHeight(36).Children(func() {
-		if word != "" {
-			status := ui.Row(c.Key("status")).Gap(8).AlignItems(ui.Center).Grow(1).Children(func() {
-				ui.Box(c).Size(8, 8).Radius(4).Background(color).Transition(kit.Tint)
-				kit.Muted(c, word)
+	return out
+}
+
+var (
+	settingsChosen = s.Of(s.Background(s.Palette.Accent.Alpha(.12)), s.TextColor(s.Palette.Accent))
+	statusDot      = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), kit.Tint)
+)
+
+// statusFoot says at the sidebar's foot what the engines are doing.
+func (a *App) statusFoot() {
+	status := ui.NewMemo(a.footStatus)
+	ui.Row().Style(s.Padding(4, 12, 0), s.Gap(8), s.Align(s.Center), s.MinHeight(36)).Children(func() {
+		ui.Show(func() bool { return status.Get().word != "" }, func() {
+			ui.Row().Key("status").Style(s.Gap(8), s.Align(s.Center), s.Grow(1)).Tooltip(func() string { return status.Get().tip }).Children(func() {
+				ui.Box().Style(statusDot, s.Background(func() s.Color { return status.Get().color }))
+				kit.Muted(func() string { return status.Get().word })
 			})
-			if tip != "" {
-				status.Tooltip(tip)
-			}
-		} else {
-			ui.Spacer(c)
-		}
-		gear := kit.IconButton(c, "settings", iconSettings, locales.ViewSettings(), "")
-		if a.nav == navSettings {
-			gear.Background(t.Accent.Alpha(.12)).TextColor(t.Accent)
-		}
-		if gear.Clicked() {
-			a.openSettings()
+		}, func() { ui.Spacer() })
+		kit.IconButton("settings", iconSettings, locales.ViewSettings(), "").
+			Style(s.When(func() bool { return a.nav.Get() == navSettings }, settingsChosen)).OnClick(a.openSettings)
+	})
+}
+
+// page names what the page beside the sidebar shows.
+type page int
+
+const (
+	pageMail page = iota
+	pageSettings
+	pageOutbox
+	pageCalendar
+	pageNoAccounts
+)
+
+func (a *App) shownPage() page {
+	switch nav := a.nav.Get(); {
+	case nav == navSettings:
+		return pageSettings
+	case nav == navOutbox:
+		return pageOutbox
+	case nav == navCalendar:
+		return pageCalendar
+	case len(a.shownAccounts.Get().List) == 0:
+		return pageNoAccounts
+	}
+	return pageMail
+}
+
+func (a *App) page() {
+	ui.DynamicOn(a.shownPage, func(p page) {
+		switch p {
+		case pageSettings:
+			a.settingsPage()
+		case pageOutbox:
+			a.outboxPage()
+		case pageCalendar:
+			a.calendarPage()
+		case pageNoAccounts:
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Row().Style(kit.TopPadding(kit.PageSide, 0, kit.PageSide)).DragWindow().Children(func() { kit.Title("Fumi") })
+				kit.Empty(iconMail, locales.ViewNoAccounts(), "", func() {
+					ui.PrimaryButton(locales.ViewAddAccount()).OnClick(a.form.start)
+				})
+			})
+		default:
+			// The reader keeps room for a thread's toolbar and headers; the
+			// list gives it up first.
+			width := ui.NewSignal(a.settings.ListWidth)
+			ui.Watch(width.Get, func(w, _ float32) { a.settings.ListWidth = w })
+			ui.Split(width, a.listPane, a.readerPane).Limits(ui.SplitLimits{FirstMin: 300, SecondMin: 400}).Style(s.Width(s.Fill), s.Height(s.Fill))
 		}
 	})
 }
 
-func (a *App) page(c *ui.Context) {
-	switch {
-	case a.nav == navSettings:
-		a.settingsPage(c)
-	case a.nav == navOutbox:
-		a.outboxPage(c)
-	case a.nav == navCalendar:
-		a.calendarPage(c)
-	case len(a.accounts.List) == 0:
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Padding(kit.Top(c), kit.PageSide, 0).DragWindow().Children(func() { kit.Title(c, "Fumi") })
-			kit.Empty(c, iconMail, locales.ViewNoAccounts(), "", func() {
-				if ui.PrimaryButton(c, locales.ViewAddAccount()).Clicked() {
-					a.form.start()
-				}
-			})
-		})
-	default:
-		// The reader keeps room for a thread's toolbar and headers; the list
-		// gives it up first.
-		ui.Split(c, &a.settings.ListWidth, func() { a.listPane(c) }, func() { a.readerPane(c) }).Fill().
-			SplitLimits(ui.SplitLimits{FirstMin: 300, SecondMin: 400})
+// listTitle names what the list shows.
+func (a *App) listTitle() string {
+	switch src := a.list.source(); {
+	case src.query != "":
+		return locales.ViewSearchResults()
+	case src.unified:
+		return locales.ViewAllInboxes()
 	}
+	if b, ok := a.mailbox(a.nav.Get()); ok {
+		return mailboxName(b)
+	}
+	return "Fumi"
 }
 
-func (a *App) listPane(c *ui.Context) {
+func (a *App) listPane() {
+	c := ui.Current()
 	l := &a.list
-	title := "Fumi"
-	b, hasBox := a.mailbox(a.nav)
-	if hasBox {
-		title = mailboxName(b)
-	}
-	if l.unified {
-		title = locales.ViewAllInboxes()
-	}
-	if l.query != "" {
-		title = locales.ViewSearchResults()
-	}
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Padding(kit.Top(c), 12, 8, kit.PageSide).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
-			kit.Title(c, title).Grow(1)
-			if len(l.threads) > 0 {
-				all := ui.CheckOff
-				switch n := l.picks.Len(); {
-				case !l.checked():
-				case n == len(l.threads):
-					all = ui.CheckOn
-				default:
-					all = ui.CheckMixed
-				}
-				kit.CheckboxState(c.Key("check-all"), &all, "").Label(locales.ViewSelectAll()).Tooltip(locales.ViewSelectAll()).OnClick(func() { l.checkAll(all == ui.CheckOn) })
-			}
-			if len(l.threads) > 0 && kit.IconButton(c, "read-all", iconCheckAll, locales.ViewMarkAllRead(), locales.ViewMarkAllRead()).Clicked() {
-				a.markAllRead()
-			}
-			if kit.IconButton(c, "refresh", iconRefresh, locales.ViewRefresh(), "").Clicked() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Row().Style(kit.TopPadding(12, 8, kit.PageSide), s.Gap(8), s.Align(s.Center)).DragWindow().Children(func() {
+			kit.Title(a.listTitle).Style(s.Grow(1))
+			ui.Show(func() bool { return len(l.threads.Get()) > 0 }, func() {
+				all := ui.NewSignal(ui.CheckOff)
+				ui.Watch(func() ui.CheckState {
+					switch n := l.picks.Len(); {
+					case !l.checked():
+						return ui.CheckOff
+					case n == len(l.threads.Get()):
+						return ui.CheckOn
+					}
+					return ui.CheckMixed
+				}, func(st, _ ui.CheckState) { all.Set(st) })
+				kit.CheckboxState(all, "").Key("check-all").Label(locales.ViewSelectAll()).Tooltip(locales.ViewSelectAll()).
+					OnChange(func() { l.checkAll(all.Peek() == ui.CheckOn) })
+				kit.IconButton("read-all", iconCheckAll, locales.ViewMarkAllRead(), locales.ViewMarkAllRead()).OnClick(a.markAllRead)
+			})
+			kit.IconButton("refresh", iconRefresh, locales.ViewRefresh(), "").OnClick(func() {
+				src := l.src.Peek()
+				b, hasBox := a.mailbox(a.nav.Peek())
 				for id, r := range a.engines {
-					if l.unified || (hasBox && id == b.Account) {
+					if src.unified || (hasBox && id == b.Account) {
 						r.engine.Wake()
 					}
 				}
-			}
+			})
 		})
-		ui.Row(c).Padding(0, 16, 8, kit.PageSide).Children(func() {
-			search := kit.SearchField(c.Key("search"), &a.typed).Placeholder(locales.ViewSearchMail()).Label(locales.ViewSearchMail()).Grow(1).Bind(&a.searchField)
-			if search.Changed() {
-				a.typedAt = time.Now()
-				c.After(searchDelay)
-			}
+		ui.Row().Style(s.Padding(0, 16, 8, kit.PageSide)).Children(func() {
+			field := kit.SearchField(a.typed).Placeholder(locales.ViewSearchMail()).OnChange(func() {
+				if a.searching != nil {
+					a.searching()
+				}
+				a.searching = c.After(searchDelay, a.applySearch)
+			})
+			field.Label(locales.ViewSearchMail()).Style(s.Grow(1))
+			a.searchField = field
 		})
-		if a.typed != "" || l.query != "" {
-			a.searchChips(c)
-		}
-		if l.inbox && l.query == "" && !a.settings.OneInbox {
-			a.tabBar(c)
-		}
-		a.emptyRow(c, hasBox, b)
-		if a.typed != l.query && time.Since(a.typedAt) >= searchDelay {
+		ui.Show(func() bool { return a.typed.Get() != "" || l.source().query != "" }, a.searchChips)
+		ui.Show(func() bool {
 			src := l.source()
-			src.query, src.server = a.typed, false
-			l.show(src)
-			l.keep = a.reader.thread
-			a.reload()
-		}
-		a.threadRows(c, hasBox, b)
+			return src.inbox && src.query == "" && !a.shownSettings.Get().OneInbox
+		}, a.tabBar)
+		a.emptyRow()
+		a.threadRows()
 	})
 }
 
-// emptyRow offers to delete for good what the trash or the junk holds, as
-// Gmail's. Gmail's trash empties itself.
-func (a *App) emptyRow(c *ui.Context, hasBox bool, b store.Mailbox) {
-	l := &a.list
-	if !hasBox || l.query != "" || len(l.threads) == 0 {
-		return
+// applySearch shows what the search typed finds, keeping the thread open
+// if it is among it.
+func (a *App) applySearch() {
+	if a.searching != nil {
+		a.searching()
+		a.searching = nil
 	}
-	label := ""
+	l := &a.list
+	src := l.src.Peek()
+	if typed := a.typed.Peek(); typed != src.query {
+		src.query, src.server = typed, false
+		l.show(src)
+		l.keep = a.reader.thread.Peek()
+		a.reload()
+	}
+}
+
+// emptyLabel offers to delete for good what the trash or the junk holds,
+// as Gmail's. Gmail's trash empties itself.
+func (a *App) emptyLabel() string {
+	l := &a.list
+	b, ok := a.mailbox(a.nav.Get())
+	if !ok || l.source().query != "" || len(l.threads.Get()) == 0 {
+		return ""
+	}
 	switch {
 	case b.Role == store.RoleJunk:
-		label = locales.ViewEmptySpam()
+		return locales.ViewEmptySpam()
 	case b.Role == store.RoleTrash && a.canIn(verbDelete, b.Account, b.ID):
-		label = locales.ViewEmptyTrash()
-	default:
-		return
+		return locales.ViewEmptyTrash()
 	}
-	ui.Row(c.Key("empty")).Padding(0, 16, 8, kit.PageSide-8).Children(func() {
-		if textButton(c, "empty-box", label).Clicked() {
-			a.confirm = confirmation{open: true, threads: slices.Clone(l.threads), box: mailboxName(b)}
-		}
-	})
+	return ""
 }
 
-func (a *App) threadRows(c *ui.Context, hasBox bool, b store.Mailbox) {
-	l := &a.list
-	t := c.Theme()
-	if !l.loaded {
-		ui.Column(c).Grow(1).Padding(24).AlignItems(ui.Center).Children(func() { ui.Spinner(c).Label(locales.Loading()) })
-		return
-	}
-	if len(l.threads) == 0 {
-		switch {
-		case l.query != "":
-			kit.Empty(c, iconSearch, locales.ViewNoResults(), "", func() { a.serverSearchRow(c) })
-		case hasBox && a.syncing(b.Account):
-			kit.Empty(c, iconInbox, locales.ViewSyncing(), "", nil)
-		default:
-			kit.Empty(c, iconInbox, locales.ViewEmpty(), "", nil)
-		}
-		return
-	}
-	l.state.Key = func(i int) any { return l.threads[i] }
-	l.state.Selected = &l.chosen
-	l.state.Selection = &l.picks
-	// A right-click acts on its row without opening it, as in Gmail.
-	l.state.MenuKeepsSelection = true
-	l.state.Label = func(i int) string { return l.rows[l.threads[i]].Subject }
-	l.state.DragRows = func(rows []int) any {
-		d := threadDrag{}
-		for _, i := range rows {
-			d.threads = append(d.threads, l.threads[i])
-		}
-		return d
-	}
-	var need []int
-	var menuRun func()
-	now := time.Now()
-	// Sent and Drafts say whom their mail goes to, as Gmail's.
-	outgoing := hasBox && (b.Role == store.RoleSent || b.Role == store.RoleDrafts)
-	// The chosen row is tinted with the accent, as the sidebar's item, rather
-	// than filled with it.
-	tinted := *t
-	tinted.Accent, tinted.AccentText = t.Accent.Alpha(.14), t.Text
-	tinted.InactiveAccent = t.Text.Alpha(.06)
-	c.SetTheme(&tinted)
-	list := ui.List(c.Key("threads"), &l.state, len(l.threads)).Grow(1).Padding(0, 8, 8, 8)
-	list.Rows(func(row ui.ListRow) {
-		id := l.threads[row.Index]
-		if !l.fresh[id] {
-			need = append(need, row.Index)
-		}
-		r := l.rows[id]
-		rc := row.Context
-		hover := row.Hovered()
-		// The actions over a row hovered take the room of what they hide.
-		var room float32
-		if hover {
-			room = 128
-		}
-		fg, muted, dot := t.Text, t.TextMuted, t.Accent
-		weight := 400
-		if r.Unread {
-			weight = 600
-		}
-		line := ui.Row(rc).Padding(10, 12).Gap(8).AlignItems(ui.Start).Radius(t.Radius)
-		line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, a.menuThreads(id), &menuRun) })
-		line.Children(func() {
-			if l.unified {
-				if acc, ok := a.account(l.owners[id].account); ok && acc.Color != "" {
-					ui.Box(rc).Absolute().Left(2).Top(12).Bottom(12).Width(3).Radius(2).Background(ui.Hex(acc.Color))
-				}
-			}
-			on := l.checked() && l.picks.Has(id)
-			kit.Checkbox(rc.Key("check"), &on, "").Label(locales.ViewSelectThread(subjectOf(r))).Shrink(0).OnClick(func() { l.check(id, on, c.Modifiers()&ui.Shift != 0) })
-			mark := ui.Box(rc).Size(8, 8).Radius(4).Margin(6, 0, 0, 0).Shrink(0)
-			if r.Unread {
-				mark.Background(dot)
-			}
-			ui.Column(rc).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(rc).Gap(6).AlignItems(ui.Baseline).PaddingEnd(room).Children(func() {
-					who := senders(r.Senders)
-					if outgoing && len(r.To) > 0 {
-						who = locales.ViewTo(strings.Join(names(r.To), ", "))
-					}
-					ui.Text(rc, who).SingleLine().MinWidth(0).FontWeight(weight).TextColor(fg)
-					if r.Draft {
-						ui.Text(rc, locales.ViewDraft()).TextColor(t.Warning).Shrink(0)
-					}
-					if r.Count > 1 {
-						kit.Figure(ui.Text(rc, strconv.Itoa(r.Count)).FontSize(12).TextColor(muted)).Shrink(0)
-					}
-					ui.Spacer(rc)
-					if !hover {
-						kit.Figure(ui.Text(rc, shortDate(r.Date, now)).FontSize(12).TextColor(muted)).Shrink(0)
-					}
-				})
-				ui.Row(rc).Gap(6).AlignItems(ui.Center).PaddingEnd(room).Children(func() {
-					ui.Text(rc, subjectOf(r)).SingleLine().Grow(1).MinWidth(0).FontWeight(weight).TextColor(fg)
-					if r.Attachments && !hover {
-						ui.Icon(rc, iconPaperclip).Size(13, 13).TextColor(muted).Label(locales.ViewHasAttachment())
-					}
-					if r.Flagged && !hover {
-						ui.Icon(rc, iconStarred).Size(13, 13).TextColor(fg).Label(locales.ViewIsStarred())
-					}
-				})
-				ui.Text(rc, r.Snippet+" ").FontSize(12).TextColor(muted).SingleLine()
+func (a *App) emptyRow() {
+	ui.Show(func() bool { return a.emptyLabel() != "" }, func() {
+		ui.Row().Key("empty").Style(s.Padding(0, 16, 8, kit.PageSide-8)).Children(func() {
+			textButton("empty-box", a.emptyLabel).OnClick(func() {
+				b, _ := a.mailbox(a.nav.Peek())
+				a.askConfirm(slices.Clone(a.list.threads.Peek()), mailboxName(b))
 			})
-			if hover {
-				a.rowActions(rc, id, r, &menuRun)
-			}
 		})
 	})
-	c.SetTheme(t)
-	l.clicked()
-	// Choosing several threads opens none of them, which would mark it read.
-	if l.chosen >= 0 && l.chosen < len(l.threads) && l.threads[l.chosen] != l.opened && !l.checked() {
-		l.opened = l.threads[l.chosen]
-		account, mailbox := a.scopeOf(l.opened)
-		a.openThread(account, l.opened, mailbox)
-	}
-	a.rowsNeeded(need)
-	if menuRun != nil {
-		menuRun()
-	}
 }
 
+// listShows is what the list shows instead of rows, or the rows.
+type listShows int
+
+const (
+	listRows listShows = iota
+	listLoading
+	listNoResults
+	listSyncing
+	listEmpty
+)
+
+func (a *App) listShows() listShows {
+	l := &a.list
+	switch {
+	case !l.loaded.Get():
+		return listLoading
+	case len(l.threads.Get()) > 0:
+		return listRows
+	case l.source().query != "":
+		return listNoResults
+	}
+	if b, ok := a.mailbox(a.nav.Get()); ok && a.syncing(b.Account) {
+		return listSyncing
+	}
+	return listEmpty
+}
+
+// opening is what decides that the reader opens the thread chosen.
+type opening struct {
+	chosen, opened int64
+	checked        bool
+}
+
+func (a *App) threadRows() {
+	l := &a.list
+	ui.DynamicOn(a.listShows, func(shows listShows) {
+		switch shows {
+		case listLoading:
+			ui.Column().Style(s.Grow(1), s.Padding(24), s.Align(s.Center)).Children(func() { ui.Spinner().Label(locales.Loading()) })
+			return
+		case listNoResults:
+			kit.Empty(iconSearch, locales.ViewNoResults(), "", a.serverSearchRow)
+			return
+		case listSyncing:
+			kit.Empty(iconInbox, locales.ViewSyncing(), "", nil)
+			return
+		case listEmpty:
+			kit.Empty(iconInbox, locales.ViewEmpty(), "", nil)
+			return
+		}
+		// Sent and Drafts say whom their mail goes to, as Gmail's.
+		b, hasBox := ui.Untrack(func() navChoice { got, ok := a.mailbox(a.nav.Get()); return navChoice{got, ok} }).get()
+		outgoing := hasBox && (b.Role == store.RoleSent || b.Role == store.RoleDrafts)
+		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			list := ui.List(l.threads, func(id int64) int64 { return id }, func(id int64, _ ui.ListRow) { a.threadRow(id, outgoing) }).
+				Select(l.chosen).SelectMany(l.picks).
+				// The chosen row is tinted with the accent, as the sidebar's
+				// item, rather than filled with it.
+				SelectionColor(s.Palette.Accent.Alpha(.14)).
+				RowStyle(s.Hover(s.Background(s.Palette.SurfaceHover))).
+				// A right-click acts on its row without opening it, as in
+				// Gmail.
+				MenuKeepsSelection().
+				RowLabel(func(id int64) string { return l.rowOf(id).Subject }).
+				DragRows(func(rows []int) any {
+					threads := l.threads.Peek()
+					d := threadDrag{}
+					for _, i := range rows {
+						d.threads = append(d.threads, threads[i])
+					}
+					return d
+				}).
+				Style(s.Grow(1), s.Padding(0, 8, 8, 8))
+			list.Key("threads")
+			l.view = list
+		})
+		ui.WatchFunc(l.choice, func(now, _ choice) { l.clicked(now) }, sameChoice)
+		// Choosing several threads opens none of them, which would mark it
+		// read.
+		ui.Watch(func() opening { return opening{l.chosen.Get(), l.opened.Get(), l.checked()} }, func(o, _ opening) {
+			if o.chosen == 0 || o.chosen == o.opened || o.checked || !slices.Contains(l.threads.Peek(), o.chosen) {
+				return
+			}
+			l.opened.Set(o.chosen)
+			account, mailbox := a.scopeOf(o.chosen)
+			a.openThread(account, o.chosen, mailbox)
+		})
+	})
+}
+
+// navChoice is the mailbox the sidebar chose, if it chose one.
+type navChoice struct {
+	box store.Mailbox
+	ok  bool
+}
+
+func (n navChoice) get() (store.Mailbox, bool) { return n.box, n.ok }
+
+var (
+	unreadDot  = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.Margin(6, 0, 0, 0), s.NoShrink(true))
+	accountBar = s.Of(s.Position(s.Absolute), s.Left(2), s.Top(12), s.Bottom(12), s.Width(3), s.Radius(2))
+	rowFigure  = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	rowIcon    = s.Of(s.Width(13), s.Height(13))
+)
+
+// threadRow is the row of a thread in the list.
+func (a *App) threadRow(id int64, outgoing bool) {
+	c := ui.Current()
+	l := &a.list
+	r := l.row(id)
+	if !l.fresh[id] {
+		a.needRow(id)
+	}
+	unified := l.src.Peek().unified
+	owner := l.owners[id]
+	radius := ui.Untrack(func() float32 { return c.Theme().Radius })
+	// The actions over a row hovered take the room of what they hide.
+	hover := ui.NewSignal(false)
+	room := func() float32 {
+		if hover.Get() {
+			return 128
+		}
+		return 0
+	}
+	weight := func() s.Weight {
+		if r.Get().Unread {
+			return 600
+		}
+		return 400
+	}
+	line := ui.Row().Style(s.Padding(10, 12), s.Gap(8), s.Align(s.Start), s.Radius(radius)).OnHover(hover.Set)
+	line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, a.menuThreads(id)) })
+	line.Children(func() {
+		if unified {
+			if acc, ok := ui.Untrack(func() accountChoice { acc, ok := a.account(owner.account); return accountChoice{acc, ok} }).get(); ok && acc.Color != "" {
+				ui.Box().Style(accountBar, s.Background(s.Hex(acc.Color)))
+			}
+		}
+		on := ui.NewSignal(false)
+		ui.Watch(func() bool { return l.checked() && l.picks.Has(id) }, func(v, _ bool) { on.Set(v) })
+		kit.Checkbox(on, "").Key("check").Label(func() string { return locales.ViewSelectThread(subjectOf(r.Get())) }).Style(s.NoShrink(true)).
+			OnChange(func() { l.check(id, on.Peek(), c.Modifiers()&ui.Shift != 0) })
+		ui.Box().Style(unreadDot, s.Background(func() s.Color {
+			if r.Get().Unread {
+				return s.Palette.Accent
+			}
+			return s.Transparent
+		}))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Baseline), s.PaddingEnd(room)).Children(func() {
+				ui.Text(func() string {
+					row := r.Get()
+					if outgoing && len(row.To) > 0 {
+						return locales.ViewTo(strings.Join(names(row.To), ", "))
+					}
+					return senders(row.Senders)
+				}).Style(s.SingleLine(true), s.MinWidth(0), s.FontWeight(weight), s.TextColor(s.Palette.Text))
+				ui.Show(func() bool { return r.Get().Draft }, func() {
+					ui.Text(locales.ViewDraft()).Style(s.TextColor(s.Palette.Warning), s.NoShrink(true))
+				})
+				ui.Show(func() bool { return r.Get().Count > 1 }, func() {
+					kit.Figure(ui.Text(func() string { return strconv.Itoa(r.Get().Count) }).Style(rowFigure)).Style(s.NoShrink(true))
+				})
+				ui.Spacer()
+				kit.Figure(ui.Text(func() string { return shortDate(r.Get().Date, time.Now()) }).Style(rowFigure)).Style(s.NoShrink(true)).Hidden(hover)
+			})
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.PaddingEnd(room)).Children(func() {
+				ui.Text(func() string { return subjectOf(r.Get()) }).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.FontWeight(weight), s.TextColor(s.Palette.Text))
+				ui.Show(func() bool { return r.Get().Attachments }, func() {
+					ui.Icon(iconPaperclip).Style(rowIcon, s.TextColor(s.Palette.TextMuted)).Label(locales.ViewHasAttachment()).Hidden(hover)
+				})
+				ui.Show(func() bool { return r.Get().Flagged }, func() {
+					ui.Icon(iconStarred).Style(rowIcon, s.TextColor(s.Palette.Text)).Label(locales.ViewIsStarred()).Hidden(hover)
+				})
+			})
+			ui.Text(func() string { return r.Get().Snippet + " " }).Style(rowFigure, s.SingleLine(true))
+		})
+		ui.Show(hover, func() { a.rowActions(id, r) })
+	})
+}
+
+// accountChoice is an account looked up, if it is there.
+type accountChoice struct {
+	acc config.Account
+	ok  bool
+}
+
+func (c accountChoice) get() (config.Account, bool) { return c.acc, c.ok }
+
 // rowActions are the actions over a row of the list the pointer is on,
-// as Gmail's. A click acts once the view is built; run gets the time a
-// snooze chose, to run once the rows are built.
-func (a *App) rowActions(c *ui.Context, id int64, r store.ThreadRow, run *func()) {
+// as Gmail's.
+func (a *App) rowActions(id int64, r *ui.Signal[store.ThreadRow]) {
 	threads := []int64{id}
-	groups := a.groups(threads)
-	can := func(v verb) bool { return a.canAll(v, groups) }
+	can := func(v verb) bool { return ui.Untrack(func() bool { return a.canAll(v, a.groups(threads)) }) }
 	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
-	ui.Row(c.Key("actions")).Absolute().Right(10).Top(19).Gap(2).Children(func() {
+	ui.Row().Key("actions").Style(s.Position(s.Absolute), s.Right(10), s.Top(19), s.Gap(2)).Children(func() {
 		if can(verbArchive) {
-			rowButton(c, "archive", iconArchive, locales.Archive()).OnClick(do(verbArchive))
+			rowButton("archive", iconArchive, locales.Archive()).OnClick(do(verbArchive))
 		}
 		if can(verbDelete) {
-			rowButton(c, "delete", iconTrash, locales.Delete()).OnClick(do(verbDelete))
+			rowButton("delete", iconTrash, locales.Delete()).OnClick(do(verbDelete))
 		}
-		if r.Unread {
-			rowButton(c, "read", iconMailOpen, locales.MarkRead()).OnClick(do(verbRead))
-		} else {
-			rowButton(c, "read", iconMail, locales.MarkUnread()).OnClick(do(verbUnread))
-		}
-		if r.Flagged {
-			rowButton(c, "star", iconStarred, locales.Unstar()).OnClick(do(verbStar))
-		} else {
-			rowButton(c, "star", iconStar, locales.Star()).OnClick(do(verbStar))
-		}
+		ui.Show(func() bool { return r.Get().Unread }, func() {
+			rowButton("read", iconMailOpen, locales.MarkRead()).OnClick(do(verbRead))
+		}, func() {
+			rowButton("read", iconMail, locales.MarkUnread()).OnClick(do(verbUnread))
+		})
+		ui.Show(func() bool { return r.Get().Flagged }, func() {
+			rowButton("star", iconStarred, locales.Unstar()).OnClick(do(verbStar))
+		}, func() {
+			rowButton("star", iconStar, locales.Star()).OnClick(do(verbStar))
+		})
 		if can(verbSnooze) {
-			rowButton(c, "snooze", iconClock, locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads, run) })
+			rowButton("snooze", iconClock, locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads) })
 		}
 	})
 }
 
+var (
+	rowButtonLook = s.Of(s.Padding(4), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent),
+		s.Hover(s.Background(s.Palette.Text.Alpha(.08))))
+	rowButtonIcon  = s.Of(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+	textButtonLook = s.Of(s.Padding(7, 8), s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)))
+)
+
 // rowButton is a small icon button over a row of the list.
-func rowButton(c *ui.Context, key string, icon *ui.SVG, label string) ui.Element {
-	t := c.Theme()
-	b := kit.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(4).Background(ui.Transparent).Border(0, ui.Transparent)
-	if b.Hovered() {
-		b.Background(t.Text.Alpha(.08))
-	}
-	return b.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(t.TextMuted) })
+func rowButton(key string, icon *ui.SVG, label string) ui.Element {
+	return kit.Button("").Key(key).Label(label).Tooltip(label).Style(rowButtonLook).Children(func() {
+		ui.Icon(icon).Style(rowButtonIcon)
+	})
+}
+
+// textButton is a button of muted text with no face until the pointer is
+// over it, for actions beside a field.
+func textButton[V ui.StringValue](key string, label V) ui.Element {
+	return kit.Button(label).Key(key).Style(textButtonLook)
 }
 
 func subjectOf(r store.ThreadRow) string {
@@ -521,16 +691,37 @@ func subjectOf(r store.ThreadRow) string {
 // syncing tells an account whose engine has not finished its first sync.
 func (a *App) syncing(account string) bool {
 	r := a.engines[account]
-	return r != nil && (r.status.State == backend.Syncing || r.status.State == backend.Connecting)
+	if r == nil {
+		return false
+	}
+	st := r.status.Get().State
+	return st == backend.Syncing || st == backend.Connecting
 }
 
 // fail tells of an error no page shows, in a toast.
 func (a *App) fail(say func() string) {
-	a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: say(), Type: "error"} })
+	a.toast(func() ui.Toast { return ui.Toast{Title: say(), Type: "error"} })
+}
+
+// toast shows the toast mk makes, made in the language shown, at once or
+// as the window opens.
+func (a *App) toast(mk func() ui.Toast) {
+	if a.c == nil {
+		a.toasts = append(a.toasts, mk)
+		return
+	}
+	a.showToast(mk)
+}
+
+// closeToast closes the toast of an ID, if it shows.
+func (a *App) closeToast(id string) {
+	if a.c != nil {
+		a.c.CloseToast(id)
+	}
 }
 
 // showToast shows the toast mk makes, and keeps mk while it shows.
-func (a *App) showToast(c *ui.Context, mk func() ui.Toast) {
+func (a *App) showToast(mk func() ui.Toast) {
 	t := mk()
 	if t.ID == "" {
 		a.toastN++
@@ -549,5 +740,5 @@ func (a *App) showToast(c *ui.Context, mk func() ui.Toast) {
 		}
 	}
 	a.shown[id] = mk
-	c.AddToast(t)
+	a.c.AddToast(t)
 }

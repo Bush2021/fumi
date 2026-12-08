@@ -44,62 +44,69 @@ type App struct {
 	secrets   config.Secrets
 	http      *http.Client
 
+	// shownSettings and shownAccounts follow settings and accounts for the
+	// views: saveSettings and saveAccounts tell them of a change.
+	shownSettings *ui.Signal[*config.Settings]
+	shownAccounts *ui.Signal[*config.Accounts]
+
 	engines   map[string]*running // by account ID
 	calendars map[string]*calRunning
 	feeds     map[string]*calRunning // the subscriptions', by ID
 	cal       calendarPage
 	subForm   subscriptionForm
 	leaving   unsubscribing
-	boxes     map[string][]store.Mailbox
-	nav       string           // the sidebar's choice: "m<mailbox ID>", or navSettings
-	back      string           // what Settings leads back to
-	open      map[string]*bool // the sidebar's sections, by account ID
+	boxes     *ui.Signal[map[string][]store.Mailbox]
+	nav       *ui.Signal[string]          // the sidebar's choice: "m<mailbox ID>", or navSettings
+	back      string                      // what Settings leads back to
+	open      map[string]*ui.Signal[bool] // the sidebar's sections, by account ID
 
-	list    threadList
-	reader  reader
-	web     webPool
-	form    accountForm
-	typed   string    // what the search field holds
-	typedAt time.Time // when it last changed
-	// toasts are to show, each made in the language shown when it shows;
-	// shown are those showing, by ID, made again when the language changes.
-	toasts  []func() ui.Toast
-	shown   map[string]func() ui.Toast
-	toastN  int
-	closing []string // the IDs of toasts to close
-	lang    string   // the language the window last showed
+	list   threadList
+	reader reader
+	web    webPool
+	form   accountForm
+	typed  *ui.Signal[string] // what the search field holds
+	// searching cancels the search typing waits to start.
+	searching func()
+	// c is the main window's context while it is open.
+	c *ui.Context
+	// toasts wait for the window to open; shown are the toasts showing, by
+	// ID, each made again when the language changes.
+	toasts []func() ui.Toast
+	shown  map[string]func() ui.Toast
+	toastN int
 	// language is the one the user chose in Settings, "" for the system's;
 	// languageName is its name in the list.
-	language, languageName string
+	language     string
+	languageName *ui.Signal[string]
 	// replyNext is a reply asked for a thread not yet open.
 	replyNext pendingReply
 	starAt    time.Time // when * was typed, which A or N may follow
 
-	searchField ui.Handle
+	searchField *ui.TextInputElement
 	palette     palette
 	confirm     confirmation
 	undo        undoable
 
 	outbox    *mailout.Outbox
-	outgoing  []mailout.Item // what the outbox holds, as last read
+	outgoing  *ui.Signal[[]mailout.Item] // what the outbox holds, as last read
 	sendKick  chan struct{}
-	composers []*composer // those in windows of their own
+	composers *ui.Signal[[]*composer] // those in windows of their own
 	// unsent are the composers of the messages in the outbox, by item, to
 	// open again if the user takes one back.
 	unsent map[string]*composer
 	// undoing are the items of the outbox the user may still take back,
 	// which the sidebar leaves out.
-	undoing   map[string]bool
-	inline    *composer // the reply below the thread it answers
+	undoing   *ui.Set[string]
+	inline    *ui.Signal[*composer] // the reply below the thread it answers
 	draftsDir string
 	servers   serverForm
 	sigForm   signatureForm
 	idForm    identityForm
 	unsub     unsubscription
-	found     serverSearch
+	found     *ui.Signal[serverSearch]
 	folder    folderForm
 	dropping  folderDeletion
-	signing   string // the account signing in again
+	signing   *ui.Signal[string] // the account signing in again
 	blockQ    blocking
 	snoozeQ   snoozing
 	wakeTimer *time.Timer
@@ -118,7 +125,7 @@ type App struct {
 	// mailboxes were read, as one that started Fumi.
 	revealing   *[2]int64
 	loginItem   *mygo.MenuItem // the tray's Open at login
-	openAtLogin bool
+	openAtLogin *ui.Signal[bool]
 	// The tray's icons, plain and dotted, and the one it shows, and the
 	// count on the taskbar button; tests set the functions to see them
 	// change.
@@ -147,7 +154,7 @@ const (
 type running struct {
 	engine backend.Engine
 	cancel context.CancelFunc
-	status backend.Status
+	status *ui.Signal[backend.Status]
 }
 
 // New opens the cache and reads the accounts. A profile folder (-profile,
@@ -198,14 +205,31 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 	a := &App{
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
-		unsent: map[string]*composer{}, undoing: map[string]bool{}, engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{}, boxes: map[string][]store.Mailbox{}, open: map[string]*bool{},
-		post:             mygo.RunOnMain,
+		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
+		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{},
+		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
+		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false),
+		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
+		found:            ui.NewSignalFunc(serverSearch{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
 	}
-	a.reader.close()
-	a.list.show(listSource{})
+	a.post = a.onMain
+	a.reader.init()
+	a.list.init()
 	return a
+}
+
+// onMain runs fn on the main thread as the window runs its handlers, the
+// writes of the signals it makes told together.
+func (a *App) onMain(fn func()) {
+	mygo.RunOnMain(func() {
+		if a.win != nil {
+			a.win.Update(fn)
+		} else {
+			fn()
+		}
+	})
 }
 
 // Close stops the engines and closes the cache, as the app quits.
@@ -231,7 +255,7 @@ func (a *App) OpenWindow() *mygo.Window {
 	}))
 	a.win.OnClosed(func() {
 		a.web = webPool{}
-		a.win = nil
+		a.win, a.c = nil, nil
 	})
 	return a.win
 }
@@ -244,7 +268,7 @@ func (a *App) Start() {
 		a.changed()
 		a.kickNotifier()
 	})
-	a.openAtLogin = mygo.App.OpenAtLogin()
+	a.openAtLogin.Set(mygo.App.OpenAtLogin())
 	last, err := a.store.LastMessage()
 	if err != nil {
 		log.Printf("notify: %v", err)
@@ -292,11 +316,11 @@ func (a *App) findSMTP(acc config.Account) {
 			log.Printf("smtp %s: %v", acc.Label(), err)
 			return
 		}
-		a.update(func() {
+		a.post(func() {
 			for i := range a.accounts.List {
 				if a.accounts.List[i].ID == acc.ID && a.accounts.List[i].SMTP.Host == "" {
 					a.accounts.List[i].SMTP = s
-					if err := a.accounts.Save(); err != nil {
+					if err := a.saveAccounts(); err != nil {
 						log.Printf("accounts: %v", err)
 					}
 					a.kickSender()
@@ -308,23 +332,21 @@ func (a *App) findSMTP(acc config.Account) {
 
 func (a *App) startEngine(acc config.Account) {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &running{cancel: cancel}
+	r := &running{cancel: cancel, status: ui.NewSignal(backend.Status{})}
 	r.engine = a.newEngine(acc, r)
 	a.engines[acc.ID] = r
+	// What shows the engines' states reads them with the accounts.
+	a.shownAccounts.Notify()
 	// A sender's clock may run a little behind.
 	a.notifyFrom[acc.ID] = time.Now().Add(-10 * time.Minute)
 	go r.engine.Run(ctx)
 	a.startCalendar(acc)
 }
 
-// update runs fn on the main thread and draws the window again.
-func (a *App) update(fn func()) {
-	a.post(func() {
-		fn()
-		if a.win != nil {
-			a.win.Invalidate()
-		}
-	})
+// saveAccounts saves the accounts, and shows them as they are now.
+func (a *App) saveAccounts() error {
+	a.shownAccounts.Notify()
+	return a.accounts.Save()
 }
 
 // changed reloads what the window shows after the cache changes, at most
@@ -335,7 +357,7 @@ func (a *App) changed() {
 	}
 	time.AfterFunc(200*time.Millisecond, func() {
 		a.pending.Store(false)
-		a.update(a.reload)
+		a.post(a.reload)
 	})
 }
 
@@ -346,15 +368,15 @@ func (a *App) reload() {
 	for _, acc := range a.accounts.List {
 		ids = append(ids, acc.ID)
 	}
-	list := a.list.source()
+	list := a.list.src.Peek()
 	var also []int64
-	if list.server && a.found.source == list {
-		also = a.found.ids
+	if found := a.found.Peek(); list.server && found.source == list {
+		also = found.ids
 	}
 	categories := a.categories()
 	one := a.settings.OneInbox
-	thread, mailbox := a.reader.thread, a.reader.mailbox
-	open := a.list.opened
+	thread, mailbox := a.reader.thread.Peek(), a.reader.mailbox
+	open := a.list.opened.Peek()
 	blocked := slices.Clone(a.settings.Blocked)
 	snoozed := slices.Clone(a.settings.Snoozed)
 	engines := map[string]backend.Engine{}
@@ -394,22 +416,22 @@ func (a *App) reload() {
 		if thread != 0 {
 			msgs, bodies = a.loadThread(thread, mailbox)
 		}
-		a.update(func() {
-			a.boxes = boxes
+		a.post(func() {
+			a.boxes.Set(boxes)
 			a.showUnread()
-			if l := &a.list; l.source() == list {
-				l.setThreads(threads)
+			if l := &a.list; l.src.Peek() == list {
+				a.setThreads(threads)
 				if k := l.keep; k != 0 {
 					l.keep = 0
-					if i := slices.Index(l.threads, k); i >= 0 {
-						l.choose(i)
-						l.opened = k
-					} else if a.reader.thread == k {
+					if slices.Contains(l.threads.Peek(), k) {
+						l.choose(k)
+						l.opened.Set(k)
+					} else if a.reader.thread.Peek() == k {
 						a.reader.close()
 					}
 				}
 			}
-			if a.reader.thread == thread && thread != 0 {
+			if a.reader.thread.Peek() == thread && thread != 0 {
 				a.reader.set(msgs, bodies)
 			}
 			a.ensureNav()
@@ -426,14 +448,16 @@ func (a *App) reload() {
 // ensureNav chooses the first account's inbox when the sidebar's choice is
 // gone or was never made.
 func (a *App) ensureNav() {
-	if a.nav == navSettings || a.nav == navCalendar || (a.nav == navOutbox && len(a.outgoing) > 0) || (a.nav == navUnified && len(a.accounts.List) > 1) {
+	nav := a.nav.Peek()
+	if nav == navSettings || nav == navCalendar || (nav == navOutbox && len(a.outgoing.Peek()) > 0) || (nav == navUnified && len(a.accounts.List) > 1) {
 		return
 	}
-	if _, ok := a.mailbox(a.nav); ok {
+	if _, ok := a.mailbox(nav); ok {
 		return
 	}
+	boxes := a.boxes.Peek()
 	for _, acc := range a.accounts.List {
-		for _, b := range a.boxes[acc.ID] {
+		for _, b := range boxes[acc.ID] {
 			if b.Role == store.RoleInbox {
 				a.choose("m" + strconv.FormatInt(b.ID, 10))
 				return
@@ -444,8 +468,9 @@ func (a *App) ensureNav() {
 
 // openSettings shows Settings, which leads back to what showed before.
 func (a *App) openSettings() {
-	if a.nav != navSettings {
-		a.back, a.nav = a.nav, navSettings
+	if nav := a.nav.Peek(); nav != navSettings {
+		a.back = nav
+		a.nav.Set(navSettings)
 	}
 }
 
@@ -471,7 +496,7 @@ func (a *App) mailbox(nav string) (store.Mailbox, bool) {
 	if err != nil || !strings.HasPrefix(nav, "m") {
 		return store.Mailbox{}, false
 	}
-	for _, boxes := range a.boxes {
+	for _, boxes := range a.boxes.Get() {
 		if i := slices.IndexFunc(boxes, func(b store.Mailbox) bool { return b.ID == id }); i >= 0 {
 			return boxes[i], true
 		}
@@ -481,7 +506,7 @@ func (a *App) mailbox(nav string) (store.Mailbox, bool) {
 
 // choose shows what the sidebar's item nav names.
 func (a *App) choose(nav string) {
-	a.nav = nav
+	a.nav.Set(nav)
 	var src listSource
 	if nav == navUnified {
 		src = listSource{inbox: true, unified: true}
@@ -490,7 +515,7 @@ func (a *App) choose(nav string) {
 	} else {
 		return
 	}
-	if cur := a.list.source(); cur.unified != src.unified || cur.mailbox != src.mailbox || cur.query != "" {
+	if cur := a.list.src.Peek(); cur.unified != src.unified || cur.mailbox != src.mailbox || cur.query != "" {
 		a.list.show(src)
 		a.reader.close()
 		a.reload()

@@ -66,15 +66,15 @@ Content-Disposition: attachment; filename=quote.pdf
 `)
 	f.parts["quote.pdf"] = []byte("%PDF")
 	cm := openDraft(t, h, f, m)
-	if !strings.Contains(cm.doc.Text().PlainText(), "另一台电脑写的") || len(cm.files) != 1 || cm.files[0].name != "quote.pdf" {
-		t.Fatalf("opened %q with %d files", cm.doc.Text().PlainText(), len(cm.files))
+	if !strings.Contains(cm.doc.Text().PlainText(), "另一台电脑写的") || len(cm.files.Peek()) != 1 || cm.files.Peek()[0].name != "quote.pdf" {
+		t.Fatalf("opened %q with %d files", cm.doc.Text().PlainText(), len(cm.files.Peek()))
 	}
 	h.keepDraft(cm)
 	h.settle()
 	if slices.Contains(f.boxes, "save draft d2") {
 		t.Error("a draft closed unchanged went to the server")
 	}
-	cm.subject = "Quote, again"
+	cm.subject.Set("Quote, again")
 	h.keepDraft(cm)
 	h.settle()
 	if !slices.Contains(f.boxes, "save draft d2") {

@@ -15,6 +15,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 	"github.com/emersion/go-message/mail"
@@ -37,50 +38,62 @@ type attachment struct {
 	data      []byte
 }
 
+// focusTarget is the field a composer's view focuses as it is made.
+type focusTarget int
+
+const (
+	focusNone focusTarget = iota
+	focusFirst
+	focusBody
+)
+
 // composer is a message being written, in a window of its own or below the
 // thread it replies in.
 type composer struct {
 	account     string
 	from        string // the address it is sent from, the account's own when empty
-	to, cc, bcc []string
-	queries     [3]string // what each address field is typing
-	active      int       // the field typed in last
-	typedAt     time.Time
+	to, cc, bcc *ui.Signal[[]string]
+	queries     [3]*ui.Signal[string] // what each address field is typing
+	active      *ui.Signal[int]       // the field typed in last
 	asked       string
-	found       []string // suggestions for what is typed
-	foundFor    string   // the query found answers, behind asked while it is looked up
-	showCc      bool
-	showBcc     bool
+	found       *ui.Signal[[]string] // suggestions for what is typed
+	foundFor    string               // the query found answers, behind asked while it is looked up
+	showCc      *ui.Signal[bool]
+	showBcc     *ui.Signal[bool]
 	// expanded shows the fields of a reply below its thread, which
 	// otherwise says on one line whom it goes to; showFormat shows its
 	// formatting toolbar.
-	expanded    bool
-	showFormat  bool
-	subject     string
-	doc         *richtext.Document
-	quote       mailout.Quote
-	quoting     bool // the quote's body is being fetched
-	showQuote   bool
-	inReplyTo   string
-	refs        []string
-	answers     int64
-	thread      int64 // the thread it replies in, below which it shows
-	files       []attachment
-	fetching    int       // attachments being read or fetched
-	queuing     bool      // the message is being put in the outbox
-	scheduling  bool      // the dialog choosing when to send shows
-	when        time.Time // the time it chooses
-	err         string
-	win         *mygo.Window
-	first, body ui.Handle    // the field the composer starts in, and the editor
-	fields      [3]ui.Handle // the Cc and Bcc fields; To is first
-	focused     [3]bool      // the address fields that had the focus
-	tokens      [3]int       // how many addresses each field held
+	expanded   *ui.Signal[bool]
+	showFormat *ui.Signal[bool]
+	subject    *ui.Signal[string]
+	doc        *richtext.Document
+	quote      mailout.Quote
+	quoting    *ui.Signal[bool] // the quote's body is being fetched
+	showQuote  *ui.Signal[bool]
+	inReplyTo  string
+	refs       []string
+	answers    int64
+	thread     int64 // the thread it replies in, below which it shows
+	files      *ui.Signal[[]attachment]
+	fetching   *ui.Signal[int]       // attachments being read or fetched
+	queuing    *ui.Signal[bool]      // the message is being put in the outbox
+	scheduling *ui.Signal[bool]      // the dialog choosing when to send shows
+	when       *ui.Signal[time.Time] // the time it chooses
+	err        *ui.Signal[string]
+	// touched counts the changes of the sender, which autosave follows
+	// with the rest.
+	touched *ui.Signal[int]
+	win     *mygo.Window
+	focus   focusTarget
+	// first is the To field, body the editor; tokens are how many
+	// addresses each field held.
+	first, body ui.Element
+	tokens      [3]int
 	bar         formatBar
 	sig         string // the signature at the end of the text, as put there
 	// naming shows the dialog that names a template.
-	naming                    bool
-	templateName, templateErr string
+	naming                    *ui.Signal[bool]
+	templateName, templateErr *ui.Signal[string]
 	// discarding closes once the copies of the draft on the servers are
 	// deleted, which a message taken back from the outbox waits for
 	// before it saves the draft there again.
@@ -98,15 +111,35 @@ type composer struct {
 	dropped     bool
 }
 
-func newComposer(account string) *composer {
-	return &composer{account: account, doc: richtext.NewDocument(richtext.NewText(""))}
+func addresses(list []string) *ui.Signal[[]string] { return ui.NewSignalFunc(list, slices.Equal) }
+
+func newComposer(account string, body richtext.Text) *composer {
+	cm := &composer{account: account, doc: richtext.NewDocument(body),
+		to: addresses(nil), cc: addresses(nil), bcc: addresses(nil), active: ui.NewSignal(0),
+		found: addresses(nil), showCc: ui.NewSignal(false), showBcc: ui.NewSignal(false),
+		expanded: ui.NewSignal(false), showFormat: ui.NewSignal(false), subject: ui.NewSignal(""),
+		quoting: ui.NewSignal(false), showQuote: ui.NewSignal(false), files: ui.NewSignalFunc([]attachment(nil), nil),
+		fetching: ui.NewSignal(0), queuing: ui.NewSignal(false), scheduling: ui.NewSignal(false),
+		when: ui.NewSignal(time.Time{}), err: ui.NewSignal(""), touched: ui.NewSignal(0), bar: newFormatBar(),
+		naming: ui.NewSignal(false), templateName: ui.NewSignal(""), templateErr: ui.NewSignal("")}
+	for i := range cm.queries {
+		cm.queries[i] = ui.NewSignal("")
+	}
+	return cm
 }
 
 // empty tells a composer with nothing the user put in it.
 func (cm *composer) empty() bool {
 	body := strings.TrimSuffix(cm.doc.Text().String(), cm.sig)
-	return len(cm.to)+len(cm.cc)+len(cm.bcc) == 0 && strings.TrimSpace(body) == "" && len(cm.files) == 0
+	return cm.recipients() == 0 && strings.TrimSpace(body) == "" && len(cm.files.Peek()) == 0
 }
+
+func (cm *composer) recipients() int {
+	return len(cm.to.Peek()) + len(cm.cc.Peek()) + len(cm.bcc.Peek())
+}
+
+// bodyFocused tells whether the editor has the focus.
+func (cm *composer) bodyFocused() bool { return cm.body.Valid() && cm.body.FocusWithin() }
 
 // addressToken is how an address shows in an address field.
 func addressToken(a store.Address) string {
@@ -159,7 +192,7 @@ const (
 // startFrom makes a composer replying to or forwarding m, a message of
 // acc's, from the address of acc's the message went to.
 func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
-	cm := newComposer(acc.ID)
+	cm := newComposer(acc.ID, richtext.NewText(""))
 	own := map[string]bool{}
 	for _, id := range acc.Identities() {
 		own[strings.ToLower(id.Email)] = true
@@ -176,12 +209,12 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 		}
 	}
 	if kind == forward {
-		cm.subject = mailout.ForwardSubject(m.Subject)
+		cm.subject.Set(mailout.ForwardSubject(m.Subject))
 		cm.quote = mailout.Quote{Forward: true,
 			Intro: locales.ComposeForwardIntro(addressToken(m.From), longDate(m.Date), m.Subject, addressList(m.Recipients.To))}
 		return cm
 	}
-	cm.subject = mailout.ReplySubject(m.Subject)
+	cm.subject.Set(mailout.ReplySubject(m.Subject))
 	cm.inReplyTo = m.MessageID
 	cm.refs = store.MessageIDs(m.References)
 	if m.MessageID != "" {
@@ -189,6 +222,7 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	}
 	cm.answers = m.ID
 	seen := maps.Clone(own)
+	var to, cc []string
 	add := func(list *[]string, as []store.Address) {
 		for _, a := range as {
 			if k := strings.ToLower(a.Addr); k != "" && !seen[k] {
@@ -201,41 +235,44 @@ func startFrom(acc config.Account, m store.Message, kind replyKind) *composer {
 	case mine:
 		// A reply to one's own message goes on to whom it went.
 		seen[cm.from] = false
-		add(&cm.to, m.Recipients.To)
+		add(&to, m.Recipients.To)
 	case len(m.Recipients.ReplyTo) > 0:
-		add(&cm.to, m.Recipients.ReplyTo)
+		add(&to, m.Recipients.ReplyTo)
 	default:
-		add(&cm.to, []store.Address{m.From})
+		add(&to, []store.Address{m.From})
 	}
 	if kind == replyAll {
 		seen[cm.from] = true
 		// Those it went to stay in To, as Gmail and Outlook keep them.
 		if !mine {
-			add(&cm.to, m.Recipients.To)
+			add(&to, m.Recipients.To)
 		}
-		add(&cm.cc, m.Recipients.Cc)
-		cm.showCc = len(cm.cc) > 0
+		add(&cc, m.Recipients.Cc)
+		cm.showCc.Set(len(cc) > 0)
 	}
+	cm.to.Set(to)
+	cm.cc.Set(cc)
 	cm.quote = mailout.Quote{Intro: locales.ComposeReplyIntro(longDate(m.Date), addressToken(m.From))}
 	return cm
 }
 
 // withBody gives a composer's quote the body of the message it quotes.
-func (cm *composer) withBody(b store.Body) {
+func (cm *composer) withBody(b store.Body, inline []mailout.Inline) {
 	cm.quote.HTML = b.HTML
 	cm.quote.Text = b.Text
 	if cm.quote.Text == "" {
 		cm.quote.Text = mailmime.HTMLText(b.HTML)
 	}
-	cm.quoting = false
+	cm.quote.Inline = inline
+	cm.quoting.Set(false)
 }
 
 // compose opens a window to write a new message from the account the list
 // shows, or that of the thread open.
 func (a *App) compose() {
-	account := a.list.account
-	if account == "" && len(a.reader.msgs) > 0 {
-		account = a.reader.msgs[0].Account
+	account := a.list.src.Peek().account
+	if msgs := a.reader.msgs.Peek(); account == "" && len(msgs) > 0 {
+		account = msgs[0].Account
 	}
 	if account == "" && len(a.accounts.List) > 0 {
 		account = a.accounts.List[0].ID
@@ -243,9 +280,9 @@ func (a *App) compose() {
 	if account == "" {
 		return
 	}
-	cm := newComposer(account)
+	cm := newComposer(account, richtext.NewText(""))
 	a.sign(cm)
-	cm.first.Focus()
+	cm.focus = focusFirst
 	a.openComposer(cm)
 }
 
@@ -253,33 +290,34 @@ func (a *App) compose() {
 // thread the reader shows, below it.
 func (a *App) reply(kind replyKind) {
 	r := &a.reader
-	i := len(r.msgs) - 1
-	for i >= 0 && a.isDraft(r.msgs[i]) {
+	msgs := r.msgs.Peek()
+	i := len(msgs) - 1
+	for i >= 0 && a.isDraft(msgs[i]) {
 		i--
 	}
 	if i < 0 {
 		return
 	}
-	m := r.msgs[i]
+	m := msgs[i]
 	acc, ok := a.account(m.Account)
 	if !ok {
 		return
 	}
-	if old := a.inline; old != nil && !old.empty() {
+	if old := a.inline.Peek(); old != nil && !old.empty() {
 		// What was being written keeps on in a window.
 		a.openComposer(old)
 	}
 	cm := startFrom(acc, m, kind)
 	a.sign(cm)
-	cm.thread = r.thread
-	cm.quoting = true
+	cm.thread = r.thread.Peek()
+	cm.quoting.Set(true)
 	if kind == forward {
-		cm.expanded = true
-		cm.first.Focus()
+		cm.expanded.Set(true)
+		cm.focus = focusFirst
 	} else {
-		cm.body.Focus()
+		cm.focus = focusBody
 	}
-	a.inline = cm
+	a.inline.Set(cm)
 	e := a.engine(m.Account)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -296,19 +334,18 @@ func (a *App) reply(kind replyKind) {
 		if err == nil && ok {
 			inline, imgErr = a.quotedImages(ctx, e, m, b.HTML)
 		}
-		a.update(func() {
+		a.post(func() {
 			if kind == forward && e != nil {
 				a.forwardAttachments(cm, e, m)
 			}
 			if err != nil || !ok {
-				cm.quoting = false
-				cm.err = locales.ComposeQuoteNotLoaded()
+				cm.quoting.Set(false)
+				cm.err.Set(locales.ComposeQuoteNotLoaded())
 				return
 			}
-			cm.withBody(b)
-			cm.quote.Inline = inline
+			cm.withBody(b, inline)
 			if imgErr != nil {
-				cm.err = locales.ComposeQuoteImagesNotLoaded(errorText(imgErr))
+				cm.err.Set(locales.ComposeQuoteImagesNotLoaded(errorText(imgErr)))
 			}
 		})
 	}()
@@ -326,18 +363,18 @@ func (a *App) withParts(m store.Message) store.Message {
 // forwardAttachments fetches the files of the message a forward carries.
 func (a *App) forwardAttachments(cm *composer, e backend.Engine, m store.Message) {
 	for _, p := range m.Structure.Attachments {
-		cm.fetching++
+		cm.fetching.Update(func(n int) int { return n + 1 })
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			data, err := e.FetchPart(ctx, m, p)
 			cancel()
-			a.update(func() {
-				cm.fetching--
+			a.post(func() {
+				cm.fetching.Update(func(n int) int { return n - 1 })
 				if err != nil {
-					cm.err = locales.ComposeAttachmentNotLoaded(p.Name, errorText(err))
+					cm.err.Set(locales.ComposeAttachmentNotLoaded(p.Name, errorText(err)))
 					return
 				}
-				cm.files = append(cm.files, attachment{p.Name, p.Type, data})
+				cm.files.Set(append(slices.Clone(cm.files.Peek()), attachment{p.Name, p.Type, data}))
 			})
 		}()
 	}
@@ -346,7 +383,7 @@ func (a *App) forwardAttachments(cm *composer, e backend.Engine, m store.Message
 // replyApart starts a reply or a forward in a window of its own.
 func (a *App) replyApart(kind replyKind) {
 	a.reply(kind)
-	if cm := a.inline; cm != nil && cm.thread == a.reader.thread {
+	if cm := a.inline.Peek(); cm != nil && cm.thread == a.reader.thread.Peek() {
 		a.openComposer(cm)
 	}
 }
@@ -360,13 +397,13 @@ type pendingReply struct {
 // replyTo starts a reply to, or a forward of, a thread of the list, which
 // opens in the reader first.
 func (a *App) replyTo(thread int64, kind replyKind) {
-	if a.reader.thread == thread && a.reader.loaded {
+	if a.reader.thread.Peek() == thread && a.reader.loaded.Peek() {
 		a.reply(kind)
 		return
 	}
-	if i := slices.Index(a.list.threads, thread); i >= 0 {
+	if slices.Contains(a.list.threads.Peek(), thread) {
 		a.replyNext = pendingReply{thread, kind}
-		a.list.choose(i)
+		a.list.choose(thread)
 	}
 }
 
@@ -397,41 +434,45 @@ func (a *App) quotedImages(ctx context.Context, e backend.Engine, m store.Messag
 
 // openComposer shows a composer in a window of its own.
 func (a *App) openComposer(cm *composer) {
-	if a.inline == cm {
-		a.inline = nil
+	if a.inline.Peek() == cm {
+		a.inline.Set(nil)
 	}
 	if cm.win != nil {
 		cm.win.Focus()
 		return
 	}
 	title := func() string {
-		if cm.subject == "" {
-			return locales.ComposeNewMessage()
+		if sub := cm.subject.Peek(); sub != "" {
+			return sub
 		}
-		return cm.subject
+		return locales.ComposeNewMessage()
 	}
 	cm.win = mygo.NewWindow(kitWindow(mygo.WindowOptions{
 		Title: title(), Width: 760, Height: 680, MinWidth: 480, MinHeight: 420,
-		Content: ui.View(func(c *ui.Context) {
-			kit.Apply(c)
-			ui.Column(c).Fill().Padding(kit.Top(c), kit.PageSide, kit.PageSide).Children(func() {
-				a.composerView(c, cm)
+		Content: ui.View(func() {
+			kit.Apply()
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), kit.TopPadding(kit.PageSide, kit.PageSide, kit.PageSide)).Children(func() {
+				a.composerView(cm)
 			})
 			// Escape keeps the draft and closes, as Gmail's; a menu or a
 			// dialog open takes it first.
-			if c.Shortcut(0, ui.KeyEscape) && cm.win != nil {
-				cm.win.Close()
-			}
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				if cm.win != nil {
+					cm.win.Close()
+				}
+			})
 		}),
 	}))
 	relabel := mygo.App.OnLocaleChanged(func(string) { cm.win.SetTitle(title()) })
 	cm.win.OnClosed(func() {
 		relabel()
 		cm.win = nil
-		a.composers = slices.DeleteFunc(a.composers, func(x *composer) bool { return x == cm })
+		a.post(func() {
+			a.composers.Set(slices.DeleteFunc(slices.Clone(a.composers.Peek()), func(x *composer) bool { return x == cm }))
+		})
 		a.keepDraft(cm)
 	})
-	a.composers = append(a.composers, cm)
+	a.composers.Set(append(slices.Clone(a.composers.Peek()), cm))
 	cm.win.Show()
 }
 
@@ -443,194 +484,221 @@ func (a *App) discard(cm *composer) {
 
 // closeComposer ends a composer, sent or given up.
 func (a *App) closeComposer(cm *composer) {
-	if a.inline == cm {
-		a.inline = nil
+	if a.inline.Peek() == cm {
+		a.inline.Set(nil)
 	}
 	if cm.win != nil {
 		cm.win.Close()
 	}
 }
 
-func (a *App) composerView(c *ui.Context, cm *composer) {
-	t := c.Theme()
+var (
+	composerInline = s.Of(s.Width(s.Fill), s.Gap(10), s.Padding(12), s.Radius(kit.PanelRadius), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	composerApart  = s.Of(s.Width(s.Fill), s.Gap(10), s.Grow(1))
+	editorInline   = s.Of(s.Width(s.Fill), s.Height(240))
+	editorApart    = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(160))
+)
+
+func (a *App) composerView(cm *composer) {
+	c := ui.Current()
 	inline := cm.win == nil
-	root := ui.Column(c.Key("composer")).FillWidth().Gap(10)
-	if !inline {
-		root.Grow(1)
-	} else {
-		root.Padding(12).Radius(kit.PanelRadius).Border(1, t.Border)
+	look, editorLook := composerApart, editorApart
+	if inline {
+		look, editorLook = composerInline, editorInline
 	}
-	root.OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm, time.Time{}) })
-	a.autosave(c, cm)
-	if files := root.DroppedFiles(); len(files) > 0 {
-		a.insertFiles(cm, files)
-	}
-	a.scheduleDialog(c, cm)
-	a.templateDialog(c, cm)
-	root.Children(func() {
-		type sender struct {
-			account string
-			config.Identity
-		}
-		var senders []sender
-		var labels []string
-		from := ""
-		for _, acc := range a.accounts.List {
-			for _, id := range acc.Identities() {
-				label := addressToken(store.Address{Name: id.Name, Addr: id.Email})
-				senders, labels = append(senders, sender{acc.ID, id}), append(labels, label)
-				if acc.ID == cm.account && (from == "" || strings.EqualFold(id.Email, cm.from)) {
-					from = label
+	a.autosave(cm)
+	a.lookUp(cm)
+	a.scheduleDialog(cm)
+	a.templateDialog(cm)
+	ui.Column().Key("composer").Style(look).
+		OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm, time.Time{}) }).
+		OnFileDrop(func(files []string) { a.insertFiles(cm, files) }).
+		Children(func() {
+			ui.DynamicOn(func() bool {
+				return inline && !cm.expanded.Get() && len(cm.to.Get())+len(cm.cc.Get())+len(cm.bcc.Get()) > 0 &&
+					badAddress(cm.to.Get(), cm.cc.Get(), cm.bcc.Get()) == ""
+			}, func(short bool) {
+				if short {
+					a.recipientLine(cm)
+				} else {
+					a.headerFields(cm)
 				}
+			})
+			// Ctrl+K opens the link popover of the toolbar, which shows for it.
+			ui.Show(func() bool { return !inline || cm.showFormat.Get() || cm.bar.linkOpen.Get() }, func() {
+				formatToolbar(cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
+			})
+			body := richtext.Editor(cm.doc, richtext.EditorOptions{
+				Label: locales.ComposeBody(), Placeholder: locales.ComposeBodyPlaceholder(),
+				OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
+				OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+					return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, c)
+				},
+				OnCommand: func(name string) bool { return name == "paste" && a.pasteInto(cm, c) },
+			}).Key("body").Style(editorLook).Ref(&cm.body)
+			if cm.focus == focusBody {
+				cm.focus = focusNone
+				body.AutoFocus()
+			}
+			a.quoteView(cm)
+			a.composerFiles(cm)
+			ui.Show(func() bool { return cm.err.Get() != "" }, func() {
+				ui.Text(cm.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+			})
+			a.composerButtons(cm, inline)
+		})
+}
+
+// headerFields are the sender, the address fields and the subject.
+func (a *App) headerFields(cm *composer) {
+	ui.Dynamic(func() { a.fromRow(cm) })
+	headerRow(locales.To(), func() {
+		a.addressField(cm, 0, locales.To(), cm.to).Style(s.Grow(1))
+		ui.Show(func() bool { return !cm.showCc.Get() }, func() {
+			textButton("show-cc", locales.Cc()).OnClick(func() { cm.showCc.Set(true) })
+		})
+		ui.Show(func() bool { return !cm.showBcc.Get() }, func() {
+			textButton("show-bcc", locales.Bcc()).OnClick(func() { cm.showBcc.Set(true) })
+		})
+	})
+	ui.Show(cm.showCc, func() {
+		headerRow(locales.Cc(), func() { a.addressField(cm, 1, locales.Cc(), cm.cc).Style(s.Grow(1)) })
+	})
+	ui.Show(cm.showBcc, func() {
+		headerRow(locales.Bcc(), func() { a.addressField(cm, 2, locales.Bcc(), cm.bcc).Style(s.Grow(1)) })
+	})
+	bad := func() string { return badAddress(cm.to.Get(), cm.cc.Get(), cm.bcc.Get()) }
+	ui.Show(func() bool { return bad() != "" }, func() {
+		ui.Text(bad).Style(s.TextColor(s.Palette.Danger), s.PaddingStart(56)).Selectable()
+	})
+	headerRow(locales.Subject(), func() {
+		ui.TextInput(cm.subject).Key("subject").Label(locales.Subject()).Style(s.Grow(1))
+	})
+}
+
+// fromRow chooses the address a composer sends from, when there is more
+// than one.
+func (a *App) fromRow(cm *composer) {
+	type sender struct {
+		account string
+		config.Identity
+	}
+	var senders []sender
+	var labels []string
+	from := ""
+	for _, acc := range a.shownAccounts.Get().List {
+		for _, id := range acc.Identities() {
+			label := addressToken(store.Address{Name: id.Name, Addr: id.Email})
+			senders, labels = append(senders, sender{acc.ID, id}), append(labels, label)
+			if acc.ID == cm.account && (from == "" || strings.EqualFold(id.Email, cm.from)) {
+				from = label
 			}
 		}
-		if inline && !cm.expanded && len(cm.to)+len(cm.cc)+len(cm.bcc) > 0 && badAddress(cm) == "" {
-			a.recipientLine(c, cm)
-		} else {
-			if len(senders) > 1 {
-				headerRow(c, locales.From(), func() {
-					kit.Select(c.Key("from"), &from, labels, func() {
-						s := senders[slices.Index(labels, from)]
-						changed := s.account != cm.account
-						cm.account, cm.from = s.account, strings.ToLower(s.Email)
-						if changed {
-							a.resign(cm)
-						}
-					}).Grow(1)
+	}
+	if len(senders) < 2 {
+		return
+	}
+	chosen := ui.NewSignal(from)
+	headerRow(locales.From(), func() {
+		kit.Select(chosen, labels, func() {
+			snd := senders[slices.Index(labels, chosen.Peek())]
+			changed := snd.account != cm.account
+			cm.account, cm.from = snd.account, strings.ToLower(snd.Email)
+			cm.touched.Update(func(n int) int { return n + 1 })
+			if changed {
+				a.resign(cm)
+			}
+		}).Style(s.Grow(1))
+	})
+}
+
+func (a *App) composerFiles(cm *composer) {
+	c := ui.Current()
+	radius := func() float32 { return c.Theme().Radius }
+	ui.Show(func() bool { return len(cm.files.Get()) > 0 || cm.fetching.Get() > 0 }, func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Dynamic(func() {
+				for i, f := range cm.files.Get() {
+					ui.Row().Key(fmt.Sprint("file", i)).Style(s.Gap(6), s.Align(s.Center), s.Padding(4, 6, 4, 10), s.Radius(radius), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+						ui.Icon(iconPaperclip).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+						ui.Text(f.name).Style(s.SingleLine(true), s.MaxWidth(220))
+						kit.Muted(size(uint32(len(f.data))))
+						kit.IconButton("remove", iconClose, locales.ComposeRemoveFile(f.name), "").OnClick(func() {
+							cm.files.Set(slices.Delete(slices.Clone(cm.files.Peek()), i, i+1))
+						})
+					})
+				}
+			})
+			ui.Show(func() bool { return cm.fetching.Get() > 0 }, func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Spinner()
+					kit.Muted(locales.ComposeLoadingAttachments())
 				})
-			}
-			headerRow(c, locales.To(), func() {
-				a.addressField(c, cm, 0, locales.To(), &cm.to).Grow(1)
-				if !cm.showCc && textButton(c, "show-cc", locales.Cc()).Clicked() {
-					cm.showCc = true
-				}
-				if !cm.showBcc && textButton(c, "show-bcc", locales.Bcc()).Clicked() {
-					cm.showBcc = true
-				}
 			})
-			if cm.showCc {
-				headerRow(c, locales.Cc(), func() { a.addressField(c, cm, 1, locales.Cc(), &cm.cc).Grow(1) })
-			}
-			if cm.showBcc {
-				headerRow(c, locales.Bcc(), func() { a.addressField(c, cm, 2, locales.Bcc(), &cm.bcc).Grow(1) })
-			}
-			if bad := badAddress(cm); bad != "" {
-				ui.Text(c, bad).TextColor(t.Danger).Selectable().PaddingStart(56)
-			}
-			headerRow(c, locales.Subject(), func() { ui.TextInput(c.Key("subject"), &cm.subject).Label(locales.Subject()).Grow(1) })
-		}
-		// Ctrl+K opens the link popover of the toolbar, which shows for it.
-		if !inline || cm.showFormat || cm.bar.linkOpen {
-			formatToolbar(c, cm.doc, &cm.bar, &cm.body, func() { a.pickImages(cm) })
-		}
-		svc := c.Services()
-		body := richtext.Editor(c.Key("body"), cm.doc, richtext.EditorOptions{
-			Label: locales.ComposeBody(), Placeholder: locales.ComposeBodyPlaceholder(),
-			OnLinkCommand: func() { cm.bar.openLink(cm.doc) },
-			OnKey: func(key ui.Key, mods ui.Modifiers) bool {
-				return key == ui.KeyV && mods == ui.Cmd && a.pasteInto(cm, svc)
-			},
-			OnCommand: func(name string) bool { return name == "paste" && a.pasteInto(cm, svc) },
-		}).FillWidth()
-		if inline {
-			body.Height(240)
-		} else {
-			body.Grow(1).MinHeight(160)
-		}
-		body.Bind(&cm.body)
-		a.quoteView(c, cm)
-		if len(cm.files) > 0 || cm.fetching > 0 {
-			ui.Row(c).Wrap().Gap(8).Children(func() {
-				for i, f := range cm.files {
-					ui.Row(c.Key(fmt.Sprint("file", i))).Gap(6).AlignItems(ui.Center).Padding(4, 6, 4, 10).Radius(t.Radius).Border(1, t.Border).Children(func() {
-						ui.Icon(c, iconPaperclip).Size(14, 14).TextColor(t.TextMuted)
-						ui.Text(c, f.name).SingleLine().MaxWidth(220)
-						kit.Muted(c, size(uint32(len(f.data))))
-						if kit.IconButton(c, "remove", iconClose, locales.ComposeRemoveFile(f.name), "").Clicked() {
-							cm.files = slices.Delete(slices.Clone(cm.files), i, i+1)
-						}
-					})
-				}
-				if cm.fetching > 0 {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c)
-						kit.Muted(c, locales.ComposeLoadingAttachments())
-					})
-				}
-			})
-		}
-		if cm.err != "" {
-			ui.Text(c, cm.err).TextColor(t.Danger).Selectable()
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			busy := cm.quoting || cm.fetching > 0 || cm.queuing
-			send := ui.PrimarySplitButton(c.Key("send"), locales.ComposeSend())
-			send.Button.Disabled(busy).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter))
-			send.Arrow.Label(locales.ComposeScheduleSend()).Disabled(busy).Menu(func(m *ui.Menu) {
-				now := time.Now()
-				for _, t := range laterTimes(now) {
-					if m.Item(scheduleText(t, now)).Chosen() {
-						a.send(cm, t)
-					}
-				}
-				m.Separator()
-				if m.Item(locales.PickDateTime()).Chosen() {
-					cm.when = laterTimes(now)[0]
-					cm.scheduling = true
-				}
-			})
-			if send.Button.Clicked() {
-				a.send(cm, time.Time{})
-			}
-			if kit.IconButton(c, "attach", iconPaperclip, locales.ComposeAttachFiles(), locales.ComposeAttachFiles()).Clicked() {
-				a.pickFiles(cm)
-			}
-			if inline && kit.IconButton(c, "format", iconFormat, locales.ComposeFormatting(), "").Clicked() {
-				cm.showFormat = !cm.showFormat
-			}
-			a.templateButton(c, cm)
-			ui.Spacer(c)
-			if inline && kit.IconButton(c, "pop-out", iconPopOut, locales.ComposePopOut(), locales.ComposePopOut()).Clicked() {
-				a.openComposer(cm)
-			}
-			if kit.IconButton(c, "discard", iconTrash, locales.ComposeDiscard(), locales.ComposeDiscardDraft()).Clicked() {
-				a.discard(cm)
-			}
 		})
 	})
 }
 
-// scheduleDialog chooses the day and the time to send a message at.
-func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
-	if !cm.scheduling {
-		return
-	}
-	t := c.Theme()
-	ui.Modal(c, &cm.scheduling, func() {
-		ui.Column(c).Width(360).Gap(16).Children(func() {
-			ui.Text(c, locales.ComposeScheduleSend()).FontSize(20).FontWeight(600)
-			ui.Row(c).Gap(12).Children(func() {
-				ui.Field(c, locales.Date(), func() { ui.DateInput(c.Key("day"), &cm.when).Label(locales.Date()) }).Grow(1)
-				ui.Field(c, locales.Time(), func() { ui.TimeInput(c.Key("time"), &cm.when).Label(locales.Time()) })
+func (a *App) composerButtons(cm *composer, inline bool) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		busy := func() bool { return cm.quoting.Get() || cm.fetching.Get() > 0 || cm.queuing.Get() }
+		send := ui.PrimarySplitButton(locales.ComposeSend())
+		send.Button.Key("send").Disabled(busy).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter)).OnClick(func() { a.send(cm, time.Time{}) })
+		send.Arrow.Label(locales.ComposeScheduleSend()).Disabled(busy).Menu(func(m *ui.Menu) {
+			now := time.Now()
+			for _, t := range laterTimes(now) {
+				m.Item(scheduleText(t, now)).OnClick(func() {
+					a.send(cm, t)
+				})
+			}
+			m.Separator()
+			m.Item(locales.PickDateTime()).OnClick(func() {
+				cm.when.Set(laterTimes(now)[0])
+				cm.scheduling.Set(true)
 			})
-			past := !cm.when.After(time.Now())
-			if past {
-				ui.Text(c, locales.ComposeTimePassed()).TextColor(t.Danger)
-			} else {
+		})
+		kit.IconButton("attach", iconPaperclip, locales.ComposeAttachFiles(), locales.ComposeAttachFiles()).OnClick(func() { a.pickFiles(cm) })
+		if inline {
+			kit.IconButton("format", iconFormat, locales.ComposeFormatting(), "").OnClick(func() { cm.showFormat.Set(!cm.showFormat.Peek()) })
+		}
+		a.templateButton(cm)
+		ui.Spacer()
+		if inline {
+			kit.IconButton("pop-out", iconPopOut, locales.ComposePopOut(), locales.ComposePopOut()).OnClick(func() { a.openComposer(cm) })
+		}
+		kit.IconButton("discard", iconTrash, locales.ComposeDiscard(), locales.ComposeDiscardDraft()).OnClick(func() { a.discard(cm) })
+	})
+}
+
+// scheduleDialog chooses the day and the time to send a message at.
+func (a *App) scheduleDialog(cm *composer) {
+	ui.Dialog(cm.scheduling, func(panel ui.Element) {
+		ui.Column().Style(s.Width(360), s.Gap(16)).Children(func() {
+			ui.Text(locales.ComposeScheduleSend()).Style(s.FontSize(20), s.FontWeight(600))
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				ui.Field(locales.Date(), func() {
+					ui.DateInput(cm.when).Key("day").Label(locales.Date())
+				}).Style(s.Grow(1))
+				ui.Field(locales.Time(), func() {
+					ui.TimeInput(cm.when).Key("time").Label(locales.Time())
+				})
+			})
+			past := func() bool { return !cm.when.Get().After(time.Now()) }
+			ui.Show(past, func() {
+				ui.Text(locales.ComposeTimePassed()).Style(s.TextColor(s.Palette.Danger))
+			}, func() {
 				note := locales.ComposeScheduleNoteTray()
 				if runtime.GOOS == "darwin" {
 					note = locales.ComposeScheduleNoteMenuBar()
 				}
-				kit.Muted(c, note)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if kit.Button(c, locales.Cancel()).Clicked() {
-					cm.scheduling = false
-				}
-				if ui.PrimaryButton(c, locales.ComposeScheduleSend()).Disabled(past).Clicked() {
-					cm.scheduling = false
-					a.send(cm, cm.when)
-				}
+				kit.Muted(note)
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				kit.Button(locales.Cancel()).OnClick(func() { cm.scheduling.Set(false) })
+				ui.PrimaryButton(locales.ComposeScheduleSend()).Disabled(past).OnClick(func() {
+					cm.scheduling.Set(false)
+					a.send(cm, cm.when.Peek())
+				})
 			})
 		})
 	})
@@ -638,21 +706,19 @@ func (a *App) scheduleDialog(c *ui.Context, cm *composer) {
 
 // recipientLine says on one line whom a reply below its thread goes to;
 // a click shows its fields, the subject's too.
-func (a *App) recipientLine(c *ui.Context, cm *composer) {
-	t := c.Theme()
-	line := ui.Row(c.Key("recipients")).Gap(8).AlignItems(ui.Center).MinHeight(34).Padding(0, 8).Radius(t.Radius).
-		Cursor(ui.CursorPointer).Focusable().Label(locales.ComposeRecipientsAndSubject())
-	if line.Hovered() {
-		line.Background(t.SurfaceHover)
+func (a *App) recipientLine(cm *composer) {
+	c := ui.Current()
+	open := func() {
+		cm.focus = focusFirst
+		cm.expanded.Set(true)
 	}
-	line.Children(func() {
-		kit.Muted(c, locales.ComposeSendTo()).Shrink(0)
-		ui.Text(c, recipientSummary(slices.Concat(cm.to, cm.cc, cm.bcc))).SingleLine().MinWidth(0)
-	})
-	if line.Clicked() || line.Shortcut(0, ui.KeyEnter) {
-		cm.expanded = true
-		cm.first.Focus()
-	}
+	ui.Row().Key("recipients").Style(s.Gap(8), s.Align(s.Center), s.MinHeight(34), s.Padding(0, 8), s.Radius(func() float32 { return c.Theme().Radius }),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+		Focusable().Label(locales.ComposeRecipientsAndSubject()).OnClick(open).OnShortcut(0, ui.KeyEnter, open).
+		Children(func() {
+			kit.Muted(locales.ComposeSendTo()).Style(s.NoShrink(true))
+			ui.Text(func() string { return recipientSummary(slices.Concat(cm.to.Get(), cm.cc.Get(), cm.bcc.Get())) }).Style(s.SingleLine(true), s.MinWidth(0))
+		})
 }
 
 // recipientSummary names the first few of a message's recipients, and
@@ -677,103 +743,119 @@ func recipientSummary(tokens []string) string {
 
 // headerRow is a row of the composer's header: label in a column of its
 // own before the field, as mail clients set To, Cc and Subject.
-func headerRow(c *ui.Context, label string, field func()) {
-	ui.Row(c.Key("row-" + label)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Width(48).Height(34).AlignItems(ui.Center).Children(func() { kit.Muted(c, label) })
+func headerRow(label string, field func()) {
+	ui.Row().Key("row-"+label).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+		ui.Row().Style(s.Width(48), s.Height(34), s.Align(s.Center)).Children(func() { kit.Muted(label) })
 		field()
 	})
 }
 
-// textButton is a button of muted text with no face until the pointer is
-// over it, for actions beside a field.
-func textButton(c *ui.Context, key, label string) ui.Element {
-	t := c.Theme()
-	b := kit.Button(c.Key(key), label).Padding(7, 8).Background(ui.Transparent).Border(1, ui.Transparent).TextColor(t.TextMuted)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover).TextColor(t.Text)
-	}
-	return b
-}
-
 // addressField is a field of addresses, which suggests those the account
 // knows as they are typed.
-func (a *App) addressField(c *ui.Context, cm *composer, i int, label string, list *[]string) ui.Element {
-	suggestions := cm.found
-	if cm.active != i {
-		suggestions = nil
+func (a *App) addressField(cm *composer, i int, label string, list *ui.Signal[[]string]) ui.Element {
+	suggestions := func() []string {
+		if cm.active.Get() != i {
+			return nil
+		}
+		return cm.found.Get()
 	}
-	handle := &cm.fields[i]
+	f := ui.TokenField(list, suggestions).Query(cm.queries[i]).Label(label)
+	if i == 0 && cm.focus == focusFirst {
+		cm.focus = focusNone
+		f.AutoFocus()
+	}
+	cm.tokens[i] = len(list.Peek())
+	el := f.Key(fmt.Sprint("addr", i))
 	if i == 0 {
-		handle = &cm.first
+		el.Ref(&cm.first)
 	}
-	f := ui.TokenField(c.Key(fmt.Sprint("addr", i)), list, suggestions).Label(label).Query(&cm.queries[i]).Bind(handle)
-	if f.Changed() {
-		cm.active, cm.typedAt = i, time.Now()
+	return el.OnChange(func() {
+		cm.active.Set(i)
 		// Enter takes the first suggestion for what was typed, as Gmail's.
-		if n := len(*list); n > cm.tokens[i] {
-			if last := (*list)[n-1]; cm.foundFor == last && len(cm.found) > 0 {
+		got := list.Peek()
+		if n := len(got); n > cm.tokens[i] {
+			if last, found := got[n-1], cm.found.Peek(); cm.foundFor == last && len(found) > 0 {
 				if _, err := parseToken(last); err != nil {
-					(*list)[n-1] = cm.found[0]
-					*list = slices.Compact(*list)
+					got = slices.Clone(got)
+					got[n-1] = found[0]
+					list.Set(slices.Compact(got))
 				}
 			}
 		}
-	}
-	cm.tokens[i] = len(*list)
-	// Leaving the field takes what was typed, as Tab does in Gmail.
-	focused := handle.FocusWithin(c)
-	if cm.focused[i] && !focused {
+		cm.tokens[i] = len(list.Peek())
+	}).OnFocusLeave(func() {
+		// Leaving the field takes what was typed, as Tab does in Gmail.
 		cm.takeTyped(i, list)
-	}
-	cm.focused[i] = focused
-	f.Invalid(slices.ContainsFunc(*list, func(s string) bool { _, err := parseToken(s); return err != nil }))
-	q := cm.queries[cm.active]
-	if i == 2 || (i == 0 && !cm.showBcc && !cm.showCc) || (i == 1 && !cm.showBcc) {
-		// The last field asks once for all of them.
-		a.lookUp(c, cm, q)
-	}
-	return f
+	}).Invalid(func() bool {
+		return slices.ContainsFunc(list.Get(), func(t string) bool { _, err := parseToken(t); return err != nil })
+	})
 }
 
 // takeTyped makes what field i typed an address: the first suggestion
 // for it, or itself when it is one.
-func (cm *composer) takeTyped(i int, list *[]string) {
-	q := strings.TrimSpace(cm.queries[i])
+func (cm *composer) takeTyped(i int, list *ui.Signal[[]string]) {
+	q := strings.TrimSpace(cm.queries[i].Peek())
+	found := cm.found.Peek()
 	switch {
 	case q == "":
 		return
-	case cm.foundFor == q && len(cm.found) > 0:
-		q = cm.found[0]
+	case cm.foundFor == q && len(found) > 0:
+		q = found[0]
 	default:
 		if _, err := parseToken(q); err != nil {
 			return
 		}
 	}
-	if !slices.Contains(*list, q) {
-		*list = append(*list, q)
+	if !slices.Contains(list.Peek(), q) {
+		list.Set(append(slices.Clone(list.Peek()), q))
 	}
-	cm.queries[i] = ""
-	cm.tokens[i] = len(*list)
+	cm.queries[i].Set("")
+	cm.tokens[i] = len(list.Peek())
 }
 
-// badAddress says the first of a composer's addresses that is not one.
-func badAddress(cm *composer) string {
-	for _, s := range slices.Concat(cm.to, cm.cc, cm.bcc) {
-		if _, err := parseToken(s); err != nil {
-			return err.Error()
+// badAddress says the first of the addresses that is not one.
+func badAddress(lists ...[]string) string {
+	for _, list := range lists {
+		for _, t := range list {
+			if _, err := parseToken(t); err != nil {
+				return err.Error()
+			}
 		}
 	}
 	return ""
 }
 
-// lookUp finds the addresses of what is typed, once typing pauses.
-func (a *App) lookUp(c *ui.Context, cm *composer, q string) {
+// lookUp finds the addresses of what the field typed in last types, once
+// typing pauses.
+func (a *App) lookUp(cm *composer) {
+	c := ui.Current()
 	const pause = 150 * time.Millisecond
-	if q == cm.asked {
-		return
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	for i, q := range cm.queries {
+		ui.Watch(q.Get, func(v, prev string) {
+			if v != prev && v != "" {
+				cm.active.Set(i)
+			}
+		})
 	}
-	if wait := pause - time.Since(cm.typedAt); wait > 0 {
-		c.After(wait)
+	ui.Watch(func() string { return cm.queries[cm.active.Get()].Get() }, func(q, _ string) {
+		if cancel != nil {
+			cancel()
+		}
+		cancel = c.After(pause, func() {
+			cancel = nil
+			a.findContacts(cm, q)
+		})
+	})
+}
+
+func (a *App) findContacts(cm *composer, q string) {
+	if q == cm.asked {
 		return
 	}
 	cm.asked = q
@@ -787,52 +869,49 @@ func (a *App) lookUp(c *ui.Context, cm *composer, q string) {
 		if err != nil {
 			log.Printf("contacts: %v", err)
 		}
-		a.update(func() {
+		a.post(func() {
 			if cm.asked != q {
 				return
 			}
 			cm.foundFor = q
-			cm.found = cm.found[:0]
+			var list []string
 			for _, f := range found {
-				cm.found = append(cm.found, addressToken(store.Address{Name: f.Name, Addr: f.Addr}))
+				list = append(list, addressToken(store.Address{Name: f.Name, Addr: f.Addr}))
 			}
-			if cm.win != nil {
-				cm.win.Invalidate()
-			}
+			cm.found.Set(list)
 		})
 	}()
 }
 
 // quoteView shows, folded, the message a reply quotes or a forward
 // carries, which goes below what the user wrote as it was.
-func (a *App) quoteView(c *ui.Context, cm *composer) {
+func (a *App) quoteView(cm *composer) {
 	if cm.quote.Intro == "" {
 		return
 	}
-	t := c.Theme()
-	if cm.quoting {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c)
-			kit.Muted(c, locales.ComposeLoadingOriginal())
+	ui.Show(cm.quoting, func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Spinner()
+			kit.Muted(locales.ComposeLoadingOriginal())
 		})
-		return
-	}
-	label := locales.ComposeShowOriginal()
-	if cm.quote.Forward {
-		label = locales.ComposeShowForwarded()
-	}
-	if cm.showQuote {
-		label = locales.ComposeHideOriginal()
-	}
-	if kit.Button(c.Key("quote"), label).AlignSelf(ui.Start).Clicked() {
-		cm.showQuote = !cm.showQuote
-	}
-	if cm.showQuote {
-		ui.Column(c).BorderWidth(0, 0, 0, 2).BorderColor(t.Border).PaddingStart(12).TextColor(t.TextMuted).Gap(6).Children(func() {
-			ui.Text(c, cm.quote.Intro)
-			ui.Text(c, strings.TrimSpace(cm.quote.Text)).MaxLines(40)
+	}, func() {
+		label := func() string {
+			switch {
+			case cm.showQuote.Get():
+				return locales.ComposeHideOriginal()
+			case cm.quote.Forward:
+				return locales.ComposeShowForwarded()
+			}
+			return locales.ComposeShowOriginal()
+		}
+		kit.Button(label).Key("quote").Style(s.AlignSelf(s.Start)).OnClick(func() { cm.showQuote.Set(!cm.showQuote.Peek()) })
+		ui.Show(cm.showQuote, func() {
+			ui.Column().Style(s.BorderColor(s.Palette.Border), s.PaddingStart(12), s.TextColor(s.Palette.TextMuted), s.Gap(6), s.BorderWidth(0, 0, 0, 2)).Children(func() {
+				ui.Text(cm.quote.Intro)
+				ui.Text(strings.TrimSpace(cm.quote.Text)).Style(s.MaxLines(40))
+			})
 		})
-	}
+	})
 }
 
 // pickFiles asks for files to attach.
@@ -846,7 +925,7 @@ func (a *App) pickFiles(cm *composer) {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.update(func() { a.attachFiles(cm, paths) })
+		a.post(func() { a.attachFiles(cm, paths) })
 	}()
 }
 
@@ -854,7 +933,7 @@ func (a *App) pickFiles(cm *composer) {
 // large to send.
 func (a *App) attachFiles(cm *composer, paths []string) {
 	total := cm.size()
-	cm.fetching++
+	cm.fetching.Update(func(n int) int { return n + 1 })
 	go func() {
 		var add []attachment
 		var errs []error
@@ -877,14 +956,13 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 			total += len(data)
 			add = append(add, attachment{filepath.Base(p), mailout.TypeOf(p), data})
 		}
-		a.update(func() {
-			cm.fetching--
-			cm.files = append(cm.files, add...)
-			if err := errors.Join(errs...); err != nil {
-				cm.err = err.Error()
+		a.post(func() {
+			cm.fetching.Update(func(n int) int { return n - 1 })
+			if len(add) > 0 {
+				cm.files.Set(append(slices.Clone(cm.files.Peek()), add...))
 			}
-			if cm.win != nil {
-				cm.win.Invalidate()
+			if err := errors.Join(errs...); err != nil {
+				cm.err.Set(err.Error())
 			}
 		})
 	}()
@@ -895,27 +973,27 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 // and its draft leaves the server; the draft stays on disk until the
 // message is sent, to open again if the user takes it back.
 func (a *App) send(cm *composer, at time.Time) {
-	if cm.quoting || cm.fetching > 0 || cm.queuing {
+	if cm.quoting.Peek() || cm.fetching.Peek() > 0 || cm.queuing.Peek() {
 		return
 	}
 	acc, ok := a.account(cm.account)
 	if !ok {
-		cm.err = locales.ComposeAccountRemoved()
+		cm.err.Set(locales.ComposeAccountRemoved())
 		return
 	}
 	// An address typed and not yet made a chip goes too, as Gmail sends it;
 	// what is not an address stops the send.
-	for i, list := range []*[]string{&cm.to, &cm.cc, &cm.bcc} {
-		q := strings.TrimSpace(cm.queries[i])
+	for i, list := range []*ui.Signal[[]string]{cm.to, cm.cc, cm.bcc} {
+		q := strings.TrimSpace(cm.queries[i].Peek())
 		if q == "" {
 			continue
 		}
 		if _, err := parseToken(q); err != nil {
-			cm.err = err.Error()
+			cm.err.Set(err.Error())
 			return
 		}
-		*list = append(*list, q)
-		cm.queries[i] = ""
+		list.Set(append(slices.Clone(list.Peek()), q))
+		cm.queries[i].Set("")
 	}
 	id := acc.Identity(cm.from)
 	m, err := a.messageOf(cm, id.Name, id.Email)
@@ -923,7 +1001,7 @@ func (a *App) send(cm *composer, at time.Time) {
 		err = errors.New(locales.ComposeNoRecipients())
 	}
 	if err != nil {
-		cm.err = err.Error()
+		cm.err.Set(err.Error())
 		return
 	}
 	scheduled := !at.IsZero()
@@ -932,7 +1010,8 @@ func (a *App) send(cm *composer, at time.Time) {
 	}
 	item := mailout.Item{Account: acc.ID, From: id.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
 		Due: at, MessageID: cm.messageID}
-	cm.queuing, cm.err = true, ""
+	cm.queuing.Set(true)
+	cm.err.Set("")
 	queued := a.sent(cm, at, scheduled)
 	saved := make(chan struct{})
 	a.saveLocal(cm, false, saved)
@@ -946,10 +1025,10 @@ func (a *App) send(cm *composer, at time.Time) {
 // failed to get there.
 func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item, error) {
 	return func(it mailout.Item, err error) {
-		cm.queuing = false
+		cm.queuing.Set(false)
 		if err != nil {
-			cm.err = locales.ComposeCouldNotQueue(err.Error())
-			if cm.win == nil && a.inline != cm {
+			cm.err.Set(locales.ComposeCouldNotQueue(err.Error()))
+			if cm.win == nil && a.inline.Peek() != cm {
 				a.fail(func() string { return locales.ComposeCouldNotQueue(err.Error()) })
 			}
 			return
@@ -962,15 +1041,15 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		if scheduled {
 			timeout = 8 * time.Second
 		} else {
-			a.undoing[it.ID] = true
+			a.undoing.Add(it.ID)
 		}
-		a.toasts = append(a.toasts, func() ui.Toast {
+		a.toast(func() ui.Toast {
 			title := locales.ComposeSent()
 			if scheduled {
 				title = locales.ComposeScheduled(scheduleText(at, now))
 			}
 			return ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: locales.Undo(),
-				OnAction: func() { a.unsend(it.ID) }, OnClose: func() { delete(a.undoing, it.ID) }}
+				OnAction: func() { a.unsend(it.ID) }, OnClose: func() { a.undoing.Delete(it.ID) }}
 		})
 	}
 }
@@ -988,7 +1067,7 @@ func (a *App) queue(item mailout.Item, m mailout.Message, done func(mailout.Item
 		if err == nil {
 			item, err = a.outbox.Add(item, raw, kept)
 		}
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				log.Printf("send: %v", err)
 			} else {

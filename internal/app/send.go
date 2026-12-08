@@ -81,7 +81,7 @@ func (a *App) runSender(ctx context.Context) {
 				delete(tries, it.ID)
 			}
 		}
-		a.update(a.loadOutbox)
+		a.post(a.loadOutbox)
 		select {
 		case <-ctx.Done():
 			return
@@ -106,7 +106,7 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 	fail := func(err error, stuck bool) error {
 		// The toast said Message sent, so the first failure to send says so.
 		if !it.Sent && it.Err == "" {
-			a.update(func() { a.sendFailed(it, err, stuck) })
+			a.post(func() { a.sendFailed(it, err, stuck) })
 		}
 		it.Err, it.Stuck = errorText(err), stuck
 		if err := a.outbox.Save(it); err != nil {
@@ -180,13 +180,13 @@ func (a *App) undoSend() time.Duration {
 // sendFailed tells that a message did not go: in a toast that stays, and
 // in a notification when the window is not in front.
 func (a *App) sendFailed(it mailout.Item, err error, stuck bool) {
-	a.toasts = append(a.toasts, func() ui.Toast {
+	a.toast(func() ui.Toast {
 		why := errorText(err)
 		if !stuck {
 			why = locales.SendWillRetry(why)
 		}
 		return ui.Toast{ID: "failed/" + it.ID, Title: locales.SendFailed(), Description: why, Type: "error",
-			Timeout: -1, Action: locales.SendView(), OnAction: func() { a.nav = navOutbox }}
+			Timeout: -1, Action: locales.SendView(), OnAction: func() { a.nav.Set(navOutbox) }}
 	})
 	if a.win == nil || !a.win.IsFocused() {
 		title := it.Subject
@@ -209,7 +209,7 @@ func (a *App) unsend(id string) {
 		if ok && err == nil && cm == nil && it.MessageID != "" {
 			cm, err = a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
 		}
-		a.update(func() {
+		a.post(func() {
 			delete(a.unsent, id)
 			a.loadOutbox()
 			switch {
@@ -222,10 +222,10 @@ func (a *App) unsend(id string) {
 				cm.seen = cm.state()
 				// Sending deleted the server's copy.
 				cm.localDirty, cm.serverDirty = true, true
-				cm.body.Focus()
+				cm.focus = focusBody
 				// A reply goes back below its thread, while it shows.
-				if cm.thread != 0 && cm.thread == a.reader.thread && a.inline == nil {
-					a.inline = cm
+				if cm.thread != 0 && cm.thread == a.reader.thread.Peek() && a.inline.Peek() == nil {
+					a.inline.Set(cm)
 				} else {
 					a.openComposer(cm)
 				}
@@ -242,8 +242,8 @@ func (a *App) loadOutbox() {
 		if err != nil {
 			log.Printf("outbox: %v", err)
 		}
-		a.update(func() {
-			a.outgoing = items
+		a.post(func() {
+			a.outgoing.Set(items)
 			for id := range a.unsent {
 				if !slices.ContainsFunc(items, func(it mailout.Item) bool { return it.ID == id }) {
 					delete(a.unsent, id)

@@ -15,6 +15,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
@@ -26,17 +27,30 @@ import (
 // formatBar is the state of a toolbar over a rich text editor: the link
 // its popover is writing.
 type formatBar struct {
-	linkOpen          bool
-	linkURL, linkText string
-	withText          bool // nothing was selected, so the link brings its text
+	linkOpen          *ui.Signal[bool]
+	linkURL, linkText *ui.Signal[string]
+	withText          *ui.Signal[bool] // nothing was selected, so the link brings its text
+}
+
+func newFormatBar() formatBar {
+	return formatBar{linkOpen: ui.NewSignal(false), linkURL: ui.NewSignal(""), linkText: ui.NewSignal(""), withText: ui.NewSignal(false)}
+}
+
+// ready makes the signals of a bar its owner left zero.
+func (fb *formatBar) ready() {
+	if fb.linkOpen == nil {
+		*fb = newFormatBar()
+	}
 }
 
 func (fb *formatBar) openLink(doc *richtext.Document) {
+	fb.ready()
 	f := doc.Formatting()
 	a, z := doc.Selection()
-	fb.linkURL, fb.linkText = f.Link, ""
-	fb.withText = a == z && f.Link == ""
-	fb.linkOpen = true
+	fb.linkURL.Set(f.Link)
+	fb.linkText.Set("")
+	fb.withText.Set(a == z && f.Link == "")
+	fb.linkOpen.Set(true)
 }
 
 // headingNames are the paragraph styles, by heading level.
@@ -44,49 +58,50 @@ func headingNames() []string {
 	return []string{locales.EditorStyleBody(), locales.EditorStyleTitle(), locales.EditorStyleHeading(), locales.EditorStyleSubheading()}
 }
 
+var formatDivider = s.Of(s.Width(1), s.Height(18), s.Background(s.Palette.Border), s.Margin(0, 4))
+
 // formatToolbar formats the selection of doc and shows its formats. The
 // editor is focused again after the link popover; insertImage, when not
 // nil, adds a button for pictures.
-func formatToolbar(c *ui.Context, doc *richtext.Document, fb *formatBar, editor *ui.Handle, insertImage func()) {
-	t := c.Theme()
-	f := doc.Formatting()
-	button := func(key string, icon *ui.SVG, label, keys string, on bool, run func()) ui.Element {
+func formatToolbar(doc *richtext.Document, fb *formatBar, editor *ui.Element, insertImage func()) {
+	fb.ready()
+	button := func(key string, icon *ui.SVG, label, keys string, on func() bool, run func()) ui.Element {
 		tip := label
 		if keys != "" {
 			tip += " (" + keys + ")"
 		}
-		b := kit.IconButton(c, key, icon, label, tip).KeepFocus().Padding(5)
-		if on {
-			b.Background(t.Accent.Alpha(0.18))
-		}
-		if b.Clicked() {
-			run()
-		}
-		return b
+		return kit.IconButton(key, icon, label, tip).KeepFocus().Style(s.Padding(5), s.When(on, s.Background(s.Palette.Accent.Alpha(0.18)), s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))))).OnClick(run)
 	}
-	divider := func() { ui.Box(c).Width(1).Height(18).Background(t.Border).Margin(0, 4) }
-	ui.Row(c.Key("format")).Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
+	is := func(test func(f richtext.Formatting) bool) func() bool {
+		return func() bool { return test(doc.Formatting()) }
+	}
+	never := func() bool { return false }
+	ui.Row().Key("format").Style(s.Gap(2), s.Wrap(true), s.Align(s.Center)).Children(func() {
 		names := headingNames()
-		style := names[min(f.Paragraph.Heading, len(names)-1)]
-		if f.ParagraphsMixed {
-			style = ""
-		}
-		kit.Select(c.Key("heading"), &style, names, func() { doc.SetHeading(slices.Index(names, style)) }).KeepFocus().Width(96).Label(locales.EditorParagraphStyle())
-		divider()
-		button("bold", iconBold, locales.EditorBold(), ui.ShortcutText(ui.Cmd, ui.KeyB), f.Bold == richtext.FormatOn, doc.ToggleBold)
-		button("italic", iconItalic, locales.EditorItalic(), ui.ShortcutText(ui.Cmd, ui.KeyI), f.Italic == richtext.FormatOn, doc.ToggleItalic)
-		button("underline", iconUnderline, locales.EditorUnderline(), ui.ShortcutText(ui.Cmd, ui.KeyU), f.Underline == richtext.FormatOn, doc.ToggleUnderline)
-		button("strike", iconStrike, locales.EditorStrikethrough(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyX), f.Strikethrough == richtext.FormatOn, doc.ToggleStrikethrough)
-		link := button("link", iconLink, locales.EditorLink(), ui.ShortcutText(ui.Cmd, ui.KeyK), f.Link != "", func() { fb.openLink(doc) })
-		kit.Popover(c, link, &fb.linkOpen, func() { fb.linkPopover(c, doc, f.Link, editor) })
-		divider()
-		button("bullets", iconBullets, locales.EditorBulletedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key8), f.Paragraph.List == richtext.Bullets, func() { doc.ToggleList(richtext.Bullets) })
-		button("numbers", iconNumbers, locales.EditorNumberedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key7), f.Paragraph.List == richtext.Numbers, func() { doc.ToggleList(richtext.Numbers) })
-		button("quote-block", iconQuote, locales.EditorQuote(), "", f.Paragraph.Quote, doc.ToggleQuote)
-		divider()
-		button("clear", iconClearFormat, locales.EditorRemoveFormatting(), "", false, func() { clearFormat(doc) })
+		heading := ui.NewSignal("")
+		ui.Watch(func() string {
+			f := doc.Formatting()
+			if f.ParagraphsMixed {
+				return ""
+			}
+			return names[min(f.Paragraph.Heading, len(names)-1)]
+		}, func(v, _ string) { heading.Set(v) })
+		kit.Select(heading, names, func() { doc.SetHeading(slices.Index(names, heading.Peek())) }).KeepFocus().Style(s.Width(96)).Label(locales.EditorParagraphStyle())
+		ui.Box().Style(formatDivider)
+		button("bold", iconBold, locales.EditorBold(), ui.ShortcutText(ui.Cmd, ui.KeyB), is(func(f richtext.Formatting) bool { return f.Bold == richtext.FormatOn }), doc.ToggleBold)
+		button("italic", iconItalic, locales.EditorItalic(), ui.ShortcutText(ui.Cmd, ui.KeyI), is(func(f richtext.Formatting) bool { return f.Italic == richtext.FormatOn }), doc.ToggleItalic)
+		button("underline", iconUnderline, locales.EditorUnderline(), ui.ShortcutText(ui.Cmd, ui.KeyU), is(func(f richtext.Formatting) bool { return f.Underline == richtext.FormatOn }), doc.ToggleUnderline)
+		button("strike", iconStrike, locales.EditorStrikethrough(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyX), is(func(f richtext.Formatting) bool { return f.Strikethrough == richtext.FormatOn }), doc.ToggleStrikethrough)
+		link := button("link", iconLink, locales.EditorLink(), ui.ShortcutText(ui.Cmd, ui.KeyK), is(func(f richtext.Formatting) bool { return f.Link != "" }), func() { fb.openLink(doc) })
+		kit.Popover(link, fb.linkOpen, func(ui.Element) { fb.linkPopover(doc, editor) })
+		ui.Box().Style(formatDivider)
+		button("bullets", iconBullets, locales.EditorBulletedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key8), is(func(f richtext.Formatting) bool { return f.Paragraph.List == richtext.Bullets }), func() { doc.ToggleList(richtext.Bullets) })
+		button("numbers", iconNumbers, locales.EditorNumberedList(), ui.ShortcutText(ui.Cmd|ui.Shift, ui.Key7), is(func(f richtext.Formatting) bool { return f.Paragraph.List == richtext.Numbers }), func() { doc.ToggleList(richtext.Numbers) })
+		button("quote-block", iconQuote, locales.EditorQuote(), "", is(func(f richtext.Formatting) bool { return f.Paragraph.Quote }), doc.ToggleQuote)
+		ui.Box().Style(formatDivider)
+		button("clear", iconClearFormat, locales.EditorRemoveFormatting(), "", never, func() { clearFormat(doc) })
 		if insertImage != nil {
-			button("image", iconImage, locales.EditorInsertPhoto(), "", false, insertImage)
+			button("image", iconImage, locales.EditorInsertPhoto(), "", never, insertImage)
 		}
 	})
 }
@@ -99,45 +114,44 @@ func clearFormat(doc *richtext.Document) {
 	})
 }
 
-func (fb *formatBar) linkPopover(c *ui.Context, doc *richtext.Document, current string, editor *ui.Handle) {
+// linkPopover writes the link of the selection. It is made as it opens,
+// after openLink set what it starts from.
+func (fb *formatBar) linkPopover(doc *richtext.Document, editor *ui.Element) {
 	apply := func() {
-		url := linkTarget(fb.linkURL)
+		url := linkTarget(fb.linkURL.Peek())
 		if url == "" {
 			return
 		}
-		if text := strings.TrimSpace(fb.linkText); fb.withText && text != "" {
+		if text := strings.TrimSpace(fb.linkText.Peek()); fb.withText.Peek() && text != "" {
 			attrs := doc.TypingAttributes()
 			attrs.Link = url
 			doc.Insert(richtext.NewText("").Append(text, attrs))
 		} else {
 			doc.SetLink(url)
 		}
-		fb.linkOpen = false
+		fb.linkOpen.Set(false)
 		editor.Focus()
 	}
-	ui.Column(c).Width(300).Gap(10).Children(func() {
-		if fb.withText {
-			text := ui.TextInput(c.Key("link-text"), &fb.linkText).Placeholder(locales.EditorLinkTextPlaceholder()).Label(locales.EditorLinkText()).FillWidth().AutoFocus()
-			if text.Submitted() {
-				apply()
-			}
+	withText := fb.withText.Peek()
+	ui.Column().Style(s.Width(300), s.Gap(10)).Children(func() {
+		if withText {
+			ui.TextInput(fb.linkText).Placeholder(locales.EditorLinkTextPlaceholder()).OnSubmit(apply).
+				Key("link-text").Label(locales.EditorLinkText()).Style(s.Width(s.Fill)).AutoFocus()
 		}
-		url := ui.TextInput(c.Key("link-url"), &fb.linkURL).Placeholder("https://").Label(locales.EditorLinkAddress()).FillWidth()
-		if !fb.withText {
+		url := ui.TextInput(fb.linkURL).Placeholder("https://").OnSubmit(apply).
+			Key("link-url").Label(locales.EditorLinkAddress()).Style(s.Width(s.Fill))
+		if !withText {
 			url.AutoFocus()
 		}
-		if url.Submitted() {
-			apply()
-		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if current != "" && kit.Button(c.Key("unlink"), locales.EditorRemoveLink()).Clicked() {
-				doc.SetLink("")
-				fb.linkOpen = false
-				editor.Focus()
-			}
-			if ui.PrimaryButton(c.Key("set-link"), locales.Ok()).Disabled(strings.TrimSpace(fb.linkURL) == "").Clicked() {
-				apply()
-			}
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Show(func() bool { return doc.Formatting().Link != "" }, func() {
+				kit.Button(locales.EditorRemoveLink()).Key("unlink").OnClick(func() {
+					doc.SetLink("")
+					fb.linkOpen.Set(false)
+					editor.Focus()
+				})
+			})
+			ui.PrimaryButton(locales.Ok()).Key("set-link").Disabled(func() bool { return strings.TrimSpace(fb.linkURL.Get()) == "" }).OnClick(apply)
 		})
 	})
 }
@@ -205,7 +219,7 @@ func (cm *composer) inlineImages() []*inlineImage {
 // size is how much the composer's files and pictures weigh.
 func (cm *composer) size() int {
 	n := 0
-	for _, f := range cm.files {
+	for _, f := range cm.files.Peek() {
 		n += len(f.data)
 	}
 	for _, img := range cm.inlineImages() {
@@ -262,7 +276,7 @@ func (a *App) insertFiles(cm *composer, paths []string) {
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
-		cm.err = err.Error()
+		cm.err.Set(err.Error())
 	}
 	if len(rest) > 0 {
 		a.attachFiles(cm, rest)
@@ -271,8 +285,8 @@ func (a *App) insertFiles(cm *composer, paths []string) {
 
 // pasteInto takes a paste that brings files or a picture without text,
 // as a screenshot, which the editor would drop. Text pastes as usual.
-func (a *App) pasteInto(cm *composer, svc ui.Services) bool {
-	d := svc.ReadClipboardData(transfer.FileList, transfer.PNG, transfer.HTML, transfer.Text)
+func (a *App) pasteInto(cm *composer, c *ui.Context) bool {
+	d := c.Clipboard().Data(transfer.FileList, transfer.PNG, transfer.HTML, transfer.Text)
 	formats := d.Formats()
 	if slices.Contains(formats, transfer.FileList) {
 		if paths, err := d.Files(); err == nil && len(paths) > 0 {
@@ -288,7 +302,7 @@ func (a *App) pasteInto(cm *composer, svc ui.Services) bool {
 		return false
 	}
 	if err := a.insertImage(cm, &inlineImage{name: locales.EditorPastedImageName(), typ: "image/png", data: data}); err != nil {
-		cm.err = locales.EditorCouldNotPasteImage(err.Error())
+		cm.err.Set(locales.EditorCouldNotPasteImage(err.Error()))
 	}
 	return true
 }
@@ -305,7 +319,7 @@ func (a *App) pickImages(cm *composer) {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.update(func() {
+		a.post(func() {
 			a.insertFiles(cm, paths)
 			cm.body.Focus()
 		})

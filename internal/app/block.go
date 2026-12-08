@@ -16,8 +16,14 @@ import (
 
 // blocking is the question blocking a sender asks.
 type blocking struct {
-	open       bool
+	open       *ui.Signal[bool]
 	addr, name string
+}
+
+func (q *blocking) init() {
+	if q.open == nil {
+		q.open = ui.NewSignal(false)
+	}
 }
 
 // blocked tells a sender the user blocked.
@@ -47,29 +53,25 @@ func (a *App) blockMenu(m *ui.Menu, msg store.Message) {
 	m.Separator()
 	who := msg.From.Label()
 	if a.blocked(addr) {
-		if m.Item(locales.BlockUnblockSender(who)).Chosen() {
+		m.Item(locales.BlockUnblockSender(who)).OnClick(func() {
 			a.unblock(addr)
-		}
+		})
 		return
 	}
-	if m.Item(locales.BlockSender(who)).Chosen() {
-		a.blockQ = blocking{open: true, addr: addr, name: who}
-	}
+	m.Item(locales.BlockSender(who)).OnClick(func() {
+		q := &a.blockQ
+		q.init()
+		q.addr, q.name = addr, who
+		q.open.Set(true)
+	})
 }
 
-func (a *App) blockDialog(c *ui.Context) {
-	f := &a.blockQ
-	if !f.open {
-		return
-	}
-	switch ui.AlertDialog(c, &f.open, locales.BlockTitle(f.name), locales.BlockBody(f.addr), locales.Cancel(), locales.BlockButton()) {
-	case 1:
-		addr := f.addr
-		*f = blocking{}
-		a.block(addr)
-	case 0, ui.AlertDismissed:
-		*f = blocking{}
-	}
+func (a *App) blockDialog() {
+	q := &a.blockQ
+	q.init()
+	ui.AlertDialog(q.open, func() string { return locales.BlockTitle(q.name) }, func() string { return locales.BlockBody(q.addr) },
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.BlockButton(), OnClick: func() { a.block(q.addr) }})
 }
 
 func (a *App) block(addr string) {
@@ -88,19 +90,17 @@ func (a *App) unblock(addr string) {
 }
 
 // blockedSettings lists the senders blocked.
-func (a *App) blockedSettings(c *ui.Context) {
-	if len(a.settings.Blocked) == 0 {
-		return
-	}
-	kit.Heading(c, locales.BlockListTitle())
-	kit.Panel(c, func() {
-		for _, addr := range a.settings.Blocked {
-			kit.SettingRow(c.Key(addr), addr, "", func() {
-				if kit.Button(c.Key("unblock"), locales.BlockUnblock()).Clicked() {
-					a.unblock(addr)
-				}
+func (a *App) blockedSettings() {
+	blocked := func() []string { return a.shownSettings.Get().Blocked }
+	ui.Show(func() bool { return len(blocked()) > 0 }, func() {
+		kit.Heading(locales.BlockListTitle())
+		kit.Panel(func() {
+			ui.For(blocked, func(addr string) string { return addr }, func(addr string) {
+				kit.SettingRow(addr, "", func() {
+					kit.Button(locales.BlockUnblock()).Key("unblock").OnClick(func() { a.unblock(addr) })
+				}).Key(addr)
 			})
-		}
+		})
 	})
 }
 

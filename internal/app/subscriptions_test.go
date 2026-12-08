@@ -95,7 +95,7 @@ func subscribeTo(t *testing.T, h *harness, address, name string) {
 	}
 	h.settle()
 	h.tt.Type(address)
-	h.subForm.name = name
+	h.subForm.name.Set(name)
 	h.settle()
 	if err := h.tt.Click("订阅"); err != nil {
 		t.Fatal(err)
@@ -121,17 +121,17 @@ func TestCalendarSubscribe(t *testing.T) {
 		}
 		h.shot(t, "calendar-subscribe"+suffix)
 		h.tt.Type("webcal://example.instructure.com/feeds/calendars/user_…")
-		h.subForm.name = "Canvas"
+		h.subForm.name.Set("Canvas")
 		h.settle()
 		h.shot(t, "calendar-subscribe-filled"+suffix)
-		h.subForm.address = srv.URL + feedPath
+		h.subForm.address.Set(srv.URL + feedPath)
 		h.settle()
 		if err := h.tt.Click("订阅"); err != nil {
 			t.Fatal(err)
 		}
 		h.settle()
-		if h.subForm.open {
-			t.Fatalf("the dialog stays: %q", h.subForm.err)
+		if h.subForm.open.Peek() {
+			t.Fatalf("the dialog stays: %q", h.subForm.err.Peek())
 		}
 		for _, s := range []string{"订阅", "Canvas", "Essay 3 [WRIT110]", "Quiz 9 [COMP150]", "Speech outline [SPCH120]", "设计评审"} {
 			if !h.tt.HasText(s) {
@@ -180,8 +180,8 @@ func TestCalendarSubscribeEnter(t *testing.T) {
 	h.tt.Type(srv.URL + feedPath)
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.subForm.open || len(h.settings.Subscriptions) != 1 {
-		t.Errorf("%q %+v", h.subForm.err, h.settings.Subscriptions)
+	if h.subForm.open.Peek() || len(h.settings.Subscriptions) != 1 {
+		t.Errorf("%q %+v", h.subForm.err.Peek(), h.settings.Subscriptions)
 	}
 }
 
@@ -202,7 +202,7 @@ func TestCalendarSubscribeClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.subForm.address = slow.URL + feedPath
+	h.subForm.address.Set(slow.URL + feedPath)
 	h.settle()
 	if err := h.tt.Click("订阅"); err != nil {
 		t.Fatal(err)
@@ -214,17 +214,17 @@ func TestCalendarSubscribeClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.subForm.open || h.subForm.busy || h.subForm.err != "" || len(h.settings.Subscriptions) != 0 {
+	if !h.subForm.open.Peek() || h.subForm.busy.Peek() || h.subForm.err.Peek() != "" || len(h.settings.Subscriptions) != 0 {
 		t.Errorf("%+v %+v", h.subForm, h.settings.Subscriptions)
 	}
-	h.subForm.address = srv.URL + feedPath
+	h.subForm.address.Set(srv.URL + feedPath)
 	h.settle()
 	if err := h.tt.Click("订阅"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.subForm.open || len(h.settings.Subscriptions) != 1 {
-		t.Errorf("%q %+v", h.subForm.err, h.settings.Subscriptions)
+	if h.subForm.open.Peek() || len(h.settings.Subscriptions) != 1 {
+		t.Errorf("%q %+v", h.subForm.err.Peek(), h.settings.Subscriptions)
 	}
 }
 
@@ -254,13 +254,13 @@ func TestCalendarSubscribeErrors(t *testing.T) {
 		"http://calendar.example.com/a.ics":  "日历地址要填完整，以 https:// 或 webcal:// 开头。",
 		srv.URL + "/feeds/calendars/old.ics": "这个地址上没有日历。",
 	} {
-		h.subForm.address = address
+		h.subForm.address.Set(address)
 		h.settle()
 		if err := h.tt.Click("订阅"); err != nil {
 			t.Fatal(err)
 		}
 		h.settle()
-		if !h.subForm.open || !h.tt.HasText(want) {
+		if !h.subForm.open.Peek() || !h.tt.HasText(want) {
 			t.Errorf("%s: %q", address, h.tt.Texts())
 		}
 	}
@@ -274,19 +274,19 @@ func TestCalendarSubscriptionStatus(t *testing.T) {
 	h, srv := subscriptionHarness(t, false)
 	subscribeTo(t, h, srv.URL+feedPath, "Canvas")
 	sub := h.settings.Subscriptions[0]
-	h.feeds[sub.ID].status = backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusNotFound}}
+	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusNotFound}})
 	h.settle()
 	// What was read stays, and the error says why no more comes.
 	if !h.tt.HasText("这个地址上没有日历。") || !h.tt.HasText("Essay 3 [WRIT110]") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	h.shot(t, "calendar-subscription-error")
-	h.feeds[sub.ID].status = backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusServiceUnavailable}}
+	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusServiceUnavailable}})
 	h.settle()
 	if !h.tt.HasText("日历没能同步：HTTP 503") {
 		t.Errorf("%q", h.tt.Texts())
 	}
-	h.feeds[sub.ID].status = backend.Status{State: backend.Offline}
+	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Offline})
 	h.settle()
 	if !h.tt.HasText("无法连接日历服务器。") {
 		t.Errorf("%q", h.tt.Texts())

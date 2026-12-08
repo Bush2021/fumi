@@ -60,9 +60,9 @@ func kindName(kind string) string {
 
 // newEngine makes the engine of an account, by its kind.
 func (a *App) newEngine(acc config.Account, r *running) backend.Engine {
-	status := func(s backend.Status) { a.update(func() { r.status = s }) }
+	status := func(s backend.Status) { a.post(func() { r.status.Set(s) }) }
 	refused := func(err error) {
-		a.update(func() { a.fail(func() string { return locales.AccountChangeRefused(errorText(err)) }) })
+		a.post(func() { a.fail(func() string { return locales.AccountChangeRefused(errorText(err)) }) })
 	}
 	metered := func() bool { return mygo.Network.Status().Metered }
 	switch acc.Kind {
@@ -129,9 +129,13 @@ func (a *App) signIn(kind, id string) {
 	f := &a.form
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	if id == "" {
-		f.busy, f.err, f.step, f.cancel = true, "", locales.SignInInBrowser(), cancel
+		f.init()
+		f.busy.Set(true)
+		f.err.Set("")
+		f.step.Set(locales.SignInInBrowser())
+		f.cancel = cancel
 	} else {
-		a.signing = id
+		a.signing.Set(id)
 	}
 	p := a.provider(kind)
 	go func() {
@@ -146,9 +150,9 @@ func (a *App) signIn(kind, id string) {
 				prof, err = graph.Me(ctx, a.http, src, "")
 			}
 		}
-		a.update(func() {
+		a.post(func() {
 			if id != "" {
-				a.signing = ""
+				a.signing.Set("")
 				if err == nil {
 					err = a.signedInAgain(id, prof.Email, p, tok)
 				}
@@ -157,15 +161,16 @@ func (a *App) signIn(kind, id string) {
 				}
 				return
 			}
-			f.busy, f.cancel = false, nil
+			f.busy.Set(false)
+			f.cancel = nil
 			if err == nil {
 				err = a.addSignedIn(kind, prof, p, tok)
 			}
 			if err != nil {
-				f.err = signInError(err)
+				f.err.Set(signInError(err))
 				return
 			}
-			f.open = false
+			f.open.Set(false)
 		})
 	}()
 }
@@ -195,13 +200,13 @@ func (a *App) addSignedIn(kind string, prof graph.Profile, p oauth.Provider, tok
 		a.accounts.Remove(acc.ID)
 		return errors.New(locales.SignInTokenNotSaved(err.Error()))
 	}
-	if err := a.accounts.Save(); err != nil {
+	if err := a.saveAccounts(); err != nil {
 		a.accounts.Remove(acc.ID)
 		a.secrets.Delete(acc.SecretKey())
 		return errors.New(locales.AccountNotSaved(err.Error()))
 	}
 	a.startEngine(acc)
-	a.nav = ""
+	a.nav.Set("")
 	a.reload()
 	return nil
 }

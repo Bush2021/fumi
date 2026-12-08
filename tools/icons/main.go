@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,37 +45,41 @@ var iconSVG = ui.MustParseSVG([]byte(icon))
 
 var traySVG, trayUnreadSVG = ui.MustParseSVG([]byte(trayGlyph)), ui.MustParseSVG([]byte(trayUnread))
 
-func app(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
-	ui.Image(c, iconSVG).Size(1024, 1024)
+func app() {
+	c := ui.Current()
+	c.Root().Style(s.Background(s.Transparent))
+	ui.Image(iconSVG).Style(s.Width(1024), s.Height(1024))
 }
 
-func tray(glyph *ui.SVG) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Icon(c, glyph).Size(16, 16)
+func tray(glyph *ui.SVG) func() {
+	return func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Icon(glyph).Style(s.Width(16), s.Height(16))
 	}
 }
 
 // sheet draws the icon as mygo build ships it, scaled down from big, on
 // Windows' light and dark taskbars, with the tray's: for looking at it.
-func sheet(big ui.ImageSource) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		c.Root().Background(ui.Hex("#ffffff"))
-		ui.Row(c).Padding(24).Gap(24).AlignItems(ui.End).Children(func() {
-			ui.Image(c, big).Size(256, 256)
-			ui.Column(c).Gap(16).Children(func() {
+func sheet(big ui.ImageSource) func() {
+	return func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Hex("#ffffff")))
+		img := func() ui.ImageSource { return big }
+		ui.Row().Style(s.Padding(24), s.Gap(24), s.Align(s.End)).Children(func() {
+			ui.Image(img).Style(s.Width(256), s.Height(256))
+			ui.Column().Style(s.Gap(16)).Children(func() {
 				for _, bg := range []string{"#eef0f3", "#1c1c1c"} {
-					fg := ui.Hex("#000000")
+					fg := s.Hex("#000000")
 					if bg == "#1c1c1c" {
-						fg = ui.Hex("#ffffff")
+						fg = s.Hex("#ffffff")
 					}
-					ui.Row(c).Padding(16).Gap(20).AlignItems(ui.End).Radius(8).Background(ui.Hex(bg)).Children(func() {
+					ui.Row().Style(s.Padding(16), s.Gap(20), s.Align(s.End), s.Radius(8), s.Background(s.Hex(bg))).Children(func() {
 						for _, n := range []float32{64, 48, 32, 24, 16} {
-							ui.Image(c, big).Size(n, n)
+							ui.Image(img).Style(s.Width(n), s.Height(n))
 						}
 						for _, g := range []*ui.SVG{traySVG, trayUnreadSVG} {
-							ui.Icon(c, g).Size(16, 16).TextColor(fg)
+							ui.Icon(g).Style(s.Width(16), s.Height(16), s.TextColor(fg))
 						}
 					})
 				}

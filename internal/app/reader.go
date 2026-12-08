@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/invite"
@@ -24,31 +26,32 @@ import (
 
 // reader is the thread open beside the list.
 type reader struct {
-	thread  int64
+	thread  *ui.Signal[int64]
 	mailbox int64 // the mailbox it was opened from, 0 for a search
-	loaded  bool
-	msgs    []store.Message
-	bodies  map[int64]store.Body
-	open    map[int64]bool   // the messages shown whole
-	fetch   map[int64]bool   // bodies being fetched
-	errs    map[int64]string // why a body did not come
-	remote  map[int64]bool   // messages whose remote images the user asked for
-	quotes  map[int64]bool   // messages whose quotation the user asked for
-	thumbs  map[string]thumb // pictures attached, by message and part
+	loaded  *ui.Signal[bool]
+	msgs    *ui.Signal[[]store.Message]
+	bodies  *ui.Signal[map[int64]store.Body]
+	open    *ui.Set[int64]               // the messages shown whole
+	fetch   map[int64]bool               // bodies being fetched
+	errs    *ui.Signal[map[int64]string] // why a body did not come
+	remote  *ui.Set[int64]               // messages whose remote images the user asked for
+	quotes  *ui.Set[int64]               // messages whose quotation the user asked for
+	thumbs  *ui.Signal[map[string]thumb] // pictures attached, by message and part
+	asked   map[string]bool              // pictures attached being fetched or fetched
 	docs    map[docKey]mailmime.Document
-	getting map[string]bool          // attachments being fetched, by message and part
+	getting *ui.Set[string]          // attachments being fetched, by message and part
 	invites map[int64]*invite.Invite // parsed, nil for what did not parse
 	// drafting is set once the draft of a reply in the thread was asked
 	// to open below it.
 	drafting bool
-	cursor   int   // the message N and P moved to, -1 before they do
-	scrollTo int64 // the message to bring into view
+	cursor   int               // the message N and P moved to, -1 before they do
+	scrollTo *ui.Signal[int64] // the message to bring into view
 }
 
 // thumb is a picture attached, made small to show; src is nil while it
 // is fetched, and for one that did not come.
 type thumb struct {
-	src  ui.ImageSource
+	src  *ui.Bitmap
 	w, h float32
 	done bool
 }
@@ -64,21 +67,45 @@ type docKey struct {
 }
 
 func (r *reader) init() {
-	r.bodies, r.open, r.fetch, r.errs = map[int64]store.Body{}, map[int64]bool{}, map[int64]bool{}, map[int64]string{}
-	r.remote, r.docs, r.getting = map[int64]bool{}, map[docKey]mailmime.Document{}, map[string]bool{}
-	r.quotes, r.thumbs = map[int64]bool{}, map[string]thumb{}
+	r.thread, r.loaded = ui.NewSignal[int64](0), ui.NewSignal(false)
+	r.msgs = ui.NewSignalFunc([]store.Message(nil), nil)
+	r.bodies = ui.NewSignalFunc(map[int64]store.Body{}, nil)
+	r.errs = ui.NewSignalFunc(map[int64]string{}, nil)
+	r.thumbs = ui.NewSignalFunc(map[string]thumb{}, nil)
+	r.open, r.remote, r.quotes = ui.NewSet[int64](), ui.NewSet[int64](), ui.NewSet[int64]()
+	r.getting = ui.NewSet[string]()
+	r.scrollTo = ui.NewSignal[int64](0)
+	r.clear()
+}
+
+// clear forgets what the reader holds of its thread, the signals the
+// views follow kept.
+func (r *reader) clear() {
+	r.mailbox = 0
+	r.loaded.Set(false)
+	r.msgs.Set(nil)
+	r.bodies.Set(map[int64]store.Body{})
+	r.errs.Set(map[int64]string{})
+	r.thumbs.Set(map[string]thumb{})
+	r.open.Clear()
+	r.remote.Clear()
+	r.quotes.Clear()
+	r.getting.Clear()
+	r.scrollTo.Set(0)
+	r.fetch, r.asked, r.docs = map[int64]bool{}, map[string]bool{}, map[docKey]mailmime.Document{}
 	r.invites = map[int64]*invite.Invite{}
+	r.drafting, r.cursor = false, -1
 }
 
 func (r *reader) close() {
-	*r = reader{cursor: -1}
-	r.init()
+	r.thread.Set(0)
+	r.clear()
 }
 
 // closeThread closes the thread open, leaving its row chosen; O opens it
 // again.
 func (a *App) closeThread() {
-	if cm := a.inline; cm != nil && cm.thread == a.reader.thread {
+	if cm := a.inline.Peek(); cm != nil && cm.thread == a.reader.thread.Peek() {
 		a.keepDraft(cm)
 	}
 	a.reader.close()
@@ -88,34 +115,40 @@ func (a *App) closeThread() {
 // before it, and brings it into view.
 func (a *App) stepMessage(d int) {
 	r := &a.reader
-	if len(r.msgs) == 0 {
+	msgs := r.msgs.Peek()
+	if len(msgs) == 0 {
 		return
 	}
 	if r.cursor < 0 {
-		r.cursor = len(r.msgs) - 1
+		r.cursor = len(msgs) - 1
 	}
-	r.cursor = min(max(r.cursor+d, 0), len(r.msgs)-1)
-	m := r.msgs[r.cursor]
-	r.open[m.ID] = true
-	r.scrollTo = m.ID
+	r.cursor = min(max(r.cursor+d, 0), len(msgs)-1)
+	m := msgs[r.cursor]
+	r.open.Add(m.ID)
+	r.scrollTo.Set(m.ID)
 }
 
 // set shows a thread's messages as the cache has them now.
 func (r *reader) set(msgs []store.Message, bodies map[int64]store.Body) {
-	first := !r.loaded
-	r.msgs, r.loaded = msgs, true
-	for id, b := range bodies {
-		r.bodies[id] = b
-		delete(r.fetch, id)
+	first := !r.loaded.Peek()
+	r.msgs.Set(msgs)
+	if len(bodies) > 0 {
+		all := maps.Clone(r.bodies.Peek())
+		for id, b := range bodies {
+			all[id] = b
+			delete(r.fetch, id)
+		}
+		r.bodies.Set(all)
 	}
 	if first {
 		// The latest message, and those not read, open.
 		for i, m := range msgs {
 			if i == len(msgs)-1 || m.Flags&store.Seen == 0 {
-				r.open[m.ID] = true
+				r.open.Add(m.ID)
 			}
 		}
 	}
+	r.loaded.Set(true)
 }
 
 func (a *App) loadThread(thread, mailbox int64) ([]store.Message, map[int64]store.Body) {
@@ -137,28 +170,33 @@ func (a *App) loadThread(thread, mailbox int64) ([]store.Message, map[int64]stor
 
 // openThread shows a thread in the reader, and marks it read.
 func (a *App) openThread(account string, thread, mailbox int64) {
-	if cm := a.inline; cm != nil && cm.thread != thread {
+	if cm := a.inline.Peek(); cm != nil && cm.thread != thread {
 		// A reply left behind goes on as a draft.
 		a.keepDraft(cm)
 	}
 	a.reader.close()
-	a.reader.thread, a.reader.mailbox = thread, mailbox
+	a.reader.thread.Set(thread)
+	a.reader.mailbox = mailbox
 	go func() {
 		msgs, bodies := a.loadThread(thread, mailbox)
-		a.update(func() {
+		a.post(func() {
 			r := &a.reader
-			if r.thread != thread {
+			if r.thread.Peek() != thread {
 				return
 			}
 			r.set(msgs, bodies)
 			// The latest message opens, not the draft of a reply below it.
-			if shown, _ := a.threadView(); len(shown) > 0 {
-				r.open[shown[len(shown)-1].ID] = true
+			if shown := ui.Untrack(a.shownMessages); len(shown) > 0 {
+				r.open.Add(shown[len(shown)-1].ID)
 			}
 			// markRead marks them read, which the cache tells later.
-			for i := range r.msgs {
-				r.msgs[i].Flags |= store.Seen
-			}
+			r.msgs.Update(func(msgs []store.Message) []store.Message {
+				msgs = slices.Clone(msgs)
+				for i := range msgs {
+					msgs[i].Flags |= store.Seen
+				}
+				return msgs
+			})
 			if p := a.replyNext; p.thread == thread {
 				a.replyNext = pendingReply{}
 				a.reply(p.kind)
@@ -168,130 +206,239 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 	}()
 }
 
-func (a *App) readerPane(c *ui.Context) {
+// readerShows is what the reader shows.
+type readerShows int
+
+const (
+	readerNone readerShows = iota
+	readerPicked
+	readerLoading
+	readerGone
+	readerThread
+)
+
+// readerState decides what the reader pane is made of: the thread open
+// is made anew for each thread.
+type readerState struct {
+	shows  readerShows
+	picked int
+	thread int64
+}
+
+func (a *App) readerState() readerState {
 	r := &a.reader
-	t := c.Theme()
-	if a.list.checked() {
-		a.pickedPane(c, a.list.picks.Len())
-		return
+	switch {
+	case a.list.checked():
+		return readerState{shows: readerPicked, picked: a.list.picks.Len()}
+	case r.thread.Get() == 0:
+		return readerState{shows: readerNone}
+	case !r.loaded.Get():
+		return readerState{shows: readerLoading}
+	case len(r.msgs.Get()) == 0:
+		return readerState{shows: readerGone}
 	}
-	if r.thread == 0 {
-		kit.Empty(c, iconMailOpen, locales.ReaderNoneOpen(), "", nil)
-		return
-	}
-	if !r.loaded {
-		ui.Column(c).Fill().Center().Children(func() { ui.Spinner(c).Label(locales.Loading()) })
-		return
-	}
-	if len(r.msgs) == 0 {
-		kit.Empty(c, iconMailOpen, locales.ReaderGone(), "", nil)
-		return
-	}
-	shown, draft := a.threadView()
-	writing := a.inline != nil && a.inline.thread == r.thread
-	if draft != nil && !writing && !r.drafting {
-		r.drafting = true
-		a.editDraft(*draft, r.thread)
-	}
-	ui.Column(c).Fill().Children(func() {
-		a.toolbar(c)
-		ui.Scroll(c.Key(r.thread)).Grow(1).Padding(4, kit.PageSide, kit.PageSide).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, subject(r.msgs[0].Subject)).FontSize(20).FontWeight(600).Selectable().FillWidth().Margin(0, 0, 12, 0).Transition(kit.PageEnter)
-				ui.Column(c).FillWidth().Gap(1).Dividers(1, t.Border).Children(func() {
-					for i, m := range shown {
-						a.messageView(c, m, len(shown) == 1 || i == len(shown)-1)
+	return readerState{shows: readerThread, thread: r.thread.Get()}
+}
+
+func (a *App) readerPane() {
+	ui.DynamicOn(a.readerState, func(st readerState) {
+		switch st.shows {
+		case readerPicked:
+			a.pickedPane(st.picked)
+		case readerNone:
+			kit.Empty(iconMailOpen, locales.ReaderNoneOpen(), "", nil)
+		case readerLoading:
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner().Label(locales.Loading()) })
+		case readerGone:
+			kit.Empty(iconMailOpen, locales.ReaderGone(), "", nil)
+		default:
+			a.threadPane(st.thread)
+		}
+	})
+}
+
+// draftState is what decides that the draft of a reply in the thread
+// opens below it.
+type draftState struct {
+	draft   int64
+	writing bool
+}
+
+// threadPane shows the thread open.
+func (a *App) threadPane(thread int64) {
+	r := &a.reader
+	shown := ui.NewMemoFunc(a.shownMessages, func(x, y []store.Message) bool {
+		return slices.EqualFunc(x, y, func(p, q store.Message) bool { return p.ID == q.ID })
+	})
+	ui.Watch(func() draftState {
+		_, draft := a.threadView()
+		st := draftState{writing: a.writing()}
+		if draft != nil {
+			st.draft = draft.ID
+		}
+		return st
+	}, func(st, _ draftState) {
+		if st.draft == 0 || st.writing || r.drafting {
+			return
+		}
+		for _, m := range r.msgs.Peek() {
+			if m.ID == st.draft {
+				r.drafting = true
+				a.editDraft(m, thread)
+			}
+		}
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.toolbar()
+		ui.ScrollView().Style(s.Grow(1), s.Padding(4, kit.PageSide, kit.PageSide)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.Text(func() string {
+					if msgs := r.msgs.Get(); len(msgs) > 0 {
+						return subject(msgs[0].Subject)
 					}
-					a.sending(c)
+					return ""
+				}).Style(s.FontSize(20), s.FontWeight(600), s.Width(s.Fill), s.Margin(0, 0, 12, 0), kit.PageEnter).Selectable()
+				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+					ui.For(shown, func(m store.Message) int64 { return m.ID }, a.messageView)
+					a.sending()
 				})
-				a.replyArea(c, shown, draft != nil, writing)
+				a.replyArea()
 			})
 		})
 	})
 }
 
+// writing tells whether the reply below the thread open is being written.
+func (a *App) writing() bool {
+	cm := a.inline.Get()
+	return cm != nil && cm.thread == a.reader.thread.Get()
+}
+
+// replyShows is what goes below a thread.
+type replyShows int
+
+const (
+	replyButtons replyShows = iota
+	replyWriting
+	replyNone
+)
+
 // replyArea is what goes below a thread: the reply being written, or the
 // buttons that start one.
-func (a *App) replyArea(c *ui.Context, shown []store.Message, draft, writing bool) {
-	ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Children(func() {
-		if writing {
-			a.composerView(c, a.inline)
-			return
-		}
-		if draft || a.isDraft(shown[len(shown)-1]) {
-			return
-		}
-		ui.Row(c).Wrap().Gap(8).Children(func() {
-			for _, b := range []struct {
-				key, label, tip string
-				icon            *ui.SVG
-				kind            replyKind
-			}{{"reply", locales.Reply(), "R", iconReply, replyOne}, {"reply-all", locales.ReplyAll(), "A", iconReplyAll, replyAll}, {"forward", locales.Forward(), "F", iconForward, forward}} {
-				btn := kit.Button(c.Key(b.key), "").Label(b.label).Tooltip(b.tip)
-				btn.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, b.icon).Size(16, 16)
-						ui.Text(c, b.label)
-					})
+func (a *App) replyArea() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 0, 0)).Children(func() {
+		ui.DynamicOn(func() replyShows {
+			if a.writing() {
+				return replyWriting
+			}
+			shown, draft := a.threadView()
+			if draft != nil || len(shown) == 0 || a.isDraft(shown[len(shown)-1]) {
+				return replyNone
+			}
+			return replyButtons
+		}, func(shows replyShows) {
+			switch shows {
+			case replyWriting:
+				ui.DynamicOn(a.inline.Get, func(cm *composer) {
+					if cm != nil {
+						a.composerView(cm)
+					}
 				})
-				if btn.Clicked() {
-					a.reply(b.kind)
-				}
+			case replyButtons:
+				a.replyButtons()
 			}
 		})
 	})
 }
 
-// sending shows below a thread the replies to it the outbox holds, until
-// the server's copy comes, as Gmail shows a reply at once.
-func (a *App) sending(c *ui.Context) {
+func (a *App) replyButtons() {
+	ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+		for _, b := range []struct {
+			key, label, tip string
+			icon            *ui.SVG
+			kind            replyKind
+		}{{"reply", locales.Reply(), "R", iconReply, replyOne}, {"reply-all", locales.ReplyAll(), "A", iconReplyAll, replyAll}, {"forward", locales.Forward(), "F", iconForward, forward}} {
+			kit.Button("").Key(b.key).Label(b.label).Tooltip(b.tip).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(b.icon).Style(s.Width(16), s.Height(16))
+					ui.Text(b.label)
+				})
+			}).OnClick(func() { a.reply(b.kind) })
+		}
+	})
+}
+
+// sent is a reply the outbox holds, as the thread shows it.
+type sent struct {
+	id, err string
+	cm      *composer
+}
+
+// sentReplies are the replies to the thread open the outbox holds.
+func (a *App) sentReplies() []sent {
 	r := &a.reader
-	t := c.Theme()
-	for _, it := range a.outgoing {
+	thread, msgs := r.thread.Get(), r.msgs.Get()
+	var out []sent
+	for _, it := range a.outgoing.Get() {
 		cm := a.unsent[it.ID]
-		mine := cm != nil && cm.thread == r.thread ||
-			it.Answers != 0 && slices.ContainsFunc(r.msgs, func(m store.Message) bool { return m.ID == it.Answers })
+		mine := cm != nil && cm.thread == thread ||
+			it.Answers != 0 && slices.ContainsFunc(msgs, func(m store.Message) bool { return m.ID == it.Answers })
 		// One sent later shows in the outbox alone.
 		if !mine || it.Due.After(time.Now().Add(a.undoSend()+time.Second)) {
 			continue
 		}
-		ui.Row(c.Key("out/"+it.ID)).FillWidth().Padding(12, 0).Gap(12).AlignItems(ui.Start).Children(func() {
-			ui.Avatar(c, locales.Me(), nil).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, locales.Me()).FontWeight(600)
-					if it.Err != "" {
-						ui.Text(c, locales.ReaderSendFailed(it.Err)).TextColor(t.Danger).Selectable().MinWidth(0)
+		out = append(out, sent{it.ID, it.Err, cm})
+	}
+	return out
+}
+
+// sending shows below a thread the replies to it the outbox holds, until
+// the server's copy comes, as Gmail shows a reply at once.
+func (a *App) sending() {
+	ui.For(a.sentReplies, func(it sent) sent { return it }, func(it sent) {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(12), s.Align(s.Start)).Children(func() {
+			ui.Avatar(locales.Me(), nil).Style(s.NoShrink(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Baseline)).Children(func() {
+					ui.Text(locales.Me()).Style(s.FontWeight(600))
+					if it.err != "" {
+						ui.Text(locales.ReaderSendFailed(it.err)).Style(s.TextColor(s.Palette.Danger), s.MinWidth(0)).Selectable()
 					} else {
-						kit.Muted(c, locales.ReaderSending())
+						kit.Muted(locales.ReaderSending())
 					}
 				})
-				if cm != nil {
-					ui.Text(c, strings.TrimSpace(strings.TrimSuffix(cm.doc.Text().PlainText(), cm.sig))).MaxLines(8).Selectable()
+				if cm := it.cm; cm != nil {
+					ui.Text(func() string { return strings.TrimSpace(strings.TrimSuffix(cm.doc.Text().PlainText(), cm.sig)) }).Style(s.MaxLines(8)).Selectable()
 				}
 			})
 		})
-	}
+	})
 }
 
 // threadView returns the messages the reader shows of its thread, and the
 // draft of a reply in it, which shows as the reply being written: a draft
 // alone, or one open in a window, shows as a message.
 func (a *App) threadView() ([]store.Message, *store.Message) {
-	r := &a.reader
+	msgs := a.reader.msgs.Get()
 	var sent []store.Message
 	var draft *store.Message
-	for i, m := range r.msgs {
+	for i, m := range msgs {
 		if a.isDraft(m) {
-			draft = &r.msgs[i]
+			draft = &msgs[i]
 		} else {
 			sent = append(sent, m)
 		}
 	}
-	if len(sent) == 0 || draft == nil || slices.ContainsFunc(a.composers, func(cm *composer) bool { return cm.messageID == draft.MessageID }) {
-		return r.msgs, nil
+	if len(sent) == 0 || draft == nil || slices.ContainsFunc(a.composers.Get(), func(cm *composer) bool { return cm.messageID == draft.MessageID }) {
+		return msgs, nil
 	}
 	return sent, draft
+}
+
+// shownMessages are the messages the reader shows of its thread.
+func (a *App) shownMessages() []store.Message {
+	shown, _ := a.threadView()
+	return shown
 }
 
 // people names a message's recipients, the account's own as "me".
@@ -313,192 +460,221 @@ func (a *App) isDraft(m store.Message) bool {
 }
 
 // toolbar holds the actions on the threads picked, above the reader.
-func (a *App) toolbar(c *ui.Context) {
-	ui.Row(c.Key("toolbar")).Padding(kit.Top(c), kit.PageSide, 4, kit.PageSide-8).DragWindow().Children(func() {
+func (a *App) toolbar() {
+	ui.Row().Key("toolbar").Style(kit.TopPadding(kit.PageSide, 4, kit.PageSide-8)).DragWindow().Children(func() {
 		// As tall as a page's title, which the list's shares the line with.
-		ui.Row(c).MinHeight(40).AlignItems(ui.Center).Children(func() { a.actionButtons(c) })
+		ui.Row().Style(s.MinHeight(40), s.Align(s.Center)).Children(a.actionButtons)
 	})
 }
 
 // pickedPane shows, for several threads chosen, what can be done to them.
-func (a *App) pickedPane(c *ui.Context, n int) {
-	ui.Column(c).Fill().Children(func() {
-		a.toolbar(c)
-		kit.Empty(c, iconMail, locales.ReaderSelected(n), "", nil)
+func (a *App) pickedPane(n int) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.toolbar()
+		kit.Empty(iconMail, locales.ReaderSelected(n), "", nil)
 	})
 }
 
-func (a *App) messageView(c *ui.Context, m store.Message, last bool) {
+var (
+	messageHead  = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(12), s.Align(s.Start))
+	attachedIcon = s.Of(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true), s.Margin(3, 0, 0, 0))
+)
+
+func (a *App) messageView(m store.Message) {
 	r := &a.reader
-	t := c.Theme()
-	open := r.open[m.ID] || len(r.msgs) == 1
-	col := ui.Column(c.Key(m.ID)).FillWidth().Padding(12, 0).Gap(12)
-	if r.scrollTo == m.ID {
-		r.scrollTo = 0
-		col.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+	several := func() bool { return len(r.msgs.Get()) > 1 }
+	open := func() bool { return r.open.Has(m.ID) || !several() }
+	toggle := func() {
+		if len(r.msgs.Peek()) > 1 {
+			r.open.Toggle(m.ID)
+		}
 	}
+	col := ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(12))
+	ui.Watch(func() bool { return r.scrollTo.Get() == m.ID }, func(to, _ bool) {
+		if to {
+			r.scrollTo.Set(0)
+			col.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
+		}
+	})
 	col.Children(func() {
 		// The menu button is beside the header rather than in it: a header
 		// that opens the message is one control, which hides what it holds.
-		ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Start)).Children(func() {
 			name := m.From.Label()
 			if a.own(m.From.Addr) {
 				name = locales.Me()
 			}
-			head := ui.Row(c).Grow(1).MinWidth(0).Gap(12).AlignItems(ui.Start)
-			if len(r.msgs) > 1 {
-				head.Cursor(ui.CursorPointer).Focusable().Label(name)
-			}
+			head := ui.Row().Style(messageHead, s.When(several, s.Cursor(s.CursorPointer))).Focusable().Label(name)
 			head.Children(func() {
-				ui.Avatar(c, name, nil).Shrink(0)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-						ui.Text(c, name).FontWeight(600).SingleLine().MinWidth(0).MaxWidth(320)
-						if a.isDraft(m) {
-							ui.Text(c, locales.ReaderDraft()).TextColor(t.Warning).Shrink(0)
-						}
+				ui.Avatar(name, nil).Style(s.NoShrink(true))
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Baseline)).Children(func() {
+						ui.Text(name).Style(s.FontWeight(600), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(320))
+						ui.Show(func() bool { return a.isDraft(m) }, func() {
+							ui.Text(locales.ReaderDraft()).Style(s.TextColor(s.Palette.Warning), s.NoShrink(true))
+						})
 						if name != m.From.Addr {
-							kit.Muted(c, m.From.Addr).SingleLine().MinWidth(0).Shrink(4)
+							kit.Muted(m.From.Addr).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(4))
 						}
-						a.unsubscribeButton(c, m)
+						a.unsubscribeButton(m)
 					})
-					if open {
-						to, cc := m.Recipients.To, m.Recipients.Cc
-						var line string
-						switch {
-						case len(to) > 0 && len(cc) > 0:
-							line = locales.ReaderToCc(a.people(to), a.people(cc))
-						case len(to) > 0:
-							line = locales.ReaderTo(a.people(to))
-						case len(cc) > 0:
-							line = locales.ReaderCc(a.people(cc))
+					ui.Show(open, func() {
+						if line := a.toLine(m); line != "" {
+							kit.Muted(line).Style(s.MaxLines(2))
 						}
-						if line != "" {
-							kit.Muted(c, line).MaxLines(2)
-						}
-					} else {
-						kit.Muted(c, m.Snippet+" ").SingleLine()
-					}
+					}, func() {
+						kit.Muted(m.Snippet + " ").Style(s.SingleLine(true))
+					})
 				})
-				if !open && len(m.Structure.Attachments) > 0 {
-					ui.Icon(c, iconPaperclip).Size(13, 13).TextColor(t.TextMuted).Label(locales.ReaderHasAttachments()).Shrink(0).Margin(3, 0, 0, 0)
+				if len(m.Structure.Attachments) > 0 {
+					ui.Show(func() bool { return !open() }, func() {
+						ui.Icon(iconPaperclip).Style(attachedIcon).Label(locales.ReaderHasAttachments())
+					})
 				}
-				kit.Figure(kit.Muted(c, readerDate(m.Date, time.Now()))).Shrink(0)
+				kit.Figure(kit.Muted(readerDate(m.Date, time.Now()))).Style(s.NoShrink(true))
 			})
 			head.ContextMenu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
-			if len(r.msgs) > 1 && (head.Clicked() || head.Shortcut(0, ui.KeyEnter)) {
-				r.open[m.ID] = !r.open[m.ID]
-			}
-			kit.IconButton(c, "more", iconMore, locales.ReaderMore(), "").Margin(-6, -6, -6, 0).Menu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
+			head.OnClick(toggle).OnShortcut(0, ui.KeyEnter, toggle)
+			kit.IconButton("more", iconMore, locales.ReaderMore(), "").Style(s.Margin(-6, -6, -6, 0)).Menu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
 		})
-		if open {
-			ui.Column(c).FillWidth().PaddingStart(44).Gap(12).Children(func() {
-				a.inviteCard(c, m)
-				a.body(c, m)
-				a.attachments(c, m)
-				if b, ok := a.mailbox("m" + strconv.FormatInt(m.Mailbox, 10)); ok && b.Role == store.RoleDrafts {
-					if ui.PrimaryButton(c.Key("edit-draft"), locales.ReaderEditDraft()).AlignSelf(ui.Start).Clicked() {
+		ui.Show(open, func() {
+			ui.Column().Style(s.Width(s.Fill), s.PaddingStart(44), s.Gap(12)).Children(func() {
+				a.inviteCard(m)
+				a.body(m)
+				a.attachments(m)
+				ui.Show(func() bool { return a.isDraft(m) }, func() {
+					ui.PrimaryButton(locales.ReaderEditDraft()).Key("edit-draft").Style(s.AlignSelf(s.Start)).OnClick(func() {
 						a.editDraft(m, 0)
-					}
-				}
+					})
+				})
 			})
-		}
-		_ = t
+		})
 	})
 }
 
-func (a *App) body(c *ui.Context, m store.Message) {
+// toLine says whom a message went to.
+func (a *App) toLine(m store.Message) string {
+	to, cc := m.Recipients.To, m.Recipients.Cc
+	switch {
+	case len(to) > 0 && len(cc) > 0:
+		return locales.ReaderToCc(a.people(to), a.people(cc))
+	case len(to) > 0:
+		return locales.ReaderTo(a.people(to))
+	case len(cc) > 0:
+		return locales.ReaderCc(a.people(cc))
+	}
+	return ""
+}
+
+// bodyState is what the body of a message shows.
+type bodyState struct {
+	body store.Body
+	ok   bool
+	err  string
+}
+
+func (a *App) body(m store.Message) {
 	r := &a.reader
-	t := c.Theme()
-	b, ok := r.bodies[m.ID]
-	if !ok {
-		if msg := r.errs[m.ID]; msg != "" {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.ReaderBodyFailed(msg)).TextColor(t.Danger).Selectable().Grow(1)
-				if kit.Button(c, locales.ReaderRetry()).Clicked() {
-					delete(r.errs, m.ID)
-				}
+	ui.DynamicOn(func() bodyState {
+		b, ok := r.bodies.Get()[m.ID]
+		return bodyState{b, ok, r.errs.Get()[m.ID]}
+	}, func(st bodyState) {
+		switch {
+		case !st.ok && st.err != "":
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Text(locales.ReaderBodyFailed(st.err)).Style(s.TextColor(s.Palette.Danger), s.Grow(1)).Selectable()
+				kit.Button(locales.ReaderRetry()).OnClick(func() {
+					r.errs.Update(func(errs map[int64]string) map[int64]string {
+						errs = maps.Clone(errs)
+						delete(errs, m.ID)
+						return errs
+					})
+				})
 			})
-			return
-		}
-		a.fetchBody(m)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c)
-			kit.Muted(c, locales.ReaderLoadingBody())
-		})
-		return
-	}
-	if b.HTML != "" {
-		a.htmlBody(c, m, b)
-		return
-	}
-	plain := b.Text
-	flowed := m.Structure.Text != nil && m.Structure.Text.Flowed
-	if strings.TrimSpace(plain) == "" {
-		kit.Muted(c, locales.ReaderNoBody())
-		return
-	}
-	blocks, trimmed := mailmime.Blocks(plain, flowed), false
-	if !r.quotes[m.ID] {
-		blocks, trimmed = mailmime.Trim(blocks)
-	}
-	ui.Column(c).FillWidth().Gap(8).Selectable().Children(func() {
-		for _, blk := range blocks {
-			if blk.Depth == 0 {
-				linkified(c, blk.Text)
-				continue
-			}
-			ui.Column(c).BorderWidth(0, 0, 0, 2).BorderColor(t.Border).PaddingStart(12).
-				MarginStart(float32(12 * (blk.Depth - 1))).TextColor(t.TextMuted).Children(func() { linkified(c, blk.Text) })
+		case !st.ok:
+			a.fetchBody(m)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spinner()
+				kit.Muted(locales.ReaderLoadingBody())
+			})
+		case st.body.HTML != "":
+			a.htmlBody(m, st.body)
+		case strings.TrimSpace(st.body.Text) == "":
+			kit.Muted(locales.ReaderNoBody())
+		default:
+			a.plainBody(m, st.body.Text)
 		}
 	})
-	a.quoteButton(c, m, trimmed)
 }
+
+var quoteLine = s.Of(s.BorderColor(s.Palette.Border), s.PaddingStart(12), s.TextColor(s.Palette.TextMuted), s.BorderWidth(0, 0, 0, 2))
+
+// plainBody shows a message of plain text, its quotation hidden unless
+// the user asked for it.
+func (a *App) plainBody(m store.Message, plain string) {
+	r := &a.reader
+	flowed := m.Structure.Text != nil && m.Structure.Text.Flowed
+	ui.DynamicOn(func() bool { return r.quotes.Has(m.ID) }, func(whole bool) {
+		blocks, trimmed := mailmime.Blocks(plain, flowed), false
+		if !whole {
+			blocks, trimmed = mailmime.Trim(blocks)
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Selectable().Children(func() {
+			for _, blk := range blocks {
+				if blk.Depth == 0 {
+					linkified(blk.Text)
+					continue
+				}
+				ui.Column().Style(quoteLine, s.MarginStart(float32(12*(blk.Depth-1)))).Children(func() { linkified(blk.Text) })
+			}
+		})
+		a.quoteButton(m, trimmed)
+	})
+}
+
+var quoteButtonLook = s.Of(s.Padding(0, 6), s.Height(16), s.Radius(4), s.Background(s.Palette.Text.Alpha(.08)),
+	s.BorderWidth(0), s.BorderColor(s.Transparent), s.AlignSelf(s.Start), s.Hover(s.Background(s.Palette.Text.Alpha(.14))))
 
 // quoteButton shows or hides the quotation a message ends with, which
 // repeats the messages before it.
-func (a *App) quoteButton(c *ui.Context, m store.Message, trimmed bool) {
+func (a *App) quoteButton(m store.Message, trimmed bool) {
 	r := &a.reader
-	if !trimmed && !r.quotes[m.ID] {
+	if !trimmed && !ui.Untrack(func() bool { return r.quotes.Has(m.ID) }) {
 		return
 	}
-	label := locales.ReaderShowQuote()
-	if r.quotes[m.ID] {
-		label = locales.ReaderHideQuote()
+	label := func() string {
+		if r.quotes.Has(m.ID) {
+			return locales.ReaderHideQuote()
+		}
+		return locales.ReaderShowQuote()
 	}
-	t := c.Theme()
-	b := kit.Button(c.Key("quote"), "").Label(label).Tooltip(label).Padding(0, 6).Height(16).Radius(4).Background(t.Text.Alpha(.08)).Border(0, ui.Transparent).AlignSelf(ui.Start)
-	if b.Hovered() {
-		b.Background(t.Text.Alpha(.14))
-	}
-	b.Children(func() { ui.Icon(c, iconMore).Size(16, 16).TextColor(t.TextMuted) })
-	if b.Clicked() {
-		r.quotes[m.ID] = !r.quotes[m.ID]
-	}
+	kit.Button("").Key("quote").Label(label).Tooltip(label).Style(quoteButtonLook).Children(func() {
+		ui.Icon(iconMore).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+	}).OnClick(func() { r.quotes.Toggle(m.ID) })
 }
 
 // links finds the addresses of web pages in plain text.
 var links = regexp.MustCompile("https?://[^\\s<>\"'（）【】「」，。]+")
 
 // linkified shows plain text with its web addresses as links.
-func linkified(c *ui.Context, text string) {
+func linkified(text string) {
 	spans := links.FindAllStringIndex(text, -1)
 	if len(spans) == 0 {
-		ui.Text(c, text)
+		ui.Text(text)
 		return
 	}
-	ui.RichText(c).Children(func() {
+	ui.RichText(func() {
 		at := 0
-		for _, s := range spans {
-			url := strings.TrimRight(text[s[0]:s[1]], ".,;:!?)]")
-			if s[0] > at {
-				ui.Text(c, text[at:s[0]])
+		for _, sp := range spans {
+			url := strings.TrimRight(text[sp[0]:sp[1]], ".,;:!?)]")
+			if sp[0] > at {
+				ui.Text(text[at:sp[0]])
 			}
-			kit.Link(c, url, url)
-			at = s[0] + len(url)
+			kit.Link(url, url)
+			at = sp[0] + len(url)
 		}
 		if at < len(text) {
-			ui.Text(c, text[at:])
+			ui.Text(text[at:])
 		}
 	})
 }
@@ -515,7 +691,7 @@ func (a *App) fetchBody(m store.Message) {
 		return
 	}
 	r.fetch[m.ID] = true
-	thread := r.thread
+	thread := r.thread.Peek()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -523,137 +699,166 @@ func (a *App) fetchBody(m store.Message) {
 		if err == nil {
 			return
 		}
-		a.update(func() {
-			if r.thread == thread {
+		a.post(func() {
+			if r.thread.Peek() == thread {
 				delete(r.fetch, m.ID)
-				r.errs[m.ID] = errorText(err)
+				r.errs.Update(func(errs map[int64]string) map[int64]string {
+					errs = maps.Clone(errs)
+					errs[m.ID] = errorText(err)
+					return errs
+				})
 			}
 		})
 	}()
 }
 
-func (a *App) htmlBody(c *ui.Context, m store.Message, b store.Body) {
+// htmlState is what an HTML message is prepared for.
+type htmlState struct {
+	dark, remote, trim bool
+}
+
+func (a *App) htmlBody(m store.Message, b store.Body) {
+	c := ui.Current()
 	r := &a.reader
-	t := c.Theme()
-	remote := a.showsRemote(m)
-	trim := !r.quotes[m.ID]
-	key := docKey{m.ID, t.Dark, remote, trim}
-	doc, ok := r.docs[key]
-	if !ok {
-		link := t.Accent
-		if t.Dark {
-			link = t.Accent.Mix(ui.Hex("#ffffff"), .45)
+	radius := ui.Untrack(func() float32 { return c.Theme().Radius })
+	ui.DynamicOn(func() htmlState {
+		return htmlState{c.Theme().Dark, a.showsRemote(m), !r.quotes.Has(m.ID)}
+	}, func(st htmlState) {
+		key := docKey{m.ID, st.dark, st.remote, st.trim}
+		doc, ok := r.docs[key]
+		if !ok {
+			t := ui.Untrack(c.Theme)
+			link := s.Palette.Accent
+			if st.dark {
+				link = t.Accent.Mix(s.Hex("#ffffff"), .45)
+			}
+			doc = mailmime.Prepare(b.HTML, mailmime.Options{
+				CIDBase: "cid/",
+				Remote:  st.remote,
+				Trim:    st.trim,
+				Theme:   mailmime.Theme{Text: css(s.Palette.Text), Link: css(link), Quote: css(s.Palette.TextMuted.Alpha(.4)), Page: css(s.Palette.Background), Dark: st.dark},
+			})
+			r.docs[key] = doc
 		}
-		doc = mailmime.Prepare(b.HTML, mailmime.Options{
-			CIDBase: "cid/",
-			Remote:  remote,
-			Trim:    trim,
-			Theme:   mailmime.Theme{Text: css(t.Text), Link: css(link), Quote: css(t.TextMuted.Alpha(.4)), Page: css(t.Background), Dark: t.Dark},
-		})
-		r.docs[key] = doc
-	}
-	if doc.Remote > 0 && !remote {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(t.Radius).Background(t.Surface).Children(func() {
-			ui.Icon(c, iconImage).TextColor(t.TextMuted)
-			kit.Muted(c, locales.ReaderRemoteHidden()).Grow(1)
-			if kit.Button(c, locales.ReaderShowImages()).Clicked() {
-				r.remote[m.ID] = true
-			}
-			if m.From.Addr != "" && kit.Button(c, locales.ReaderAlwaysShowImages()).Clicked() {
-				a.settings.RemoteFrom = append(a.settings.RemoteFrom, m.From.Addr)
-				a.saveSettings()
-			}
-		})
-	}
-	slot := a.web.acquire(m.ID)
-	if slot == nil {
+		if doc.Remote > 0 && !st.remote {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(8, 12), s.Radius(radius), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Icon(iconImage).Style(s.TextColor(s.Palette.TextMuted))
+				kit.Muted(locales.ReaderRemoteHidden()).Style(s.Grow(1))
+				kit.Button(locales.ReaderShowImages()).OnClick(func() { r.remote.Add(m.ID) })
+				if m.From.Addr != "" {
+					kit.Button(locales.ReaderAlwaysShowImages()).OnClick(func() {
+						a.settings.RemoteFrom = append(a.settings.RemoteFrom, m.From.Addr)
+						a.saveSettings()
+					})
+				}
+			})
+		}
+		a.webBody(m.ID, doc.HTML)
+		a.quoteButton(m, doc.Trimmed)
+	})
+}
+
+// webBody shows a message's HTML in a web view of the pool, once one is
+// free.
+func (a *App) webBody(msg int64, html string) {
+	base := fmt.Sprintf("fumi://localhost/m%d/", msg)
+	var first *webSlot
+	var slot *ui.Signal[*webSlot]
+	release := a.web.take(msg, func(w *webSlot) {
+		w.show(html, base)
+		if slot == nil {
+			first = w
+		} else {
+			slot.Set(w)
+		}
+	})
+	ui.OnCleanup(release)
+	slot = ui.NewSignal(first)
+	if first == nil {
 		a.makeWebView()
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c)
-			kit.Muted(c, locales.ReaderPreparing())
-		})
-		return
 	}
-	slot.show(doc.HTML, fmt.Sprintf("fumi://localhost/m%d/", m.ID))
-	ui.WebView(c, slot.view).AlignSelf(ui.Stretch).Height(max(slot.height, 48))
-	a.quoteButton(c, m, doc.Trimmed)
+	ui.DynamicOn(slot.Get, func(w *webSlot) {
+		if w == nil {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spinner()
+				kit.Muted(locales.ReaderPreparing())
+			})
+			return
+		}
+		ui.WebView(w.view).Style(s.AlignSelf(s.Stretch), s.Height(func() float32 { return max(w.height.Get(), 48) }))
+	})
 }
 
 // showsRemote tells a message whose remote images load.
 func (a *App) showsRemote(m store.Message) bool {
-	return !a.settings.AskRemote || a.reader.remote[m.ID] || slices.Contains(a.settings.RemoteFrom, m.From.Addr)
+	st := a.shownSettings.Get()
+	return !st.AskRemote || a.reader.remote.Has(m.ID) || slices.Contains(st.RemoteFrom, m.From.Addr)
 }
 
-func (a *App) attachments(c *ui.Context, m store.Message) {
+func (a *App) attachments(m store.Message) {
+	c := ui.Current()
 	r := &a.reader
 	if len(m.Structure.Attachments) == 0 {
 		return
 	}
-	ui.Row(c).Wrap().Gap(12).AlignItems(ui.End).Children(func() {
+	radius := ui.Untrack(func() float32 { return c.Theme().Radius })
+	ui.Row().Style(s.Wrap(true), s.Gap(12), s.Align(s.End)).Children(func() {
 		for i, p := range m.Structure.Attachments {
 			name := p.Name
 			if name == "" {
 				name = locales.ReaderAttachmentNumber(i + 1)
 			}
 			key := fmt.Sprintf("%d/%v", m.ID, p.Path)
-			ui.Column(c.Key(key + "/card")).Gap(4).Children(func() {
+			getting := func() bool { return r.getting.Has(key) }
+			a.fetchThumb(m, p, key)
+			ui.Column().Key(key + "/card").Style(s.Gap(4)).Children(func() {
 				// A picture shows small above its name, as Gmail's.
-				if th := a.thumbOf(m, p, key); th.src != nil {
-					pic := kit.Button(c.Key(key+"/thumb"), "").Label(locales.ReaderOpenAttachment(name)).Tooltip(name).Padding(0).Radius(c.Theme().Radius).ClipY()
-					pic.Children(func() { ui.Image(c, th.src).Size(th.w, th.h) })
-					if pic.Clicked() {
-						a.openAttachment(m, p, key, name)
-					}
-				}
-				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-					btn := kit.Button(c.Key(key), "").Label(locales.ReaderOpenAttachment(name)).Tooltip(name).Disabled(r.getting[key])
+				ui.Show(func() bool { return r.thumbs.Get()[key].src != nil }, func() {
+					th := r.thumbs.Peek()[key]
+					kit.Button("").Key(key+"/thumb").Label(locales.ReaderOpenAttachment(name)).Tooltip(name).
+						Style(s.Padding(0), s.Radius(radius), s.Overflow(s.ClipY)).Children(func() {
+						ui.Image(th.src).Style(s.Width(th.w), s.Height(th.h))
+					}).OnClick(func() { a.openAttachment(m, p, key, name) })
+				})
+				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+					btn := kit.Button("").Key(key).Label(locales.ReaderOpenAttachment(name)).Tooltip(name).Disabled(getting)
 					btn.Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							if r.getting[key] {
-								ui.Spinner(c)
-							} else {
-								ui.Icon(c, iconPaperclip)
-							}
-							ui.Text(c, name).SingleLine().MaxWidth(220)
-							kit.Muted(c, size(p.Size))
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Show(getting, func() { ui.Spinner() }, func() { ui.Icon(iconPaperclip) })
+							ui.Text(name).Style(s.SingleLine(true), s.MaxWidth(220))
+							kit.Muted(size(p.Size))
 						})
 					})
 					btn.ContextMenu(func(menu *ui.Menu) {
-						if menu.Item(locales.ReaderOpen()).Chosen() {
+						menu.Item(locales.ReaderOpen()).OnClick(func() {
 							a.openAttachment(m, p, key, name)
-						}
-						if menu.Item(locales.ReaderSaveAs()).Chosen() {
+						})
+						menu.Item(locales.ReaderSaveAs()).OnClick(func() {
 							a.saveAttachment(m, p, key, name)
-						}
+						})
 					})
-					if btn.Clicked() {
-						a.openAttachment(m, p, key, name)
-					}
-					if kit.IconButton(c, key+"/save", iconDownload, locales.ReaderSaveAttachmentAs(name), locales.ReaderSaveAs()).Disabled(r.getting[key]).Clicked() {
-						a.saveAttachment(m, p, key, name)
-					}
+					btn.OnClick(func() { a.openAttachment(m, p, key, name) })
+					kit.IconButton(key+"/save", iconDownload, locales.ReaderSaveAttachmentAs(name), locales.ReaderSaveAs()).Disabled(getting).
+						OnClick(func() { a.saveAttachment(m, p, key, name) })
 				})
 			})
 		}
 	})
 }
 
-// thumbOf returns the picture of an image attached, fetching it the first
-// time it shows.
-func (a *App) thumbOf(m store.Message, p mailmime.Part, key string) thumb {
+// fetchThumb fetches the picture of an image attached, the first time it
+// shows.
+func (a *App) fetchThumb(m store.Message, p mailmime.Part, key string) {
 	r := &a.reader
-	if !strings.HasPrefix(p.Type, "image/") || p.Size > 10<<20 {
-		return thumb{}
-	}
-	if th, ok := r.thumbs[key]; ok {
-		return th
+	if !strings.HasPrefix(p.Type, "image/") || p.Size > 10<<20 || r.asked[key] {
+		return
 	}
 	e := a.engine(m.Account)
 	if e == nil {
-		return thumb{}
+		return
 	}
-	r.thumbs[key] = thumb{}
-	thread := r.thread
+	r.asked[key] = true
+	thread := r.thread.Peek()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -667,13 +872,16 @@ func (a *App) thumbOf(m store.Message, p mailmime.Part, key string) thumb {
 				}
 			}
 		}
-		a.update(func() {
-			if r.thread == thread {
-				r.thumbs[key] = th
+		a.post(func() {
+			if r.thread.Peek() == thread {
+				r.thumbs.Update(func(all map[string]thumb) map[string]thumb {
+					all = maps.Clone(all)
+					all[key] = th
+					return all
+				})
 			}
 		})
 	}()
-	return thumb{}
 }
 
 // openAttachment fetches an attachment into the cache and opens it with
@@ -684,7 +892,7 @@ func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string)
 	if e == nil {
 		return
 	}
-	r.getting[key] = true
+	r.getting.Add(key)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
@@ -697,8 +905,8 @@ func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string)
 				err = os.WriteFile(path, data, 0o600)
 			}
 		}
-		a.update(func() {
-			delete(r.getting, key)
+		a.post(func() {
+			r.getting.Delete(key)
 			if err == nil {
 				err = mygo.Shell.OpenPath(path)
 			}
@@ -722,20 +930,20 @@ func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string)
 		if err != nil || path == "" {
 			return
 		}
-		a.update(func() { r.getting[key] = true })
+		a.post(func() { r.getting.Add(key) })
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		data, err := e.FetchPart(ctx, m, p)
 		if err == nil {
 			err = os.WriteFile(path, data, 0o644)
 		}
-		a.update(func() {
-			delete(r.getting, key)
+		a.post(func() {
+			r.getting.Delete(key)
 			if err != nil {
 				a.fail(func() string { return locales.ReaderSaveFailed(errorText(err)) })
 				return
 			}
-			a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{Title: locales.ReaderSavedTo(path), Type: "success"} })
+			a.toast(func() ui.Toast { return ui.Toast{Title: locales.ReaderSavedTo(path), Type: "success"} })
 		})
 	}()
 }
@@ -756,7 +964,9 @@ func safeName(name string) string {
 	return name
 }
 
+// saveSettings saves the settings, and shows them as they are now.
 func (a *App) saveSettings() {
+	a.shownSettings.Notify()
 	if err := a.settings.Save(); err != nil {
 		log.Printf("settings: %v", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/config"
@@ -16,6 +17,7 @@ func TestUnifiedInbox(t *testing.T) {
 		t.Fatal("one account shows the unified inbox")
 	}
 	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "kaede@work.example", Username: "kaede", Color: config.Colors[1]})
+	h.shownAccounts.Notify()
 	boxes, err := h.store.SetMailboxes("b", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox}, {Name: "Archive", Role: store.RoleArchive}})
 	if err != nil {
 		t.Fatal(err)
@@ -36,13 +38,13 @@ func TestUnifiedInbox(t *testing.T) {
 		t.Fatalf("unified %q", h.tt.Texts())
 	}
 	h.shot(t, "unified")
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	if _, ok := h.tt.Find("账户颜色"); !ok {
 		t.Errorf("no color in settings: %q", h.tt.Texts())
 	}
 	h.shot(t, "settings-colors")
-	h.setAccountColor("b", ui.Hex("#10b981"))
+	h.setAccountColor("b", s.Hex("#10b981"))
 	if acc, _ := h.account("b"); acc.Color != "#10b981" {
 		t.Errorf("color %q", acc.Color)
 	}
@@ -54,7 +56,7 @@ func TestUnifiedInbox(t *testing.T) {
 	if !h.tt.HasText("mio@work.example") {
 		t.Fatalf("not opened: %q", h.tt.Texts())
 	}
-	h.tt.ClickWith(ui.Cmd, "GitHub")
+	h.clickWith(ui.Cmd, "GitHub")
 	h.settle()
 	h.tt.Key(0, ui.KeyE)
 	h.settle()

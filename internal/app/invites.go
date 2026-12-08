@@ -11,6 +11,7 @@ import (
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-message/mail"
 
@@ -68,37 +69,41 @@ func (a *App) invitation(m store.Message, b store.Body) *invite.Invite {
 
 // inviteCard shows the event a message carries above its text, with the
 // user's answer to it.
-func (a *App) inviteCard(c *ui.Context, m store.Message) {
-	b, ok := a.reader.bodies[m.ID]
-	if !ok || b.Calendar == "" {
-		return
-	}
-	inv := a.invitation(m, b)
-	if inv == nil {
-		return
-	}
-	t := c.Theme()
+func (a *App) inviteCard(m store.Message) {
+	ui.DynamicOn(func() string { return a.reader.bodies.Get()[m.ID].Calendar }, func(calendar string) {
+		if calendar == "" {
+			return
+		}
+		if inv := a.invitation(m, store.Body{Calendar: calendar}); inv != nil {
+			a.inviteView(m, inv, calendar)
+		}
+	})
+}
+
+var inviteLook = s.Of(s.Width(s.Fill), s.Gap(6), s.Padding(12, 16), s.Radius(kit.PanelRadius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+
+func (a *App) inviteView(m store.Message, inv *invite.Invite, calendar string) {
 	acc, _ := a.account(m.Account)
-	ui.Column(c.Key("invite")).FillWidth().Gap(6).Padding(12, 16).Radius(kit.PanelRadius).Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconCalendar).Size(18, 18).TextColor(t.Accent)
+	ui.Column().Key("invite").Style(inviteLook).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(iconCalendar).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
 			summary := inv.Summary
 			if summary == "" {
 				summary = locales.InvitesNoTitle()
 			}
-			title := ui.Text(c, summary).FontWeight(600).Grow(1).MinWidth(0).Selectable()
+			title := ui.Text(summary).Style(s.FontWeight(600), s.Grow(1), s.MinWidth(0)).Selectable()
 			if inv.Cancelled {
-				title.TextColor(t.TextMuted).Strikethrough()
-				ui.Badge(c, locales.InvitesCancelled())
+				title.Style(s.TextColor(s.Palette.TextMuted), s.Strikethrough(true))
+				ui.Badge(locales.InvitesCancelled())
 			}
 		})
 		when := eventTime(inv, time.Now())
 		if inv.Recurs {
 			when = locales.InvitesRepeats(when)
 		}
-		ui.Text(c, when).Selectable()
+		ui.Text(when).Selectable()
 		if inv.Location != "" {
-			kit.Muted(c, inv.Location).Selectable()
+			kit.Muted(inv.Location).Selectable()
 		}
 		people := ""
 		n := len(inv.Attendees)
@@ -114,43 +119,41 @@ func (a *App) inviteCard(c *ui.Context, m store.Message) {
 			people = locales.InvitesGuests(n)
 		}
 		if people != "" {
-			kit.Muted(c, people)
+			kit.Muted(people)
 		}
 		if inv.Method == invite.Reply && len(inv.Attendees) > 0 {
 			who := inv.Attendees[0]
 			if ans, ok := answerOf(who.Status); ok {
-				ui.Text(c, ans.theirs(personName(who))).FontWeight(600)
+				ui.Text(ans.theirs(personName(who))).Style(s.FontWeight(600))
 			}
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Margin(6, 0, 0, 0)).Children(func() {
 			if a.canAnswer(inv, acc) {
-				answered := a.answered(inv, acc)
-				for _, ans := range answers {
-					var btn ui.Element
-					if answered == ans.status {
-						btn = ui.PrimaryButton(c.Key("answer-"+ans.status), ans.button())
-					} else {
-						btn = kit.Button(c.Key("answer-"+ans.status), ans.button())
+				ui.DynamicOn(func() string {
+					a.shownSettings.Get()
+					return a.answered(inv, acc)
+				}, func(answered string) {
+					for _, ans := range answers {
+						if answered == ans.status {
+							ui.PrimaryButton(ans.button()).Key("answer-" + ans.status)
+						} else {
+							kit.Button(ans.button()).Key("answer-" + ans.status).OnClick(func() { a.answer(m, inv, acc, ans.status) })
+						}
 					}
-					if btn.Clicked() && answered != ans.status {
-						a.answer(m, inv, acc, ans.status)
+					if ans, ok := answerOf(answered); ok {
+						// The answer shows at once; until the reply leaves, the
+						// card says it has not.
+						kit.Muted(func() string {
+							if slices.ContainsFunc(a.outgoing.Get(), func(it mailout.Item) bool { return it.Answers == m.ID && !it.Sent }) {
+								return ans.waiting()
+							}
+							return ans.yours()
+						})
 					}
-				}
-				if ans, ok := answerOf(answered); ok {
-					// The answer shows at once; until the reply leaves, the
-					// card says it has not.
-					waiting := slices.ContainsFunc(a.outgoing, func(it mailout.Item) bool { return it.Answers == m.ID && !it.Sent })
-					if waiting {
-						kit.Muted(c, ans.waiting())
-					} else {
-						kit.Muted(c, ans.yours())
-					}
-				}
+				})
 			}
-			ui.Spacer(c)
-			if kit.Button(c.Key("export"), locales.InvitesExport()).Clicked() {
-				a.exportEvent(inv, b.Calendar)
-			}
+			ui.Spacer()
+			kit.Button(locales.InvitesExport()).Key("export").OnClick(func() { a.exportEvent(inv, calendar) })
 		})
 	})
 }
@@ -254,12 +257,12 @@ func (a *App) exportEvent(inv *invite.Invite, data string) {
 			return
 		}
 		err = os.WriteFile(path, []byte(data), 0o600)
-		a.update(func() {
+		a.post(func() {
 			if err != nil {
 				a.fail(func() string { return locales.InvitesExportFailed(err.Error()) })
 				return
 			}
-			a.toasts = append(a.toasts, func() ui.Toast { return ui.Toast{ID: "export", Title: locales.InvitesExported(), Type: "success"} })
+			a.toast(func() ui.Toast { return ui.Toast{ID: "export", Title: locales.InvitesExported(), Type: "success"} })
 		})
 	}()
 }

@@ -12,7 +12,7 @@ import (
 )
 
 func (h *harness) box(name string) store.Mailbox {
-	for _, b := range h.boxes["a"] {
+	for _, b := range h.boxes.Peek()["a"] {
 		if b.Name == name {
 			return b
 		}
@@ -191,8 +191,8 @@ func TestKeys(t *testing.T) {
 	if !h.tt.HasText("notifications@github.com") || h.tt.HasText("已归档会话") {
 		t.Errorf("E archived while typing: %q", h.tt.Texts())
 	}
-	if h.typed != "e" {
-		t.Errorf("typed %q", h.typed)
+	if h.typed.Peek() != "e" {
+		t.Errorf("typed %q", h.typed.Peek())
 	}
 }
 
@@ -200,7 +200,7 @@ func TestPickSeveral(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("GitHub")
 	h.settle()
-	h.tt.ClickWith(ui.Cmd, "Fastmail")
+	h.clickWith(ui.Cmd, "Fastmail")
 	h.settle()
 	if !h.tt.HasText("已选择 2 个会话") {
 		t.Fatalf("%q", h.tt.Texts())
@@ -232,7 +232,7 @@ func TestCheckBoxes(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.tt.HasText("已选择 1 个会话") || len(h.picked()) != 1 || h.picked()[0] == h.reader.thread {
+	if !h.tt.HasText("已选择 1 个会话") || len(h.picked()) != 1 || h.picked()[0] == h.reader.thread.Peek() {
 		t.Fatalf("one checked: %q %v", h.tt.Texts(), h.picked())
 	}
 	if box, _ := h.tt.AccessByRole(ui.RoleCheckBox, "选择 [Bush2021/fumi] Add the reader (#12)"); box.Checked {
@@ -249,8 +249,8 @@ func TestCheckBoxes(t *testing.T) {
 	}
 	h.tt.Click("全选")
 	h.settle()
-	if n := len(h.picked()); n != len(h.list.threads) {
-		t.Errorf("全选 checked %d of %d", n, len(h.list.threads))
+	if n := len(h.picked()); n != len(h.list.threads.Peek()) {
+		t.Errorf("全选 checked %d of %d", n, len(h.list.threads.Peek()))
 	}
 	h.tt.Click("全选")
 	h.settle()
@@ -261,8 +261,8 @@ func TestCheckBoxes(t *testing.T) {
 	h.settle()
 	h.tt.Click("GitHub")
 	h.settle()
-	if h.list.checked() || h.reader.thread != h.list.threads[0] {
-		t.Errorf("a click on the row: checked %v, open %d", h.picked(), h.reader.thread)
+	if h.list.checked() || h.reader.thread.Peek() != h.list.threads.Peek()[0] {
+		t.Errorf("a click on the row: checked %v, open %d", h.picked(), h.reader.thread.Peek())
 	}
 }
 
@@ -337,7 +337,7 @@ func TestShiftCheck(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("选择 [Bush2021/fumi] Add the reader (#12)")
 	h.settle()
-	h.tt.ClickWith(ui.Shift, "选择 Weekly digest: Go 1.27.4 released")
+	h.clickWith(ui.Shift, "选择 Weekly digest: Go 1.27.4 released")
 	h.settle()
 	if !h.tt.HasText("已选择 4 个会话") {
 		t.Fatalf("%q", h.tt.Texts())
@@ -353,7 +353,7 @@ func TestRightClick(t *testing.T) {
 		t.Fatalf("%v: %q", err, h.tt.Menu())
 	}
 	h.settle()
-	if h.reader.thread != 0 {
+	if h.reader.thread.Peek() != 0 {
 		t.Error("the thread opened")
 	}
 	if f := h.flags(t, "INBOX"); f["g1"]&store.Seen != 0 || f["g1"]&store.Flagged == 0 {
@@ -371,8 +371,8 @@ func TestRightClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.inline == nil || !slices.Contains(h.inline.to, "Fastmail <billing@fastmail.com>") {
-		t.Fatalf("no reply to Fastmail: %+v", h.inline)
+	if cm := h.inline.Peek(); cm == nil || !slices.Contains(cm.to.Peek(), "Fastmail <billing@fastmail.com>") {
+		t.Fatalf("no reply to Fastmail: %+v", h.inline.Peek())
 	}
 	h.tt.Type("好的")
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
@@ -405,13 +405,13 @@ func TestReplyStaysInTab(t *testing.T) {
 	h.settle()
 	h.tt.Click("GitHub")
 	h.settle()
-	thread := h.reader.thread
+	thread := h.reader.thread.Peek()
 	inbox := h.box("INBOX")
 	sent := h.box("Sent")
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: sent.ID, UID: 9, MessageID: "g2", Subject: "Re: [Bush2021/fumi] Add the reader (#12)",
 		From: store.Address{Addr: "me@kaede.dev"}, Date: time.Now(), Flags: store.Seen, References: []string{"g1"}}})
 	h.settle()
-	if h.reader.thread != thread || !h.tt.HasText("GitHub, 我") {
+	if h.reader.thread.Peek() != thread || !h.tt.HasText("GitHub, 我") {
 		t.Errorf("the thread left: %q", h.tt.Texts())
 	}
 	_ = inbox
@@ -425,12 +425,12 @@ func TestSearchClosesThread(t *testing.T) {
 	h.settle()
 	h.search("reader")
 	h.settle()
-	if h.reader.thread == 0 || h.list.chosen != 0 {
-		t.Fatalf("found and closed: %d %d", h.reader.thread, h.list.chosen)
+	if h.reader.thread.Peek() == 0 || h.list.chosen.Peek() != h.reader.thread.Peek() {
+		t.Fatalf("found and closed: %d %d", h.reader.thread.Peek(), h.list.chosen.Peek())
 	}
 	h.search("invoice")
 	h.settle()
-	if h.reader.thread != 0 {
+	if h.reader.thread.Peek() != 0 {
 		t.Errorf("the thread stays: %q", h.tt.Texts())
 	}
 }
@@ -439,7 +439,7 @@ func TestMoreKeys(t *testing.T) {
 	h := newHarness(t, false)
 	h.tt.Click("林晓, 我")
 	h.settle()
-	thread := h.reader.thread
+	thread := h.reader.thread.Peek()
 	// ; opens every message, : folds them.
 	h.tt.Key(0, ui.KeySemicolon)
 	h.settle()
@@ -449,12 +449,12 @@ func TestMoreKeys(t *testing.T) {
 	// U closes the thread, O opens it again.
 	h.tt.Key(0, ui.KeyU)
 	h.settle()
-	if h.reader.thread != 0 {
+	if h.reader.thread.Peek() != 0 {
 		t.Fatal("U left the thread open")
 	}
 	h.tt.Key(0, ui.KeyO)
 	h.settle()
-	if h.reader.thread != thread {
+	if h.reader.thread.Peek() != thread {
 		t.Fatal("O did not open it again")
 	}
 	// X checks the row chosen; * N unchecks all, * A checks all.
@@ -466,7 +466,7 @@ func TestMoreKeys(t *testing.T) {
 	h.tt.Key(ui.Shift, ui.Key8)
 	h.tt.Key(0, ui.KeyA)
 	h.settle()
-	if n := len(h.picked()); n != len(h.list.threads) {
+	if n := len(h.picked()); n != len(h.list.threads.Peek()) {
 		t.Errorf("* A checked %d", n)
 	}
 	h.tt.Key(ui.Shift, ui.Key8)
@@ -480,7 +480,7 @@ func TestMoreKeys(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyBracketLeft)
 	h.settle()
-	if h.reader.thread != thread {
-		t.Errorf("[ opened %d, not the newer %d", h.reader.thread, thread)
+	if h.reader.thread.Peek() != thread {
+		t.Errorf("[ opened %d, not the newer %d", h.reader.thread.Peek(), thread)
 	}
 }

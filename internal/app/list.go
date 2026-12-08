@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -107,32 +108,26 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 
 // threadList is the list of threads beside the reader.
 type threadList struct {
-	account string
-	mailbox int64
-	query   string // the search typed, which the list shows the results of
-	inbox   bool
-	unified bool
-	tab     store.Category
-	server  bool
-	from    map[int64]string // see listed
-	owners  map[int64]owner
-	unread  [4]int
+	src    *ui.Signal[listSource]
+	from   map[int64]string // see listed
+	owners map[int64]owner
+	unread *ui.Signal[[4]int]
 
-	threads []int64
-	loaded  bool                      // threads came for this source
-	rows    map[int64]store.ThreadRow // what the rows show, kept while they reload
-	fresh   map[int64]bool            // the rows read since the threads last came
-	loading bool                      // rows are being read
-	state   ui.ListState
-	chosen  int
-	picks   ui.Selection[int64] // the threads chosen, when several are
+	threads *ui.Signal[[]int64]
+	loaded  *ui.Signal[bool]                      // threads came for this source
+	rows    map[int64]*ui.Signal[store.ThreadRow] // what the rows show, kept while they reload
+	fresh   map[int64]bool                        // the rows read since the threads last came
+	loading bool                                  // rows are being read
+	need    []int64                               // rows shown without a fresh row
+	chosen  *ui.Signal[int64]                     // the thread the list's choice is on
+	picks   *ui.Set[int64]                        // the threads chosen, when several are
 	// checking is set while the threads in picks were checked with the
 	// boxes, which choose even one without opening it; seen is what the
 	// list held then, which a click on a row changes.
-	checking bool
+	checking *ui.Signal[bool]
 	seen     choice
-	opened   int64 // the thread the reader shows
-	want     int64 // a thread to choose when the threads come
+	opened   *ui.Signal[int64] // the thread the reader shows
+	want     int64             // a thread to choose when the threads come
 	// keep is the thread the reader showed as the list changed: chosen
 	// when the threads come if they hold it, else the reader closes.
 	keep int64
@@ -141,6 +136,18 @@ type threadList struct {
 	anchor int64
 	// newer makes the thread a move leaves open the newer one.
 	newer bool
+	view  *ui.ListElement[int64, int64]
+}
+
+func (l *threadList) init() {
+	l.src = ui.NewSignal(listSource{})
+	l.unread = ui.NewSignal([4]int{})
+	l.threads = ui.NewSignalFunc([]int64(nil), slices.Equal)
+	l.loaded = ui.NewSignal(false)
+	l.rows, l.fresh = map[int64]*ui.Signal[store.ThreadRow]{}, map[int64]bool{}
+	l.chosen, l.opened = ui.NewSignal[int64](0), ui.NewSignal[int64](0)
+	l.picks = ui.NewSet[int64]()
+	l.checking = ui.NewSignal(false)
 }
 
 type choice struct {
@@ -149,17 +156,15 @@ type choice struct {
 }
 
 func (l *threadList) choice() choice {
-	ch := choice{picks: slices.Sorted(l.picks.All())}
-	if l.chosen >= 0 && l.chosen < len(l.threads) {
-		ch.chosen = l.threads[l.chosen]
-	}
-	return ch
+	return choice{chosen: l.chosen.Get(), picks: slices.Sorted(slices.Values(l.picks.Keys()))}
 }
+
+func sameChoice(x, y choice) bool { return x.chosen == y.chosen && slices.Equal(x.picks, y.picks) }
 
 // checked tells whether the threads in picks are a choice of several to
 // act on, rather than the one open.
 func (l *threadList) checked() bool {
-	return l.picks.Len() > 1 || l.checking && l.picks.Len() > 0
+	return l.picks.Len() > 1 || l.checking.Get() && l.picks.Len() > 0
 }
 
 // check checks or unchecks a thread's box, and with shift the boxes
@@ -169,106 +174,158 @@ func (l *threadList) check(id int64, on, shift bool) {
 	if !l.checked() {
 		l.picks.Clear()
 	}
-	from, to := slices.Index(l.threads, l.anchor), slices.Index(l.threads, id)
+	threads := l.threads.Peek()
+	from, to := slices.Index(threads, l.anchor), slices.Index(threads, id)
 	if !shift || from < 0 || to < 0 {
 		from = to
 	}
 	for i := min(from, to); i <= max(from, to); i++ {
-		if i < 0 {
-			continue
-		}
-		if on {
-			l.picks.Add(l.threads[i])
-		} else {
-			l.picks.Remove(l.threads[i])
+		if i >= 0 {
+			l.picks.Set(threads[i], on)
 		}
 	}
 	l.anchor = id
-	l.checking = l.picks.Len() > 0
-	l.seen = l.choice()
+	l.checking.Set(l.picks.PeekLen() > 0)
+	l.seen = ui.Untrack(l.choice)
 }
 
 // checkAll checks every thread listed, or none.
 func (l *threadList) checkAll(on bool) {
-	l.picks.Clear()
+	threads := l.threads.Peek()
 	if on {
-		for _, id := range l.threads {
-			l.picks.Add(id)
-		}
+		l.picks.Replace(threads...)
+	} else {
+		l.picks.Clear()
 	}
-	l.checking = on && len(l.threads) > 0
-	l.seen = l.choice()
+	l.checking.Set(on && len(threads) > 0)
+	l.seen = ui.Untrack(l.choice)
 }
 
 // clicked ends the checking once the list's choice changed by a click or
 // a key, unless that left several threads chosen.
-func (l *threadList) clicked() {
-	if !l.checking {
+func (l *threadList) clicked(now choice) {
+	if !l.checking.Peek() || sameChoice(now, l.seen) {
 		return
 	}
-	now := l.choice()
-	if now.chosen == l.seen.chosen && slices.Equal(now.picks, l.seen.picks) {
-		return
-	}
-	l.checking = l.picks.Len() > 1
+	l.checking.Set(l.picks.PeekLen() > 1)
 	l.seen = now
 }
 
-func (l *threadList) source() listSource {
-	return listSource{l.account, l.mailbox, l.query, l.inbox, l.unified, l.tab, l.server}
-}
+func (l *threadList) source() listSource { return l.src.Get() }
 
 // show shows a source afresh.
 func (l *threadList) show(s listSource) {
-	*l = threadList{account: s.account, mailbox: s.mailbox, query: s.query, inbox: s.inbox, unified: s.unified, tab: s.tab, server: s.server,
-		rows: map[int64]store.ThreadRow{}, fresh: map[int64]bool{}, chosen: -1}
-}
-
-// choose chooses row i alone, as a click on it does: the list's choice
-// follows its thread as rows come and go only while the selection holds it.
-func (l *threadList) choose(i int) {
+	l.src.Set(s)
+	l.from, l.owners = nil, nil
+	l.unread.Set([4]int{})
+	l.threads.Set(nil)
+	l.loaded.Set(false)
+	clear(l.fresh)
+	l.need = nil
+	l.chosen.Set(0)
 	l.picks.Clear()
-	l.checking = false
-	if i >= 0 && i < len(l.threads) {
-		l.picks.Add(l.threads[i])
-	}
-	// The view sets it too, but a list reset has not been built yet.
-	l.state.Selected = &l.chosen
-	l.state.Choose(i)
+	l.checking.Set(false)
+	l.seen = choice{}
+	l.opened.Set(0)
+	l.want, l.keep, l.anchor, l.newer = 0, 0, 0, false
 }
 
-func (l *threadList) setThreads(got listed) {
-	l.threads, l.from, l.owners, l.unread = got.threads, got.from, got.owners, got.unread
-	if l.want != 0 {
-		if i := slices.Index(l.threads, l.want); i >= 0 {
-			l.choose(i)
-			l.want = 0
+// choose chooses a thread's row alone, as a click on it does, or none.
+func (l *threadList) choose(id int64) {
+	l.picks.Clear()
+	l.checking.Set(false)
+	if id != 0 && slices.Contains(l.threads.Peek(), id) {
+		l.picks.Add(id)
+	} else {
+		id = 0
+	}
+	l.chosen.Set(id)
+}
+
+// row is what the row of a thread shows.
+func (l *threadList) row(id int64) *ui.Signal[store.ThreadRow] {
+	r, ok := l.rows[id]
+	if !ok {
+		r = ui.NewSignalFunc(store.ThreadRow{}, func(x, y store.ThreadRow) bool { return reflect.DeepEqual(x, y) })
+		l.rows[id] = r
+	}
+	return r
+}
+
+// rowOf is what the row of a thread shows now.
+func (l *threadList) rowOf(id int64) store.ThreadRow {
+	if r, ok := l.rows[id]; ok {
+		return r.Peek()
+	}
+	return store.ThreadRow{}
+}
+
+func (a *App) setThreads(got listed) {
+	l := &a.list
+	l.threads.Set(got.threads)
+	l.from, l.owners = got.from, got.owners
+	l.unread.Set(got.unread)
+	if l.want != 0 && slices.Contains(got.threads, l.want) {
+		l.choose(l.want)
+		l.want = 0
+	}
+	l.loaded.Set(true)
+	clear(l.fresh)
+	for id := range l.rows {
+		if !slices.Contains(got.threads, id) {
+			delete(l.rows, id)
 		}
 	}
-	l.loaded = true
-	clear(l.fresh)
+	// The rows in view stay: they read theirs again.
+	if l.view != nil && l.view.Valid() {
+		first, last := l.view.Visible()
+		for i := max(first, 0); i <= last && i < len(got.threads); i++ {
+			l.need = append(l.need, got.threads[i])
+		}
+	}
+	a.readRows()
 }
 
-// rowsNeeded reads the rows the list built without a fresh row for, and
-// those around them, which scrolling shows next.
-func (a *App) rowsNeeded(need []int) {
+// needRow asks for the row of a thread shown, once the rows in view are
+// made.
+func (a *App) needRow(id int64) {
 	l := &a.list
-	if len(need) == 0 || l.loading {
+	l.need = append(l.need, id)
+	if len(l.need) == 1 {
+		ui.Current().Post(a.readRows)
+	}
+}
+
+// readRows reads the rows the list made without a fresh row for, and
+// those around them, which scrolling shows next.
+func (a *App) readRows() {
+	l := &a.list
+	if len(l.need) == 0 || l.loading {
 		return
 	}
-	lo, hi := slices.Min(need)-40, slices.Max(need)+40
-	lo, hi = max(lo, 0), min(hi, len(l.threads)-1)
+	threads := l.threads.Peek()
+	lo, hi := len(threads), -1
+	for _, id := range l.need {
+		if i := slices.Index(threads, id); i >= 0 {
+			lo, hi = min(lo, i), max(hi, i)
+		}
+	}
+	l.need = nil
+	if hi < 0 {
+		return
+	}
+	lo, hi = max(lo-40, 0), min(hi+40, len(threads)-1)
 	var ids []int64
-	for i := lo; i <= hi; i++ {
-		if !l.fresh[l.threads[i]] {
-			ids = append(ids, l.threads[i])
+	for _, id := range threads[lo : hi+1] {
+		if !l.fresh[id] {
+			ids = append(ids, id)
 		}
 	}
 	if len(ids) == 0 {
 		return
 	}
 	l.loading = true
-	src := l.source()
+	src := l.src.Peek()
 	owners := map[owner][]int64{}
 	for _, id := range ids {
 		o, ok := l.owners[id]
@@ -289,17 +346,17 @@ func (a *App) rowsNeeded(need []int) {
 			}
 			maps.Copy(rows, got)
 		}
-		a.update(func() {
+		a.post(func() {
 			l.loading = false
-			if l.source() != src {
-				return
-			}
-			for _, id := range ids {
-				l.fresh[id] = true
-				if r, ok := rows[id]; ok {
-					l.rows[id] = r
+			if l.src.Peek() == src {
+				for _, id := range ids {
+					l.fresh[id] = true
+					if r, ok := rows[id]; ok {
+						l.row(id).Set(r)
+					}
 				}
 			}
+			a.readRows()
 		})
 	}()
 }

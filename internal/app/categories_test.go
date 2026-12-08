@@ -4,13 +4,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/Bush2021/fumi/internal/store"
 )
 
 func TestOneInbox(t *testing.T) {
 	h := newHarness(t, false)
 	h.settings.Categories = nil
-	h.nav = navSettings
+	h.nav.Set(navSettings)
 	h.settle()
 	h.shot(t, "settings-tabs")
 	// The switch is at the end of the row its label starts.
@@ -18,7 +20,7 @@ func TestOneInbox(t *testing.T) {
 	if !ok {
 		t.Fatalf("%q", h.tt.Texts())
 	}
-	h.tt.ClickAt(1214, r.Y+r.H)
+	h.tt.ClickAt(ui.Point{X: 1214, Y: r.Y + r.H})
 	h.settle()
 	if !h.settings.OneInbox || h.tt.HasText("只通知「重要」里的新邮件。") {
 		t.Fatalf("one inbox %v: %q", h.settings.OneInbox, h.tt.Texts())

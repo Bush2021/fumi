@@ -5,11 +5,13 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/locales"
 )
@@ -22,40 +24,77 @@ const maxWebViews = 4
 // webSlot is a web view showing an HTML message.
 type webSlot struct {
 	view   *mygo.WebView
-	msg    int64
+	msg    int64 // the message it shows, or showed last
+	holder *int  // the body showing it, nil while it is free
 	html   string
-	base   string  // inline images load from it, by message
-	height float32 // its page's, as it measured it
-	seen   int     // the frame that last showed it
-	gen    int     // counts the pages loaded, to tell a height of the page shown
+	base   string              // inline images load from it, by message
+	height *ui.Signal[float32] // its page's, as it measured it
+	gen    int                 // counts the pages loaded, to tell a height of the page shown
 	stop   context.CancelFunc
 }
 
 // webPool keeps the web views of the window, made as HTML messages first
 // need them and given to others as they close.
 type webPool struct {
-	slots  []*webSlot
-	frame  int
-	making bool
+	slots   []*webSlot
+	waiting []*webWait
+	making  bool
 }
 
-// acquire returns the web view showing msg, or one no message showed in
-// the frames before, nil when every one shows another.
-func (p *webPool) acquire(msg int64) *webSlot {
+// webWait is a body waiting for a web view.
+type webWait struct {
+	msg int64
+	got func(*webSlot)
+}
+
+// take gives got a web view for msg, at once or once one is free: the
+// one that showed msg last if it is free, else another. release gives it
+// back, or stops waiting.
+func (p *webPool) take(msg int64, got func(*webSlot)) (release func()) {
+	holder := new(int)
 	var free *webSlot
 	for _, s := range p.slots {
-		if s.msg == msg {
-			s.seen = p.frame
-			return s
-		}
-		if s.seen < p.frame-1 && (free == nil || s.seen < free.seen) {
+		if s.holder == nil && (free == nil || s.msg == msg) {
 			free = s
 		}
 	}
 	if free != nil {
-		free.msg, free.seen = msg, p.frame
+		free.msg, free.holder = msg, holder
+		got(free)
+		return func() { p.give(free, holder) }
 	}
-	return free
+	w := &webWait{msg, func(s *webSlot) {
+		s.msg, s.holder = msg, holder
+		got(s)
+	}}
+	p.waiting = append(p.waiting, w)
+	return func() {
+		if i := slices.Index(p.waiting, w); i >= 0 {
+			p.waiting = slices.Delete(p.waiting, i, i+1)
+			return
+		}
+		for _, s := range p.slots {
+			p.give(s, holder)
+		}
+	}
+}
+
+// give frees a web view its holder is done with, for a body waiting.
+func (p *webPool) give(s *webSlot, holder *int) {
+	if s.holder != holder {
+		return
+	}
+	s.holder = nil
+	p.handOn(s)
+}
+
+// handOn gives a free web view to the first body waiting.
+func (p *webPool) handOn(s *webSlot) {
+	if len(p.waiting) > 0 {
+		w := p.waiting[0]
+		p.waiting = p.waiting[1:]
+		w.got(s)
+	}
 }
 
 // show loads a page into the web view, unless it shows it already.
@@ -63,7 +102,8 @@ func (s *webSlot) show(html, base string) {
 	if s.html == html && s.base == base {
 		return
 	}
-	s.html, s.base, s.height = html, base, 0
+	s.html, s.base = html, base
+	s.height.Set(0)
 	s.view.Page().LoadHTML(html, base)
 }
 
@@ -91,11 +131,12 @@ func (a *App) makeWebView() {
 			a.fail(func() string { return locales.WebCannotShowHTML(err.Error()) })
 			return
 		}
-		s := &webSlot{view: v, seen: -10}
+		s := &webSlot{view: v, height: ui.NewSignal[float32](0)}
 		page := v.Page()
 		keepPage(page)
 		page.OnDidFinishLoad(func() { a.measure(s) })
 		a.web.slots = append(a.web.slots, s)
+		a.web.handOn(s)
 	})
 }
 
@@ -178,9 +219,9 @@ func (a *App) measure(s *webSlot) {
 			if !ok {
 				return
 			}
-			a.update(func() {
+			a.post(func() {
 				if s.gen == gen {
-					s.height = float32(h)
+					s.height.Set(float32(h))
 				}
 			})
 		}

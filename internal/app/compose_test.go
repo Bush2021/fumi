@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 	"github.com/emersion/go-message/mail"
 
 	"github.com/Bush2021/fumi/internal/config"
@@ -28,7 +29,7 @@ func TestReply(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
 	h.settle()
-	if !slices.Contains(h.inline.to, "林晓 <lin@example.com>") || !h.tt.HasText("发给") || !h.tt.HasText("显示原文") {
+	if !slices.Contains(h.inline.Peek().to.Peek(), "林晓 <lin@example.com>") || !h.tt.HasText("发给") || !h.tt.HasText("显示原文") {
 		t.Fatalf("no reply: %q", h.tt.Texts())
 	}
 	h.shot(t, "reply")
@@ -36,7 +37,7 @@ func TestReply(t *testing.T) {
 	h.settle()
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
-	if h.inline != nil {
+	if h.inline.Peek() != nil {
 		t.Fatal("the composer is still open")
 	}
 	items, _ := h.outbox.List()
@@ -88,7 +89,7 @@ func TestDraftKeptAndDropped(t *testing.T) {
 	h.settle()
 	h.tt.Advance(2 * time.Second)
 	h.settle()
-	cm := h.inline
+	cm := h.inline.Peek()
 	if cm.messageID == "" {
 		t.Fatal("no Message-ID")
 	}
@@ -104,7 +105,7 @@ func TestDraftKeptAndDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.doc.Text().PlainText() != cm.doc.Text().PlainText() || back.subject != "Re: 本周周报" || back.inReplyTo != "w3" || back.quote.Intro == "" {
+	if back.doc.Text().PlainText() != cm.doc.Text().PlainText() || back.subject.Peek() != "Re: 本周周报" || back.inReplyTo != "w3" || back.quote.Intro == "" {
 		t.Errorf("loaded %+v", back)
 	}
 	h.discard(cm)
@@ -131,17 +132,18 @@ func TestSuggestAddresses(t *testing.T) {
 	h.tt.Key(0, ui.KeyDown)
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if len(h.inline.to) != 1 || h.inline.to[0] != "林晓 <lin@example.com>" {
-		t.Errorf("to %q", h.inline.to)
+	cm := h.inline.Peek()
+	if to := cm.to.Peek(); len(to) != 1 || to[0] != "林晓 <lin@example.com>" {
+		t.Errorf("to %q", to)
 	}
-	if h.inline.subject != "Fwd: [Bush2021/fumi] Add the reader (#12)" {
-		t.Errorf("subject %q", h.inline.subject)
+	if s := cm.subject.Peek(); s != "Fwd: [Bush2021/fumi] Add the reader (#12)" {
+		t.Errorf("subject %q", s)
 	}
 }
 
 func TestDraftKeepsReplacedFile(t *testing.T) {
 	h := newHarness(t, false)
-	cm := newComposer("a")
+	cm := newComposer("a", richtext.NewText(""))
 	cm.messageID = "x@kaede.dev"
 	cm.quote.Inline = []mailout.Inline{{ContentID: "logo@x", Name: "logo.png", Type: "image/png", Data: []byte("png")}}
 	save := func() {
@@ -149,16 +151,16 @@ func TestDraftKeepsReplacedFile(t *testing.T) {
 		h.saveLocal(cm, true, done)
 		<-done
 	}
-	cm.files = []attachment{{"report.pdf", "application/pdf", []byte("first")}}
+	cm.files.Set([]attachment{{"report.pdf", "application/pdf", []byte("first")}})
 	save()
-	cm.files = []attachment{{"report.pdf", "application/pdf", []byte("second")}}
+	cm.files.Set([]attachment{{"report.pdf", "application/pdf", []byte("second")}})
 	save()
 	back, err := h.loadDraft(store.Message{Account: "a", MessageID: cm.messageID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(back.files) != 1 || back.files[0].name != "report.pdf" || string(back.files[0].data) != "second" {
-		t.Errorf("files %+v", back.files)
+	if files := back.files.Peek(); len(files) != 1 || files[0].name != "report.pdf" || string(files[0].data) != "second" {
+		t.Errorf("files %+v", files)
 	}
 	if len(back.quote.Inline) != 1 || string(back.quote.Inline[0].Data) != "png" {
 		t.Errorf("the quote's pictures %+v", back.quote.Inline)
@@ -178,8 +180,8 @@ func TestSendKeepsComposerUntilQueued(t *testing.T) {
 	h.settle()
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
-	cm := h.inline
-	if cm == nil || cm.sent || cm.dropped || !strings.Contains(cm.err, "发件箱") {
+	cm := h.inline.Peek()
+	if cm == nil || cm.sent || cm.dropped || !strings.Contains(cm.err.Peek(), "发件箱") {
 		t.Fatalf("composer after a failed send %+v", cm)
 	}
 	if _, err := os.Stat(filepath.Join(h.draftDir(cm.messageID), "draft.json")); err != nil {
@@ -220,8 +222,8 @@ func TestSendFails(t *testing.T) {
 		t.Errorf("notifications %+v", shown)
 	}
 	h.OpenNotification(shown[0].ID)
-	if h.nav != navOutbox {
-		t.Errorf("nav %q", h.nav)
+	if h.nav.Peek() != navOutbox {
+		t.Errorf("nav %q", h.nav.Peek())
 	}
 }
 
@@ -235,7 +237,7 @@ func TestUndoSend(t *testing.T) {
 	h.settle()
 	h.tt.Type("收到")
 	h.settle()
-	id := h.inline.messageID
+	id := h.inline.Peek().messageID
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	items, _ := h.outbox.List()
@@ -259,7 +261,7 @@ func TestUndoSend(t *testing.T) {
 	if items, _ := h.outbox.List(); len(items) != 0 {
 		t.Errorf("still in the outbox: %+v", items)
 	}
-	if cm := h.inline; cm == nil || !strings.HasPrefix(cm.doc.Text().PlainText(), "收到") || cm.inReplyTo != "w3" || cm.sent {
+	if cm := h.inline.Peek(); cm == nil || !strings.HasPrefix(cm.doc.Text().PlainText(), "收到") || cm.inReplyTo != "w3" || cm.sent {
 		t.Fatalf("not opened again below the thread: %+v", cm)
 	}
 	// The draft goes back to the server after its copy there was deleted.
@@ -270,10 +272,10 @@ func TestUndoSend(t *testing.T) {
 
 func TestScheduleSend(t *testing.T) {
 	h := newHarness(t, false)
-	cm := newComposer("a")
-	cm.to = []string{"lin@example.com"}
-	cm.subject = "周报"
-	h.inline = cm
+	cm := newComposer("a", richtext.NewText(""))
+	cm.to.Set([]string{"lin@example.com"})
+	cm.subject.Set("周报")
+	h.inline.Set(cm)
 	h.settle()
 	at := laterTimes(time.Now())[0]
 	h.send(cm, at)
@@ -285,7 +287,7 @@ func TestScheduleSend(t *testing.T) {
 	if !h.tt.HasText("将在明天 08:00发送") {
 		t.Errorf("%q", h.tt.Texts())
 	}
-	h.nav = navOutbox
+	h.nav.Set(navOutbox)
 	h.settle()
 	if !h.tt.HasText("立即发送") || !strings.Contains(strings.Join(h.tt.Texts(), " "), "定时：明天 08:00") {
 		t.Errorf("%q", h.tt.Texts())
@@ -336,9 +338,9 @@ func TestReplyFromAlias(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyA)
 	h.settle()
-	cm := h.inline
-	if cm.from != "work@kaede.dev" || len(cm.cc) != 1 || cm.cc[0] != "ren@work.example" {
-		t.Fatalf("from %q, cc %q", cm.from, cm.cc)
+	cm := h.inline.Peek()
+	if cc := cm.cc.Peek(); cm.from != "work@kaede.dev" || len(cc) != 1 || cc[0] != "ren@work.example" {
+		t.Fatalf("from %q, cc %q", cm.from, cc)
 	}
 	h.tt.Click("收件人和主题")
 	h.settle()
@@ -365,21 +367,21 @@ func TestIdentitiesDialog(t *testing.T) {
 	h := newHarness(t, false)
 	h.editIdentities(h.accounts.List[0])
 	h.settle()
-	h.idForm.name = "楓"
+	h.idForm.name.Set("楓")
 	h.tt.Click("添加别名")
 	h.settle()
-	h.idForm.aliases[0].Email = "not an address"
+	h.idForm.aliases.Peek()[0].email.Set("not an address")
 	h.tt.Click("保存")
 	h.settle()
-	if !h.idForm.open || h.idForm.err == "" {
+	if !h.idForm.open.Peek() || h.idForm.err.Peek() == "" {
 		t.Fatalf("a wrong address was kept: %+v", h.idForm)
 	}
 	h.shot(t, "identities")
-	h.idForm.aliases[0].Email = " Work@Kaede.dev "
+	h.idForm.aliases.Peek()[0].email.Set(" Work@Kaede.dev ")
 	h.tt.Click("保存")
 	h.settle()
 	acc := h.accounts.List[0]
-	if h.idForm.open || acc.Name != "楓" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "楓", Email: "work@kaede.dev"}) {
+	if h.idForm.open.Peek() || acc.Name != "楓" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "楓", Email: "work@kaede.dev"}) {
 		t.Errorf("account %+v, form %+v", acc, h.idForm)
 	}
 }
@@ -390,14 +392,14 @@ func TestSendTypedAddress(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
 	h.settle()
-	cm := h.inline
-	cm.queries[0] = "bob"
+	cm := h.inline.Peek()
+	cm.queries[0].Set("bob")
 	h.send(cm, time.Time{})
 	h.settle()
 	if items, _ := h.outbox.List(); len(items) != 0 || !h.tt.HasText("“bob”不是邮件地址。") {
 		t.Fatalf("sent with bob: %+v %q", items, h.tt.Texts())
 	}
-	cm.queries[0] = "bob@example.com"
+	cm.queries[0].Set("bob@example.com")
 	h.send(cm, time.Time{})
 	h.settle()
 	items, _ := h.outbox.List()
@@ -411,8 +413,8 @@ func TestReplyAllKeepsTo(t *testing.T) {
 	m := store.Message{From: store.Address{Name: "Mio", Addr: "mio@x"}, Recipients: store.Recipients{
 		To: []store.Address{{Addr: "me@kaede.dev"}, {Addr: "bo@x"}}, Cc: []store.Address{{Addr: "ren@x"}}}}
 	cm := startFrom(acc, m, replyAll)
-	if !slices.Equal(cm.to, []string{"Mio <mio@x>", "bo@x"}) || !slices.Equal(cm.cc, []string{"ren@x"}) {
-		t.Errorf("to %q, cc %q", cm.to, cm.cc)
+	if !slices.Equal(cm.to.Peek(), []string{"Mio <mio@x>", "bo@x"}) || !slices.Equal(cm.cc.Peek(), []string{"ren@x"}) {
+		t.Errorf("to %q, cc %q", cm.to.Peek(), cm.cc.Peek())
 	}
 }
 
@@ -429,8 +431,8 @@ func TestDraftInThread(t *testing.T) {
 	h.store.SaveBody("a", got[0].ID, store.Body{Text: "写到一半的回复"}, nil, "写到一半的回复", "写到一半的回复")
 	h.settle()
 	var row store.ThreadRow
-	for _, r := range h.list.rows {
-		if r.Subject == "本周周报" {
+	for _, rs := range h.list.rows {
+		if r := rs.Peek(); r.Subject == "本周周报" {
 			row = r
 		}
 	}
@@ -440,8 +442,8 @@ func TestDraftInThread(t *testing.T) {
 	h.tt.Click("林晓, 我")
 	h.settle()
 	h.settle()
-	if h.inline == nil || h.inline.messageID != "d1" || !strings.Contains(h.inline.doc.Text().String(), "写到一半的回复") {
-		t.Fatalf("the draft is not below the thread: %+v %q", h.inline, h.tt.Texts())
+	if cm := h.inline.Peek(); cm == nil || cm.messageID != "d1" || !strings.Contains(cm.doc.Text().String(), "写到一半的回复") {
+		t.Fatalf("the draft is not below the thread: %+v %q", cm, h.tt.Texts())
 	}
 	if h.tt.HasText("继续编辑") {
 		t.Errorf("the draft shows as a message too: %q", h.tt.Texts())
@@ -463,8 +465,8 @@ func TestEnterTakesSuggestion(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if len(h.inline.to) != 1 || h.inline.to[0] != "林晓 <lin@example.com>" {
-		t.Fatalf("to %q", h.inline.to)
+	if to := h.inline.Peek().to.Peek(); len(to) != 1 || to[0] != "林晓 <lin@example.com>" {
+		t.Fatalf("to %q", to)
 	}
 	h.tt.Type("bob")
 	h.settle()
@@ -481,10 +483,11 @@ func TestEnterTakesSuggestion(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyTab)
 	h.settle()
-	if !slices.Contains(h.inline.to, "bo@example.com") {
-		t.Errorf("Tab left the address: %q %q", h.inline.to, h.inline.queries)
+	cm := h.inline.Peek()
+	if !slices.Contains(cm.to.Peek(), "bo@example.com") {
+		t.Errorf("Tab left the address: %q %q", cm.to.Peek(), cm.queries[0].Peek())
 	}
-	h.discard(h.inline)
+	h.discard(cm)
 	h.settle()
 }
 
@@ -503,12 +506,13 @@ func TestParseTokenOfSpecialName(t *testing.T) {
 // Enter while the suggestions of what is typed are still looked up takes
 // what is typed, not a suggestion for what was typed before.
 func TestTakeTypedWaitsForLookup(t *testing.T) {
-	cm := newComposer("a")
-	cm.queries[0] = "bo@example.com"
-	cm.asked, cm.foundFor, cm.found = "bo@example.com", "lin", []string{"林晓 <lin@example.com>"}
-	var list []string
-	cm.takeTyped(0, &list)
-	if !slices.Equal(list, []string{"bo@example.com"}) {
-		t.Errorf("%q", list)
+	cm := newComposer("a", richtext.NewText(""))
+	cm.queries[0].Set("bo@example.com")
+	cm.asked, cm.foundFor = "bo@example.com", "lin"
+	cm.found.Set([]string{"林晓 <lin@example.com>"})
+	list := addresses(nil)
+	cm.takeTyped(0, list)
+	if !slices.Equal(list.Peek(), []string{"bo@example.com"}) {
+		t.Errorf("%q", list.Peek())
 	}
 }
