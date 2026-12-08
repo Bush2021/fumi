@@ -100,3 +100,17 @@ func TestRowActions(t *testing.T) {
 		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread.Peek(), open)
 	}
 }
+
+// An HTML message takes the theme's colors: in the dark theme its text
+// is light.
+func TestMailTheme(t *testing.T) {
+	for _, th := range []*ui.Theme{ui.LightTheme(), ui.DarkTheme()} {
+		got := mailTheme(th)
+		if got.Text != css(th.Text) || got.Page != css(th.Background) || got.Dark != th.Dark {
+			t.Errorf("dark=%v: got %+v, want the theme's text %s on %s", th.Dark, got, css(th.Text), css(th.Background))
+		}
+		if th.Dark && th.Text.R < 128 {
+			t.Errorf("the dark theme's text is %s", css(th.Text))
+		}
+	}
+}

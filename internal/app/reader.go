@@ -712,6 +712,17 @@ func (a *App) fetchBody(m store.Message) {
 	}()
 }
 
+// mailTheme is how an HTML message looks in the theme. It takes the
+// theme's own colors: a color of s.Palette is only a name, which a web
+// page can't read.
+func mailTheme(t *ui.Theme) mailmime.Theme {
+	link := t.Accent
+	if t.Dark {
+		link = t.Accent.Mix(s.Hex("#ffffff"), .45)
+	}
+	return mailmime.Theme{Text: css(t.Text), Link: css(link), Quote: css(t.TextMuted.Alpha(.4)), Page: css(t.Background), Dark: t.Dark}
+}
+
 // htmlState is what an HTML message is prepared for.
 type htmlState struct {
 	dark, remote, trim bool
@@ -727,16 +738,11 @@ func (a *App) htmlBody(m store.Message, b store.Body) {
 		key := docKey{m.ID, st.dark, st.remote, st.trim}
 		doc, ok := r.docs[key]
 		if !ok {
-			t := ui.Untrack(c.Theme)
-			link := s.Palette.Accent
-			if st.dark {
-				link = t.Accent.Mix(s.Hex("#ffffff"), .45)
-			}
 			doc = mailmime.Prepare(b.HTML, mailmime.Options{
 				CIDBase: "cid/",
 				Remote:  st.remote,
 				Trim:    st.trim,
-				Theme:   mailmime.Theme{Text: css(s.Palette.Text), Link: css(link), Quote: css(s.Palette.TextMuted.Alpha(.4)), Page: css(s.Palette.Background), Dark: st.dark},
+				Theme:   mailTheme(ui.Untrack(c.Theme)),
 			})
 			r.docs[key] = doc
 		}
