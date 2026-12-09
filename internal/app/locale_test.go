@@ -31,9 +31,6 @@ func TestToastFollowsLanguage(t *testing.T) {
 	}
 	testLocale.Store("en")
 	defer testLocale.Store("zh-Hans")
-	// TEMP(egoist/mygo#3173): drop this reset once NewTesterWith clears
-	// the language an earlier Tester set.
-	defer h.tt.SetLocale("")
 	h.tt.SetLocale("en")
 	h.settle()
 	if !h.tt.HasText("Conversation archived.") || !h.tt.HasText("Undo") {
