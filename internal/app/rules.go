@@ -120,17 +120,17 @@ func (a *App) applyRules(rules []config.Rule, boxes map[string][]store.Mailbox, 
 
 // ruleForm is the dialog that makes or changes a rule.
 type ruleForm struct {
-	open    *ui.Signal[bool]
-	id      string // the rule changed, "" for a new one
-	query   *ui.Signal[string]
-	account *ui.Signal[string] // the label chosen
-	move    *ui.Signal[string] // the label chosen
-	read    *ui.Signal[bool]
-	star    *ui.Signal[bool]
-	quiet   *ui.Signal[bool]
-	now     *ui.Signal[bool] // apply to the inbox's mail too
-	count   *ui.Signal[int]  // what the search finds in the inbox now, -1 while counting
-	since   time.Time
+	open     *ui.Signal[bool]
+	id       string // the rule changed, "" for a new one
+	query    *ui.Signal[string]
+	account  *ui.Signal[string] // the label chosen
+	move     *ui.Signal[string] // the label chosen
+	read     *ui.Signal[bool]
+	star     *ui.Signal[bool]
+	quiet    *ui.Signal[bool]
+	now      *ui.Signal[bool] // apply to the inbox's mail too
+	count    *ui.Signal[int]  // what the search finds in the inbox now, -1 while counting
+	since    time.Time
 	counting func()
 }
 
