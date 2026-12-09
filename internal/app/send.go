@@ -206,6 +206,12 @@ func (a *App) unsend(id string) {
 		if cm != nil && cm.discarding != nil {
 			<-cm.discarding
 		}
+		unarchived := false
+		if ok && err == nil && cm != nil && len(cm.archived.ops) > 0 {
+			// The archive of the thread waited for the message.
+			_, err = a.store.Undo(cm.archived.account, cm.archived.ops)
+			cm.archived, unarchived = undoPart{}, err == nil
+		}
 		if ok && err == nil && cm == nil && it.MessageID != "" {
 			cm, err = a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
 		}
@@ -223,6 +229,12 @@ func (a *App) unsend(id string) {
 				// Sending deleted the server's copy.
 				cm.localDirty, cm.serverDirty = true, true
 				cm.focus = focusBody
+				if unarchived && cm.archivedIn != 0 {
+					// The thread is back where it was, open, as before the send.
+					a.list.want = cm.thread
+					a.list.opened.Set(cm.thread)
+					a.openThread(cm.home, cm.thread, cm.archivedIn)
+				}
 				// A reply goes back below its thread, while it shows.
 				if cm.thread != 0 && cm.thread == a.reader.thread.Peek() && a.inline.Peek() == nil {
 					a.inline.Set(cm)

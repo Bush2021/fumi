@@ -74,10 +74,15 @@ type composer struct {
 	refs       []string
 	answers    int64
 	thread     int64 // the thread it replies in, below which it shows
+	home       string   // the account of that thread
+	archived   undoPart // the archive of that thread, made with the send
+	archivedIn int64    // the mailbox of the list the thread left, 0 when it was not there
 	files      *ui.Signal[[]attachment]
 	fetching   *ui.Signal[int]       // attachments being read or fetched
 	queuing    *ui.Signal[bool]      // the message is being put in the outbox
 	scheduling *ui.Signal[bool]      // the dialog choosing when to send shows
+	asking     *ui.Signal[sendCheck] // what the dialog before sending asks about
+	pending    sending               // the send it holds
 	when       *ui.Signal[time.Time] // the time it chooses
 	err        *ui.Signal[string]
 	// touched counts the changes of the sender, which autosave follows
@@ -87,7 +92,7 @@ type composer struct {
 	focus   focusTarget
 	// first is the To field, body the editor; tokens are how many
 	// addresses each field held.
-	first, body ui.Element
+	first, body, subjectEl ui.Element
 	tokens      [3]int
 	bar         formatBar
 	sig         string // the signature at the end of the text, as put there
@@ -119,7 +124,7 @@ func newComposer(account string, body richtext.Text) *composer {
 		found: addresses(nil), showCc: ui.NewSignal(false), showBcc: ui.NewSignal(false),
 		expanded: ui.NewSignal(false), showFormat: ui.NewSignal(false), subject: ui.NewSignal(""),
 		quoting: ui.NewSignal(false), showQuote: ui.NewSignal(false), files: ui.NewSignalFunc([]attachment(nil), nil),
-		fetching: ui.NewSignal(0), queuing: ui.NewSignal(false), scheduling: ui.NewSignal(false),
+		fetching: ui.NewSignal(0), queuing: ui.NewSignal(false), scheduling: ui.NewSignal(false), asking: ui.NewSignal(sendCheck(0)),
 		when: ui.NewSignal(time.Time{}), err: ui.NewSignal(""), touched: ui.NewSignal(0), bar: newFormatBar(),
 		naming: ui.NewSignal(false), templateName: ui.NewSignal(""), templateErr: ui.NewSignal("")}
 	for i := range cm.queries {
@@ -309,7 +314,7 @@ func (a *App) reply(kind replyKind) {
 	}
 	cm := startFrom(acc, m, kind)
 	a.sign(cm)
-	cm.thread = r.thread.Peek()
+	cm.thread, cm.home = r.thread.Peek(), m.Account
 	cm.quoting.Set(true)
 	if kind == forward {
 		cm.expanded.Set(true)
@@ -509,9 +514,15 @@ func (a *App) composerView(cm *composer) {
 	a.autosave(cm)
 	a.lookUp(cm)
 	a.scheduleDialog(cm)
+	a.checkDialog(cm)
 	a.templateDialog(cm)
 	ui.Column().Key("composer").Style(look).
 		OnShortcut(ui.Cmd, ui.KeyEnter, func() { a.send(cm, time.Time{}) }).
+		OnShortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() {
+			if a.canSendArchive(cm) {
+				a.sendAs(cm, sending{archive: true})
+			}
+		}).
 		OnFileDrop(func(files []string) { a.insertFiles(cm, files) }).
 		Children(func() {
 			ui.DynamicOn(func() bool {
@@ -572,7 +583,7 @@ func (a *App) headerFields(cm *composer) {
 		ui.Text(bad).Style(s.TextColor(s.Palette.Danger), s.PaddingStart(56)).Selectable()
 	})
 	headerRow(locales.Subject(), func() {
-		ui.TextInput(cm.subject).Key("subject").Label(locales.Subject()).Style(s.Grow(1))
+		ui.TextInput(cm.subject).Key("subject").Label(locales.Subject()).Style(s.Grow(1)).Ref(&cm.subjectEl)
 	})
 }
 
@@ -656,6 +667,10 @@ func (a *App) composerButtons(cm *composer, inline bool) {
 				cm.when.Set(laterTimes(now)[0])
 				cm.scheduling.Set(true)
 			})
+		})
+		ui.Show(func() bool { return a.shownSettings.Get().SendArchive && a.canSendArchive(cm) }, func() {
+			kit.Button(locales.ComposeSendArchive()).Key("send-archive").Disabled(busy).Tooltip(ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyEnter)).
+				OnClick(func() { a.sendAs(cm, sending{archive: true}) })
 		})
 		kit.IconButton("attach", iconPaperclip, locales.ComposeAttachFiles(), locales.ComposeAttachFiles()).OnClick(func() { a.pickFiles(cm) })
 		if inline {
@@ -972,7 +987,18 @@ func (a *App) attachFiles(cm *composer, paths []string) {
 // user had a few seconds to take it back with at zero. The composer closes
 // and its draft leaves the server; the draft stays on disk until the
 // message is sent, to open again if the user takes it back.
-func (a *App) send(cm *composer, at time.Time) {
+func (a *App) send(cm *composer, at time.Time) { a.sendAs(cm, sending{at: at}) }
+
+// canSendArchive tells whether a composer offers 发送并归档: a reply in a
+// thread, with the setting on.
+func (a *App) canSendArchive(cm *composer) bool {
+	return a.settings.SendArchive && cm.thread != 0 && cm.home != ""
+}
+
+// sendAs sends a composer's message as p says, asking first what checks
+// find that the user has not answered.
+func (a *App) sendAs(cm *composer, p sending) {
+	at := p.at
 	if cm.quoting.Peek() || cm.fetching.Peek() > 0 || cm.queuing.Peek() {
 		return
 	}
@@ -1004,6 +1030,13 @@ func (a *App) send(cm *composer, at time.Time) {
 		cm.err.Set(err.Error())
 		return
 	}
+	if c, mention := cm.checks(); c&^p.passed != 0 {
+		c &^= p.passed
+		p.mention = mention
+		cm.pending = p
+		cm.asking.Set(c & -c)
+		return
+	}
 	scheduled := !at.IsZero()
 	if !scheduled {
 		at = time.Now().Add(a.undoSend())
@@ -1012,7 +1045,7 @@ func (a *App) send(cm *composer, at time.Time) {
 		Due: at, MessageID: cm.messageID}
 	cm.queuing.Set(true)
 	cm.err.Set("")
-	queued := a.sent(cm, at, scheduled)
+	queued := a.sent(cm, at, scheduled, p.archive)
 	saved := make(chan struct{})
 	a.saveLocal(cm, false, saved)
 	go func() {
@@ -1023,7 +1056,7 @@ func (a *App) send(cm *composer, at time.Time) {
 
 // sent ends a send of a composer, once its message is in the outbox or
 // failed to get there.
-func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item, error) {
+func (a *App) sent(cm *composer, at time.Time, scheduled, archive bool) func(mailout.Item, error) {
 	return func(it mailout.Item, err error) {
 		cm.queuing.Set(false)
 		if err != nil {
@@ -1037,6 +1070,9 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		a.unsent[it.ID] = cm
 		a.dropServerDraft(cm)
 		a.closeComposer(cm)
+		if archive {
+			a.archiveReplied(cm, it.Due)
+		}
 		timeout, now := a.undoSend(), time.Now()
 		if scheduled {
 			timeout = 8 * time.Second
@@ -1045,6 +1081,9 @@ func (a *App) sent(cm *composer, at time.Time, scheduled bool) func(mailout.Item
 		}
 		a.toast(func() ui.Toast {
 			title := locales.ComposeSent()
+			if archive {
+				title = locales.ComposeSentArchived()
+			}
 			if scheduled {
 				title = locales.ComposeScheduled(scheduleText(at, now))
 			}

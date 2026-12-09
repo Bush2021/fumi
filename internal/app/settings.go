@@ -105,6 +105,7 @@ func (a *App) mailSettings() {
 			a.settingSwitch("notify", locales.SettingsNotify(), detail, !a.settings.Quiet, func(on bool) { a.settings.Quiet = !on })
 		})
 		a.settingSwitch("remote", locales.SettingsRemoteImages(), locales.SettingsRemoteImagesNote(), !a.settings.AskRemote, func(on bool) { a.settings.AskRemote = !on })
+		a.settingSwitch("send-archive", locales.SettingsSendArchive(), "", a.settings.SendArchive, func(on bool) { a.settings.SendArchive = on })
 		undo := ui.NewSignal(max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0))
 		undoLabels := make([]string, len(undoChoices))
 		for i, n := range undoChoices {

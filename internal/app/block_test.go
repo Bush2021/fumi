@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -54,6 +56,7 @@ func TestBlock(t *testing.T) {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.shot(t, "settings-blocked")
+	h.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 400)
 	h.tt.Click("取消屏蔽")
 	h.settle()
 	if len(h.settings.Blocked) != 0 || h.tt.HasText("已屏蔽的发件人") {

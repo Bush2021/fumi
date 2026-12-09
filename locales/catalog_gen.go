@@ -3531,6 +3531,102 @@ func (msgs Messages) ComposeLoadingAttachments() string {
 	return Catalog.Format(msgs.locale, "composeLoadingAttachments", nil)
 }
 
+// ComposeSendArchive says "Send and archive"
+// in the language the app shows.
+func ComposeSendArchive() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeSendArchive() })
+}
+
+// ComposeSendArchive says "Send and archive"
+// in the language of msgs.
+func (msgs Messages) ComposeSendArchive() string {
+	return Catalog.Format(msgs.locale, "composeSendArchive", nil)
+}
+
+// ComposeSentArchived says "Sent and archived"
+// in the language the app shows.
+func ComposeSentArchived() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeSentArchived() })
+}
+
+// ComposeSentArchived says "Sent and archived"
+// in the language of msgs.
+func (msgs Messages) ComposeSentArchived() string {
+	return Catalog.Format(msgs.locale, "composeSentArchived", nil)
+}
+
+// ComposeSendAnyway says "Send anyway"
+// in the language the app shows.
+func ComposeSendAnyway() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeSendAnyway() })
+}
+
+// ComposeSendAnyway says "Send anyway"
+// in the language of msgs.
+func (msgs Messages) ComposeSendAnyway() string {
+	return Catalog.Format(msgs.locale, "composeSendAnyway", nil)
+}
+
+// ComposeNoSubject says "No subject"
+// in the language the app shows.
+func ComposeNoSubject() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeNoSubject() })
+}
+
+// ComposeNoSubject says "No subject"
+// in the language of msgs.
+func (msgs Messages) ComposeNoSubject() string {
+	return Catalog.Format(msgs.locale, "composeNoSubject", nil)
+}
+
+// ComposeAddSubject says "Add subject"
+// in the language the app shows.
+func ComposeAddSubject() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeAddSubject() })
+}
+
+// ComposeAddSubject says "Add subject"
+// in the language of msgs.
+func (msgs Messages) ComposeAddSubject() string {
+	return Catalog.Format(msgs.locale, "composeAddSubject", nil)
+}
+
+// ComposeNoAttachment says "No attachment"
+// in the language the app shows.
+func ComposeNoAttachment() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeNoAttachment() })
+}
+
+// ComposeNoAttachment says "No attachment"
+// in the language of msgs.
+func (msgs Messages) ComposeNoAttachment() string {
+	return Catalog.Format(msgs.locale, "composeNoAttachment", nil)
+}
+
+// ComposeNoAttachmentNote says "The message says “{mention}” but has no files attached."
+// in the language the app shows.
+func ComposeNoAttachmentNote(mention string) string {
+	return i18n.Say(func(l string) string { return In(l).ComposeNoAttachmentNote(mention) })
+}
+
+// ComposeNoAttachmentNote says "The message says “{mention}” but has no files attached."
+// in the language of msgs.
+func (msgs Messages) ComposeNoAttachmentNote(mention string) string {
+	return Catalog.Format(msgs.locale, "composeNoAttachmentNote", map[string]any{"mention": mention})
+}
+
+// SettingsSendArchive says "Show “Send and archive” in replies"
+// in the language the app shows.
+func SettingsSendArchive() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsSendArchive() })
+}
+
+// SettingsSendArchive says "Show “Send and archive” in replies"
+// in the language of msgs.
+func (msgs Messages) SettingsSendArchive() string {
+	return Catalog.Format(msgs.locale, "settingsSendArchive", nil)
+}
+
 // ComposeSend says "Send"
 // in the language the app shows.
 func ComposeSend() string {
