@@ -114,3 +114,51 @@ func TestMailTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestNewerAndOlder(t *testing.T) {
+	h := newHarness(t, false)
+	threads := h.list.threads.Peek()
+	if len(threads) < 2 {
+		t.Fatalf("threads %v", threads)
+	}
+	h.list.choose(threads[0])
+	h.settle()
+	if err := h.tt.Click("较旧"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.list.chosen.Peek() != threads[1] || h.list.opened.Peek() != threads[1] {
+		t.Fatalf("older chose %d and opened %d, want %d", h.list.chosen.Peek(), h.list.opened.Peek(), threads[1])
+	}
+	h.shot(t, "thread-steps")
+	h.tt.Click("较新")
+	h.settle()
+	if h.list.opened.Peek() != threads[0] {
+		t.Errorf("newer opened %d, want %d", h.list.opened.Peek(), threads[0])
+	}
+}
+
+func TestGoToKeys(t *testing.T) {
+	h := newHarness(t, false)
+	for _, c := range []struct {
+		key  ui.Key
+		role string
+	}{{ui.KeyT, store.RoleSent}, {ui.KeyD, store.RoleDrafts}, {ui.KeyA, store.RoleArchive}, {ui.KeyI, store.RoleInbox}} {
+		h.tt.Key(0, ui.KeyG)
+		h.tt.Key(0, c.key)
+		h.settle()
+		if b, _ := h.mailbox(h.nav.Peek()); b.Role != c.role {
+			t.Errorf("G then %v chose %q, of %q", c.key, h.nav.Peek(), b.Role)
+		}
+	}
+	// S alone stars, as before.
+	first := h.list.threads.Peek()[0]
+	h.list.choose(first)
+	h.settle()
+	nav := h.nav.Peek()
+	h.tt.Key(0, ui.KeyS)
+	h.settle()
+	if h.nav.Peek() != nav || !h.list.rowOf(first).Flagged {
+		t.Errorf("S went to %q, starred %v", h.nav.Peek(), h.list.rowOf(first).Flagged)
+	}
+}

@@ -59,7 +59,7 @@ type App struct {
 	boxes     *ui.Signal[map[string][]store.Mailbox]
 	nav       *ui.Signal[string]          // the sidebar's choice: "m<mailbox ID>", or navSettings
 	back      string                      // what Settings leads back to
-	open      map[string]*ui.Signal[bool] // the sidebar's sections, by account ID
+	open      map[string]*ui.Signal[bool] // the sidebar's sections, by account ID or navAll
 
 	list   threadList
 	reader reader
@@ -87,6 +87,7 @@ type App struct {
 	// replyNext is a reply asked for a thread not yet open.
 	replyNext pendingReply
 	starAt    time.Time // when * was typed, which A or N may follow
+	goAt      time.Time // when G was typed, which a mailbox's letter may follow
 
 	searchField *ui.TextInputElement
 	palette     palette
@@ -166,7 +167,9 @@ type App struct {
 // Sidebar items that are not a mailbox.
 const (
 	navSettings = "settings"
-	navUnified  = "unified" // the inboxes of every account
+	// navAll and a role are the mailboxes of the role of every account.
+	navAll     = "all:"
+	navUnified = navAll + store.RoleInbox
 )
 
 // running is an account's engine, as it goes.
@@ -430,20 +433,31 @@ func (a *App) reload() {
 		a.moveMuted(muted, boxes, engines)
 		a.applyRules(rules, boxes, engines)
 		a.wakeSnoozed(snoozed, boxes, engines)
-		var inboxes []store.Mailbox
-		for _, id := range ids {
-			for _, b := range boxes[id] {
-				if b.Role == store.RoleInbox {
-					inboxes = append(inboxes, b)
+		var scope []store.Mailbox
+		if list.unified && list.role != "" {
+			for _, id := range ids {
+				if b, ok := unifiedBox(boxes[id], list.role); ok {
+					scope = append(scope, b)
 				}
 			}
 		}
-		threads, err := list.load(a.store, categories, inboxes, also, one, open)
+		threads, err := list.load(a.store, categories, scope, also, one, open)
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
-		if b, ok := snoozeBoxOf(boxes[list.account]); ok && list.query == "" && list.mailbox == b.ID {
-			threads.until = a.snoozedUntil(b, snoozed)
+		if list.query == "" {
+			var snoozes []store.Mailbox
+			if list.role == roleSnoozed {
+				snoozes = scope
+			} else if b, ok := snoozeBoxOf(boxes[list.account]); ok && list.mailbox == b.ID {
+				snoozes = []store.Mailbox{b}
+			}
+			for _, b := range snoozes {
+				if threads.until == nil {
+					threads.until = map[int64]time.Time{}
+				}
+				maps.Copy(threads.until, a.snoozedUntil(b, snoozed))
+			}
 		}
 		due, answered := a.checkReminders(reminders, mine)
 		savedUnread := a.savedUnreadOf(searches)
@@ -487,7 +501,7 @@ func (a *App) reload() {
 // gone or was never made.
 func (a *App) ensureNav() {
 	nav := a.nav.Peek()
-	if nav == navSettings || nav == navCalendar || (nav == navOutbox && len(a.outgoing.Peek()) > 0) || (nav == navUnified && len(a.accounts.List) > 1) {
+	if nav == navSettings || nav == navCalendar || (nav == navOutbox && len(a.outgoing.Peek()) > 0) || (strings.HasPrefix(nav, navAll) && len(a.accounts.List) > 1) {
 		return
 	}
 	if _, ok := a.mailbox(nav); ok {
@@ -517,9 +531,10 @@ func (a *App) openSettings() {
 
 // navName is the title of what a sidebar ID shows.
 func (a *App) navName(nav string) string {
+	if role, ok := strings.CutPrefix(nav, navAll); ok {
+		return roleName(role)
+	}
 	switch nav {
-	case navUnified:
-		return locales.ViewAllInboxes()
 	case navCalendar:
 		return locales.ViewCalendar()
 	case navOutbox:
@@ -558,15 +573,15 @@ func (a *App) choose(nav string) {
 			a.reload()
 		}
 		return
-	} else if nav == navUnified {
-		src = listSource{inbox: true, unified: true}
+	} else if role, ok := strings.CutPrefix(nav, navAll); ok {
+		src = listSource{unified: true, role: role, inbox: role == store.RoleInbox}
 	} else if b, ok := a.mailbox(nav); ok {
 		src = listSource{account: b.Account, mailbox: b.ID, inbox: b.Role == store.RoleInbox}
 	} else {
 		return
 	}
 	src.filter = a.filters[nav]
-	if cur := a.list.src.Peek(); cur.unified != src.unified || cur.mailbox != src.mailbox || cur.query != "" {
+	if cur := a.list.src.Peek(); cur.unified != src.unified || cur.role != src.role || cur.mailbox != src.mailbox || cur.query != "" {
 		a.list.show(src)
 		a.reader.close()
 		a.reload()

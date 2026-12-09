@@ -453,7 +453,18 @@
     "description": "Name of the mailbox that holds snoozed conversations."
   },
   "viewCalendar": "Calendar",
-  "viewAllInboxes": "All Inboxes",
+  "viewAllAccounts": "All Accounts",
+  "@viewAllAccounts": {
+    "description": "Sidebar section heading over the mailboxes of every account together."
+  },
+  "viewNewer": "Newer",
+  "@viewNewer": {
+    "description": "Toolbar button that opens the newer conversation, the one above in the list."
+  },
+  "viewOlder": "Older",
+  "@viewOlder": {
+    "description": "Toolbar button that opens the older conversation, the one below in the list."
+  },
   "viewOutbox": "Outbox",
   "viewSynced": "Up to date",
   "@viewSynced": {

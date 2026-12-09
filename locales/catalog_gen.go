@@ -2415,16 +2415,56 @@ func (msgs Messages) ViewCalendar() string {
 	return Catalog.Format(msgs.locale, "viewCalendar", nil)
 }
 
-// ViewAllInboxes says "All Inboxes"
+// ViewAllAccounts says "All Accounts"
 // in the language the app shows.
-func ViewAllInboxes() string {
-	return i18n.Say(func(l string) string { return In(l).ViewAllInboxes() })
+//
+// Sidebar section heading over the mailboxes of every account together.
+func ViewAllAccounts() string {
+	return i18n.Say(func(l string) string { return In(l).ViewAllAccounts() })
 }
 
-// ViewAllInboxes says "All Inboxes"
+// ViewAllAccounts says "All Accounts"
 // in the language of msgs.
-func (msgs Messages) ViewAllInboxes() string {
-	return Catalog.Format(msgs.locale, "viewAllInboxes", nil)
+//
+// Sidebar section heading over the mailboxes of every account together.
+func (msgs Messages) ViewAllAccounts() string {
+	return Catalog.Format(msgs.locale, "viewAllAccounts", nil)
+}
+
+// ViewNewer says "Newer"
+// in the language the app shows.
+//
+// Toolbar button that opens the newer conversation, the one above in the
+// list.
+func ViewNewer() string {
+	return i18n.Say(func(l string) string { return In(l).ViewNewer() })
+}
+
+// ViewNewer says "Newer"
+// in the language of msgs.
+//
+// Toolbar button that opens the newer conversation, the one above in the
+// list.
+func (msgs Messages) ViewNewer() string {
+	return Catalog.Format(msgs.locale, "viewNewer", nil)
+}
+
+// ViewOlder says "Older"
+// in the language the app shows.
+//
+// Toolbar button that opens the older conversation, the one below in the
+// list.
+func ViewOlder() string {
+	return i18n.Say(func(l string) string { return In(l).ViewOlder() })
+}
+
+// ViewOlder says "Older"
+// in the language of msgs.
+//
+// Toolbar button that opens the older conversation, the one below in the
+// list.
+func (msgs Messages) ViewOlder() string {
+	return Catalog.Format(msgs.locale, "viewOlder", nil)
 }
 
 // ViewOutbox says "Outbox"

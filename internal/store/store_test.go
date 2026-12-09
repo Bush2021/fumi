@@ -236,3 +236,42 @@ func TestRenameMailboxWithChildren(t *testing.T) {
 		t.Errorf("%q, want %q", names, want)
 	}
 }
+
+func TestThreadsOfSeveralMailboxes(t *testing.T) {
+	s := open(t)
+	a, err := s.SetMailboxes("a", []Mailbox{{Name: "Drafts", Role: RoleDrafts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.SetMailboxes("b", []Mailbox{{Name: "Drafts", Role: RoleDrafts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if err := s.AddMessages([]Message{
+		{Account: "a", Mailbox: a[0].ID, UID: 1, MessageID: "a1@x", Date: day, Subject: "Oldest", Flags: Seen | Draft},
+		{Account: "b", Mailbox: b[0].ID, UID: 1, MessageID: "b1@x", Date: day.Add(time.Hour), Subject: "Between", Flags: Seen | Draft},
+		{Account: "a", Mailbox: a[0].ID, UID: 2, MessageID: "a2@x", Date: day.Add(2 * time.Hour), Subject: "Newest", Flags: Seen | Draft},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ThreadsOf([]int64{a[0].ID, b[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var from []int64
+	for _, p := range got {
+		from = append(from, p.Mailbox)
+	}
+	// By date across the accounts, not one account's after the other's.
+	if want := []int64{a[0].ID, b[0].ID, a[0].ID}; !slices.Equal(from, want) {
+		t.Errorf("mailboxes %v, want %v", from, want)
+	}
+	boxes, err := s.Mailboxes("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxes[0].Threads != 2 {
+		t.Errorf("threads %d", boxes[0].Threads)
+	}
+}

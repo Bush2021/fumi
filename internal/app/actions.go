@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
@@ -693,22 +694,6 @@ func (a *App) shortcuts() {
 			a.refresh()
 		}
 	})
-	step := func(d int) {
-		threads := l.threads.Peek()
-		if len(threads) == 0 {
-			return
-		}
-		i := slices.Index(threads, l.chosen.Peek())
-		if i < 0 {
-			i = 0
-		} else {
-			i = min(max(i+d, 0), len(threads)-1)
-		}
-		l.choose(threads[i])
-		if l.view != nil {
-			l.view.ScrollTo(i, 0)
-		}
-	}
 	// * then A or N checks every thread or none, as in Gmail.
 	starred := func() bool {
 		on := !a.starAt.IsZero() && c.Now().Sub(a.starAt) < 2*time.Second
@@ -716,10 +701,28 @@ func (a *App) shortcuts() {
 		return on
 	}
 	key(ui.Shift, ui.Key8, func() { a.starAt = c.Now() })
+	// G then a letter goes to a mailbox, as in Gmail: I the inbox, S
+	// Starred, B Snoozed, T Sent, D Drafts and A the archive.
+	went := func() bool {
+		on := !a.goAt.IsZero() && c.Now().Sub(a.goAt) < 2*time.Second
+		a.goAt = time.Time{}
+		return on
+	}
+	key(0, ui.KeyG, func() { a.goAt = c.Now() })
+	for k, role := range map[ui.Key]string{ui.KeyI: store.RoleInbox, ui.KeyB: roleSnoozed, ui.KeyT: store.RoleSent, ui.KeyD: store.RoleDrafts} {
+		key(0, k, func() {
+			if went() {
+				a.goTo(role)
+			}
+		})
+	}
 	key(0, ui.KeyA, func() {
-		if starred() {
+		switch {
+		case went():
+			a.goTo(store.RoleArchive)
+		case starred():
 			l.checkAll(true)
-		} else {
+		default:
 			a.reply(replyAll)
 		}
 	})
@@ -730,8 +733,8 @@ func (a *App) shortcuts() {
 			a.stepMessage(1)
 		}
 	})
-	key(0, ui.KeyJ, func() { step(1) })
-	key(0, ui.KeyK, func() { step(-1) })
+	key(0, ui.KeyJ, func() { a.step(1) })
+	key(0, ui.KeyK, func() { a.step(-1) })
 	key(0, ui.KeyX, func() {
 		if id := l.chosen.Peek(); id != 0 {
 			l.check(id, !(l.checked() && l.picks.Has(id)), false)
@@ -764,7 +767,13 @@ func (a *App) shortcuts() {
 	key(0, ui.KeyE, func() { a.act(verbArchive, a.picked(), 0) })
 	key(ui.Shift, ui.Key3, func() { a.act(verbDelete, a.picked(), 0) })
 	key(0, ui.KeyDelete, func() { a.act(verbDelete, a.picked(), 0) })
-	key(0, ui.KeyS, func() { a.act(verbStar, a.picked(), 0) })
+	key(0, ui.KeyS, func() {
+		if went() {
+			a.goTo(store.RoleFlagged)
+		} else {
+			a.act(verbStar, a.picked(), 0)
+		}
+	})
 	key(0, ui.KeyM, func() { a.act(verbMute, a.picked(), 0) })
 	key(ui.Shift, ui.Key1, func() {
 		if a.can(verbNotJunk) {
@@ -786,6 +795,43 @@ func (a *App) shortcuts() {
 	key(0, ui.KeyF, func() { a.reply(forward) })
 	key(0, ui.KeySlash, func() { a.searchField.Focus() })
 	key(0, ui.KeyEscape, func() { l.checkAll(false) })
+}
+
+// step chooses the thread d rows below the one chosen, above for d below
+// zero, which opens it.
+func (a *App) step(d int) {
+	l := &a.list
+	threads := l.threads.Peek()
+	if len(threads) == 0 {
+		return
+	}
+	i := slices.Index(threads, l.chosen.Peek())
+	if i < 0 {
+		i = 0
+	} else {
+		i = min(max(i+d, 0), len(threads)-1)
+	}
+	l.choose(threads[i])
+	if l.view != nil {
+		l.view.ScrollTo(i, 0)
+	}
+}
+
+// goTo shows the mailbox of a role of the account the list shows, or the
+// list of every account's when it shows theirs or the account has none.
+func (a *App) goTo(role string) {
+	if a.list.src.Peek().query != "" {
+		a.endSearch()
+	}
+	if account := a.list.src.Peek().account; account != "" {
+		if b, ok := unifiedBox(a.boxes.Peek()[account], role); ok {
+			a.choose("m" + strconv.FormatInt(b.ID, 10))
+			return
+		}
+	}
+	if len(a.accounts.List) > 1 {
+		a.choose(navAll + role)
+	}
 }
 
 // marked is whether any of the threads picked is unread, and any starred.

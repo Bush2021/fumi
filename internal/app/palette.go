@@ -134,6 +134,16 @@ func (a *App) commands(move bool) []command {
 	}
 	out = append(out, command{label: locales.ViewSearchMail(), words: "search find sousuo", key: "/", icon: iconSearch,
 		run: func() { a.searchField.Focus() }})
+	if len(a.accounts.List) > 1 {
+		for _, role := range a.unifiedShown() {
+			icon := roleIcons[role]
+			if role == roleSnoozed {
+				icon = iconClock
+			}
+			out = append(out, command{label: locales.PaletteGoTo(roleName(role)) + " · " + locales.ViewAllAccounts(), words: "go all " + role,
+				icon: icon, run: func() { a.choose(navAll + role) }})
+		}
+	}
 	for _, acc := range a.accounts.List {
 		for _, b := range sorted(boxes[acc.ID]) {
 			if b.NoSelect {

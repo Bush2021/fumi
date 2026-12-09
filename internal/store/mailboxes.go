@@ -37,8 +37,9 @@ type Mailbox struct {
 	Remote string
 	// Cursor is where the mailbox's sync got to, for those backends: a
 	// Graph delta link, Gmail's history ID.
-	Cursor string
-	Unread int // computed by Mailboxes
+	Cursor  string
+	Unread  int // computed by Mailboxes
+	Threads int // computed by Mailboxes
 }
 
 // Leaf is the mailbox's own name, after its parents'.
@@ -103,13 +104,14 @@ func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) 
 func (s *Store) Mailboxes(account string) ([]Mailbox, error) {
 	var list []Mailbox
 	err := s.r.query(`SELECT m.id, m.account, m.name, m.delim, m.role, m.attrs, m.uidvalidity, m.uidnext, m.modseq, m.remote, m.cursor,
-		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0 AND hidden = 0 AND flags & 16 = 0)
+		(SELECT count(*) FROM messages WHERE mailbox = m.id AND flags & 1 = 0 AND hidden = 0 AND flags & 16 = 0),
+		(SELECT count(*) FROM mailbox_threads WHERE mailbox = m.id)
 		FROM mailboxes m WHERE m.account = ? ORDER BY m.name`, []any{account}, func(st *sqlite3.Stmt) {
 		list = append(list, Mailbox{
 			ID: st.ColumnInt64(0), Account: st.ColumnText(1), Name: st.ColumnText(2), Delim: st.ColumnText(3),
 			Role: st.ColumnText(4), NoSelect: st.ColumnText(5) == "noselect", UIDValidity: uint32(st.ColumnInt64(6)),
 			UIDNext: uint32(st.ColumnInt64(7)), ModSeq: uint64(st.ColumnInt64(8)), Remote: st.ColumnText(9), Cursor: st.ColumnText(10),
-			Unread: st.ColumnInt(11),
+			Unread: st.ColumnInt(11), Threads: st.ColumnInt(12),
 		})
 	})
 	return list, err

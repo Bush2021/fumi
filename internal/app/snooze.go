@@ -29,6 +29,10 @@ const snoozeName = "Snoozed"
 // moved elsewhere.
 const snoozeGrace = 24 * time.Hour
 
+// roleSnoozed stands for the Snoozed mailboxes, of no role, in a list of
+// every account's.
+const roleSnoozed = "snoozed"
+
 func isSnooze(b store.Mailbox) bool { return b.Role == "" && b.Leaf() == snoozeName }
 
 func (a *App) snoozeBox(account string) (store.Mailbox, bool) {

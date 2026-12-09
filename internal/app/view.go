@@ -153,7 +153,11 @@ func (a *App) sidebar() {
 			kit.NavItem(shown, navCalendar, iconCalendar, locales.ViewCalendar(), nil)
 		})
 		ui.Show(func() bool { return len(a.shownAccounts.Get().List) > 1 }, func() {
-			kit.NavItem(shown, navUnified, iconInboxes, locales.ViewAllInboxes(), func() { badge(a.unread) })
+			ui.SidebarSection(locales.ViewAllAccounts(), a.section(navAll), func() {
+				ui.For(a.unifiedShown, func(role string) string { return role }, func(role string) {
+					a.unifiedItem(shown, role)
+				})
+			}).Key(navAll)
 		})
 		ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
 			ui.SidebarSection(acc.Label(), a.section(acc.ID), func() {
@@ -232,18 +236,114 @@ func (a *App) mailboxItem(shown *ui.Signal[string], b navBox) {
 		return got
 	}
 	item := kit.NavItem(shown, id, b.icon, b.name, func() {
-		badge(func() int {
-			if got := box(); got.Role == store.RoleInbox || got.Role == "" || got.Role == store.RoleArchive {
-				return got.Unread
-			}
-			return 0
-		})
+		badge(func() int { return boxBadge(box()) })
 	})
 	item.ContextMenu(func(m *ui.Menu) { a.mailboxMenu(m, box()) })
 	a.dropTarget(item, b.id)
 	if b.depth > 0 {
 		item.Style(s.PaddingStart(float32(12 * b.depth)))
 	}
+}
+
+// boxBadge is the count a mailbox's item shows: the unread mail of an
+// inbox, an archive and the user's folders, and every draft of Drafts.
+func boxBadge(b store.Mailbox) int {
+	switch b.Role {
+	case store.RoleInbox, store.RoleArchive, "":
+		return b.Unread
+	case store.RoleDrafts:
+		return b.Threads
+	}
+	return 0
+}
+
+// unifiedRoles are the lists of every account's, in the sidebar's order.
+var unifiedRoles = []string{store.RoleInbox, roleSnoozed, store.RoleFlagged, store.RoleDrafts, store.RoleSent,
+	store.RoleArchive, store.RoleJunk, store.RoleTrash}
+
+// unifiedBox returns the mailbox of an account that a list of every
+// account's of role shows. Archive is All Mail where there is no Archive,
+// as archiving moves there.
+func unifiedBox(boxes []store.Mailbox, role string) (store.Mailbox, bool) {
+	if role == roleSnoozed {
+		return snoozeBoxOf(boxes)
+	}
+	of := func(role string) int {
+		return slices.IndexFunc(boxes, func(b store.Mailbox) bool { return b.Role == role && !b.NoSelect })
+	}
+	i := of(role)
+	if i < 0 && role == store.RoleArchive {
+		i = of(store.RoleAll)
+	}
+	if i < 0 {
+		return store.Mailbox{}, false
+	}
+	return boxes[i], true
+}
+
+// unifiedBoxes are the mailboxes of every account a list of role shows.
+func (a *App) unifiedBoxes(role string) []store.Mailbox {
+	boxes := a.boxes.Get()
+	var out []store.Mailbox
+	for _, acc := range a.shownAccounts.Get().List {
+		if b, ok := unifiedBox(boxes[acc.ID], role); ok {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// unifiedShown are the lists of every account's the sidebar shows: those
+// of a role some account has a mailbox of, and Starred, of any.
+func (a *App) unifiedShown() []string {
+	var out []string
+	for _, role := range unifiedRoles {
+		if role == store.RoleFlagged || len(a.unifiedBoxes(role)) > 0 {
+			out = append(out, role)
+		}
+	}
+	return out
+}
+
+// roleName names a list of every account's.
+func roleName(role string) string {
+	if role == roleSnoozed {
+		return locales.ViewSnoozed()
+	}
+	return mailboxName(store.Mailbox{Role: role})
+}
+
+// unifiedItem is the sidebar's item of a list of every account's.
+func (a *App) unifiedItem(shown *ui.Signal[string], role string) {
+	icon := roleIcons[role]
+	if role == roleSnoozed {
+		icon = iconClock
+	}
+	item := kit.NavItem(shown, navAll+role, icon, roleName(role), func() {
+		badge(func() int {
+			n := 0
+			for _, b := range a.unifiedBoxes(role) {
+				n += boxBadge(b)
+			}
+			return n
+		})
+	})
+	if role == store.RoleFlagged {
+		return
+	}
+	item.ContextMenu(func(m *ui.Menu) {
+		boxes := a.unifiedBoxes(role)
+		// An inbox's count is of its Important tab alone.
+		unread := role == store.RoleInbox
+		for _, b := range boxes {
+			unread = unread || b.Unread > 0
+		}
+		m.Item(locales.FoldersMarkAllRead()).Disabled(!unread).OnClick(func() {
+			for _, b := range boxes {
+				a.markMailboxRead(b)
+			}
+		})
+	})
 }
 
 // footStatus is what the sidebar's foot says of the engines.
@@ -365,7 +465,7 @@ func (a *App) listTitle() string {
 	case src.query != "":
 		return locales.ViewSearchResults()
 	case src.unified:
-		return locales.ViewAllInboxes()
+		return roleName(src.role)
 	}
 	if b, ok := a.mailbox(a.nav.Get()); ok {
 		return mailboxName(b)
@@ -576,8 +676,14 @@ func (a *App) threadRows() {
 			return
 		}
 		// Sent and Drafts say whom their mail goes to, as Gmail's.
-		b, hasBox := ui.Untrack(func() navChoice { got, ok := a.mailbox(a.nav.Get()); return navChoice{got, ok} }).get()
-		outgoing := hasBox && (b.Role == store.RoleSent || b.Role == store.RoleDrafts)
+		role := ui.Untrack(func() string {
+			if src := l.source(); src.unified {
+				return src.role
+			}
+			got, _ := a.mailbox(a.nav.Get())
+			return got.Role
+		})
+		outgoing := role == store.RoleSent || role == store.RoleDrafts
 		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			list := ui.List(l.threads, func(id int64) int64 { return id }, func(id int64, _ ui.ListRow) { a.threadRow(id, outgoing) }).
 				Select(l.chosen).SelectMany(l.picks).
@@ -614,14 +720,6 @@ func (a *App) threadRows() {
 		})
 	})
 }
-
-// navChoice is the mailbox the sidebar chose, if it chose one.
-type navChoice struct {
-	box store.Mailbox
-	ok  bool
-}
-
-func (n navChoice) get() (store.Mailbox, bool) { return n.box, n.ok }
 
 var (
 	unreadDot  = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.Margin(6, 0, 0, 0), s.NoShrink(true))

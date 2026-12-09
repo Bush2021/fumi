@@ -14,16 +14,20 @@ import (
 )
 
 // listSource is what a list shows: the threads of a mailbox, of the
-// inboxes of every account, or of a search of either.
+// mailboxes of a role of every account, or of a search of either.
 type listSource struct {
 	account string
 	mailbox int64
 	query   string
-	inbox   bool           // a mailbox or mailboxes shown a tab at a time
-	unified bool           // the inboxes of every account
-	tab     store.Category // the tab shown
-	server  bool           // a search that asked the servers too
-	filter  store.ListFilter
+	inbox   bool // a mailbox or mailboxes shown a tab at a time
+	unified bool // every account's
+	// role is that of the mailboxes of every account a unified list shows:
+	// roleSnoozed for their Snoozed, and store.RoleFlagged for their starred
+	// mail wherever it is.
+	role   string
+	tab    store.Category // the tab shown
+	server bool           // a search that asked the servers too
+	filter store.ListFilter
 }
 
 // owner is the account of a thread of a list of every account's, and the
@@ -43,12 +47,13 @@ type listed struct {
 }
 
 // load reads the threads of the source; categories are the tabs the user
-// chose for senders, inboxes the inboxes of every account.
+// chose for senders, scope the mailboxes of every account a unified list
+// shows.
 // also are the messages the servers found for a search; one shows an
 // inbox's threads in one list, whatever their tabs. open is the thread
 // the reader shows, which stays in the tab it was opened from while it
 // shows, as a reply would move it to Important.
-func (s listSource) load(st *store.Store, categories map[string]store.Category, inboxes []store.Mailbox, also []int64, one bool, open int64) (listed, error) {
+func (s listSource) load(st *store.Store, categories map[string]store.Category, scope []store.Mailbox, also []int64, one bool, open int64) (listed, error) {
 	out := listed{owners: map[int64]owner{}}
 	switch {
 	case s.query != "":
@@ -72,7 +77,7 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 	case s.inbox:
 		boxes := []store.Mailbox{{ID: s.mailbox, Account: s.account}}
 		if s.unified {
-			boxes = inboxes
+			boxes = scope
 		}
 		var all []store.InboxThread
 		var errs []error
@@ -110,6 +115,34 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 		var err error
 		out.threads, err = s.narrow(st, "", ids, out.threads, open)
 		return out, errors.Join(append(errs, err)...)
+	case s.unified && s.role == store.RoleFlagged:
+		// As Gmail's Starred, wherever the mail is but the trash and the
+		// junk: most accounts have no mailbox of it.
+		hits, err := st.Search("", store.ParseQuery("is:starred"), 5000)
+		for _, h := range hits {
+			out.threads = append(out.threads, h.Thread)
+			out.owners[h.Thread] = owner{h.Account, 0}
+		}
+		if err == nil {
+			out.threads, err = s.narrow(st, "", nil, out.threads, open)
+		}
+		return out, err
+	case s.unified:
+		ids := make([]int64, len(scope))
+		accounts := map[int64]string{}
+		for i, b := range scope {
+			ids[i] = b.ID
+			accounts[b.ID] = b.Account
+		}
+		placed, err := st.ThreadsOf(ids)
+		for _, p := range placed {
+			out.threads = append(out.threads, p.Thread)
+			out.owners[p.Thread] = owner{accounts[p.Mailbox], p.Mailbox}
+		}
+		if err == nil {
+			out.threads, err = s.narrow(st, "", ids, out.threads, open)
+		}
+		return out, err
 	case s.mailbox != 0:
 		threads, err := st.Threads(s.mailbox)
 		if err == nil {

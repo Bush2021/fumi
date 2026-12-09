@@ -17,6 +17,20 @@ func (s *Store) Threads(mailbox int64) ([]int64, error) {
 	return ids, err
 }
 
+// Placed is a thread of a list of several mailboxes, and the mailbox it
+// is listed from.
+type Placed struct {
+	Thread, Mailbox int64
+}
+
+// ThreadsOf returns the threads of several mailboxes, the latest first.
+func (s *Store) ThreadsOf(mailboxes []int64) ([]Placed, error) {
+	var out []Placed
+	err := s.r.query("SELECT thread, mailbox FROM mailbox_threads WHERE mailbox IN ("+placeholders(len(mailboxes))+") ORDER BY date DESC",
+		anys(mailboxes), func(st *sqlite3.Stmt) { out = append(out, Placed{st.ColumnInt64(0), st.ColumnInt64(1)}) })
+	return out, err
+}
+
 // ThreadRow is what a list shows of a thread.
 type ThreadRow struct {
 	Thread      int64

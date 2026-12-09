@@ -332,7 +332,7 @@ func (a *App) threadPane(thread int64) {
 		}
 	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		a.toolbar()
+		a.toolbar(true)
 		ui.ScrollView().Style(s.Grow(1), s.Padding(4, kit.PageSide, kit.PageSide)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				ui.Text(func() string {
@@ -503,18 +503,38 @@ func (a *App) isDraft(m store.Message) bool {
 	return ok && b.Role == store.RoleDrafts
 }
 
-// toolbar holds the actions on the threads picked, above the reader.
-func (a *App) toolbar() {
+// toolbar holds the actions on the threads picked, above the reader, and
+// with steps, the buttons that open the thread above and below the one
+// open.
+func (a *App) toolbar(steps bool) {
 	ui.Row().Key("toolbar").Style(kit.TopPadding(kit.PageSide, 4, kit.PageSide-8)).DragWindow().Children(func() {
 		// As tall as a page's title, which the list's shares the line with.
-		ui.Row().Style(s.MinHeight(40), s.Align(s.Center)).Children(a.actionButtons)
+		ui.Row().Style(s.MinHeight(40), s.Align(s.Center), s.Grow(1)).Children(func() {
+			a.actionButtons()
+			if steps {
+				ui.Spacer()
+				a.stepButtons()
+			}
+		})
+	})
+}
+
+// stepButtons open the newer thread and the older, as K and J do.
+func (a *App) stepButtons() {
+	l := &a.list
+	at := func() int { return slices.Index(l.threads.Get(), l.chosen.Get()) }
+	ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+		kit.IconButton("newer", iconChevronUp, locales.ViewNewer(), locales.ActionsShortcut(locales.ViewNewer(), "K")).
+			Disabled(func() bool { return at() <= 0 }).OnClick(func() { a.step(-1) })
+		kit.IconButton("older", iconChevronDown, locales.ViewOlder(), locales.ActionsShortcut(locales.ViewOlder(), "J")).
+			Disabled(func() bool { i := at(); return i < 0 || i >= len(l.threads.Get())-1 }).OnClick(func() { a.step(1) })
 	})
 }
 
 // pickedPane shows, for several threads chosen, what can be done to them.
 func (a *App) pickedPane(n int) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		a.toolbar()
+		a.toolbar(false)
 		kit.Empty(iconMail, locales.ReaderSelected(n), "", nil)
 	})
 }
