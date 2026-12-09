@@ -57,6 +57,8 @@ type Settings struct {
 	Rules []Rule `json:",omitempty"`
 	// Searches are the searches the user saved, which the sidebar lists.
 	Searches []SavedSearch `json:",omitempty"`
+	// Folded are the sections of the sidebar the user folded, by account ID.
+	Folded []string `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
 	// account's ID and the calendar's path, a space between, or as a
 	// subscription's ID.

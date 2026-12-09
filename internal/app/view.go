@@ -156,12 +156,7 @@ func (a *App) sidebar() {
 			kit.NavItem(shown, navUnified, iconInboxes, locales.ViewAllInboxes(), func() { badge(a.unread) })
 		})
 		ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
-			open, ok := a.open[acc.ID]
-			if !ok {
-				open = ui.NewSignal(true)
-				a.open[acc.ID] = open
-			}
-			ui.SidebarSection(acc.Label(), open, func() {
+			ui.SidebarSection(acc.Label(), a.section(acc.ID), func() {
 				ui.For(func() []navBox { return a.navBoxes(acc.ID) }, func(b navBox) int64 { return b.id }, func(b navBox) {
 					a.mailboxItem(shown, b)
 				})
@@ -178,6 +173,28 @@ func (a *App) sidebar() {
 		a.choose(shown.Peek())
 	})
 	a.statusFoot()
+}
+
+// section is whether a section of the sidebar is open, as the user left
+// it the last time.
+func (a *App) section(id string) *ui.Signal[bool] {
+	open, ok := a.open[id]
+	if !ok {
+		open = ui.NewSignal(!slices.Contains(a.settings.Folded, id))
+		a.open[id] = open
+	}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if folded := slices.Contains(a.settings.Folded, id); folded != on {
+			return
+		}
+		if on {
+			a.settings.Folded = slices.DeleteFunc(slices.Clone(a.settings.Folded), func(f string) bool { return f == id })
+		} else {
+			a.settings.Folded = append(slices.Clone(a.settings.Folded), id)
+		}
+		a.saveSettings()
+	})
+	return open
 }
 
 // badge shows a count beside a sidebar's item while it is not zero.

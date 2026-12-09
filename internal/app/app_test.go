@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +244,24 @@ func TestSearchServer(t *testing.T) {
 	h.settle()
 	if h.list.src.Peek().server || !h.tt.HasText("在服务器上搜索") {
 		t.Errorf("%v %q", h.list.src.Peek().server, h.tt.Texts())
+	}
+}
+
+func TestFoldedSectionsStay(t *testing.T) {
+	h := newHarness(t, false)
+	if err := h.tt.Click("me@kaede.dev"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.tt.HasText("Projects") {
+		t.Fatalf("the section did not fold: %q", h.tt.Texts())
+	}
+	if !slices.Equal(h.settings.Folded, []string{"a"}) {
+		t.Fatalf("folded %q", h.settings.Folded)
+	}
+	h.tt.Click("me@kaede.dev")
+	h.settle()
+	if !h.tt.HasText("Projects") || len(h.settings.Folded) != 0 {
+		t.Errorf("the section did not open again: %q, folded %q", h.tt.Texts(), h.settings.Folded)
 	}
 }
