@@ -27,7 +27,7 @@ func TestMessageMenu(t *testing.T) {
 		t.Fatalf("%v: %q", err, h.tt.Texts())
 	}
 	h.tt.Frame()
-	if menu := h.tt.Menu(); !slices.Equal(menu, []string{"显示原始邮件", "存为 .eml…", "打印…", "-", "为 Fastmail 建规则…", "屏蔽 Fastmail…"}) {
+	if menu := h.tt.Menu(); !slices.Equal(menu, []string{"回复", "回复全部", "转发", "-", "显示原始邮件", "存为 .eml…", "打印…", "-", "为 Fastmail 建规则…", "屏蔽 Fastmail…"}) {
 		t.Fatalf("menu %q", menu)
 	}
 	h.shot(t, "message-menu")

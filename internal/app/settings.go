@@ -140,10 +140,10 @@ func (a *App) mailSettings() {
 
 // accountLine is what an account's row of Settings says and offers.
 type accountLine struct {
-	label, detail, color string
-	kind                 string
-	several              bool // there are other accounts, so it has a color
-	signIn               bool // it offers to sign in again
+	label, detail, color, short string
+	kind                        string
+	several                     bool // there are other accounts, so it has a color
+	signIn                      bool // it offers to sign in again
 }
 
 func (a *App) accountLine(id string) accountLine {
@@ -169,7 +169,7 @@ func (a *App) accountLine(id string) accountLine {
 			failed = st.State == backend.Failed
 		}
 	}
-	return accountLine{label: acc.Label(), detail: detail, color: acc.Color, kind: acc.Kind, several: len(list) > 1,
+	return accountLine{label: acc.Label(), detail: detail, color: acc.Color, short: acc.Short, kind: acc.Kind, several: len(list) > 1,
 		signIn: acc.Kind != config.KindIMAP && (failed || a.signing.Get() == id)}
 }
 
@@ -180,6 +180,14 @@ func (a *App) accountRow(id string) {
 		}
 		kit.SettingRow(line.label, line.detail, func() {
 			if line.several {
+				short := ui.NewSignal(line.short)
+				save := func() {
+					if v := strings.TrimSpace(short.Peek()); v != line.short {
+						a.setAccountShort(id, v)
+					}
+				}
+				in := ui.TextInput(short).Placeholder(locales.SettingsShortName()).OnSubmit(save)
+				in.Key("short").Label(locales.SettingsShortName()).Tooltip(locales.SettingsShortNameNote()).Style(s.Width(96)).OnFocusLeave(save)
 				color := ui.NewSignal(s.Hex(line.color))
 				ui.ColorWell(color).Key("color").Label(locales.SettingsAccountColor()).Tooltip(locales.SettingsAccountColorTip()).OnChange(func() {
 					a.setAccountColor(id, color.Peek())
@@ -211,6 +219,17 @@ func (a *App) setAccountColor(id string, c s.Color) {
 	for i := range a.accounts.List {
 		if a.accounts.List[i].ID == id {
 			a.accounts.List[i].Color = fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+		}
+	}
+	if err := a.saveAccounts(); err != nil {
+		a.fail(func() string { return locales.CouldNotSave(err.Error()) })
+	}
+}
+
+func (a *App) setAccountShort(id, short string) {
+	for i := range a.accounts.List {
+		if a.accounts.List[i].ID == id {
+			a.accounts.List[i].Short = short
 		}
 	}
 	if err := a.saveAccounts(); err != nil {

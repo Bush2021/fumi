@@ -7098,3 +7098,143 @@ func SettingsLanguageSystem() string {
 func (msgs Messages) SettingsLanguageSystem() string {
 	return Catalog.Format(msgs.locale, "settingsLanguageSystem", nil)
 }
+
+// ViewCopyCode says "Copy code {code}"
+// in the language the app shows.
+//
+// Tooltip of a sign-in code shown on a row of the list; a click copies it.
+func ViewCopyCode(code string) string {
+	return i18n.Say(func(l string) string { return In(l).ViewCopyCode(code) })
+}
+
+// ViewCopyCode says "Copy code {code}"
+// in the language of msgs.
+//
+// Tooltip of a sign-in code shown on a row of the list; a click copies it.
+func (msgs Messages) ViewCopyCode(code string) string {
+	return Catalog.Format(msgs.locale, "viewCopyCode", map[string]any{"code": code})
+}
+
+// ViewCodeCopied says "Code copied"
+// in the language the app shows.
+func ViewCodeCopied() string {
+	return i18n.Say(func(l string) string { return In(l).ViewCodeCopied() })
+}
+
+// ViewCodeCopied says "Code copied"
+// in the language of msgs.
+func (msgs Messages) ViewCodeCopied() string {
+	return Catalog.Format(msgs.locale, "viewCodeCopied", nil)
+}
+
+// ViewFile says "Attachment: {name}"
+// in the language the app shows.
+//
+// Accessible label of the attachment chip of a row.
+func ViewFile(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ViewFile(name) })
+}
+
+// ViewFile says "Attachment: {name}"
+// in the language of msgs.
+//
+// Accessible label of the attachment chip of a row.
+func (msgs Messages) ViewFile(name string) string {
+	return Catalog.Format(msgs.locale, "viewFile", map[string]any{"name": name})
+}
+
+// ViewFilesMore says "Attachments: {name} and {more} more"
+// in the language the app shows.
+func ViewFilesMore(name string, more int) string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilesMore(name, more) })
+}
+
+// ViewFilesMore says "Attachments: {name} and {more} more"
+// in the language of msgs.
+func (msgs Messages) ViewFilesMore(name string, more int) string {
+	return Catalog.Format(msgs.locale, "viewFilesMore", map[string]any{"name": name, "more": more})
+}
+
+// SettingsShortName says "Short name"
+// in the language the app shows.
+func SettingsShortName() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsShortName() })
+}
+
+// SettingsShortName says "Short name"
+// in the language of msgs.
+func (msgs Messages) SettingsShortName() string {
+	return Catalog.Format(msgs.locale, "settingsShortName", nil)
+}
+
+// SettingsShortNameNote says "Shown beside this account's mail in All Accounts."
+// in the language the app shows.
+func SettingsShortNameNote() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsShortNameNote() })
+}
+
+// SettingsShortNameNote says "Shown beside this account's mail in All Accounts."
+// in the language of msgs.
+func (msgs Messages) SettingsShortNameNote() string {
+	return Catalog.Format(msgs.locale, "settingsShortNameNote", nil)
+}
+
+// ReaderFind says "Find in conversation"
+// in the language the app shows.
+func ReaderFind() string {
+	return i18n.Say(func(l string) string { return In(l).ReaderFind() })
+}
+
+// ReaderFind says "Find in conversation"
+// in the language of msgs.
+func (msgs Messages) ReaderFind() string {
+	return Catalog.Format(msgs.locale, "readerFind", nil)
+}
+
+// ReaderZoomIn says "Zoom in"
+// in the language the app shows.
+func ReaderZoomIn() string {
+	return i18n.Say(func(l string) string { return In(l).ReaderZoomIn() })
+}
+
+// ReaderZoomIn says "Zoom in"
+// in the language of msgs.
+func (msgs Messages) ReaderZoomIn() string {
+	return Catalog.Format(msgs.locale, "readerZoomIn", nil)
+}
+
+// ReaderZoomOut says "Zoom out"
+// in the language the app shows.
+func ReaderZoomOut() string {
+	return i18n.Say(func(l string) string { return In(l).ReaderZoomOut() })
+}
+
+// ReaderZoomOut says "Zoom out"
+// in the language of msgs.
+func (msgs Messages) ReaderZoomOut() string {
+	return Catalog.Format(msgs.locale, "readerZoomOut", nil)
+}
+
+// ReaderZoomReset says "Actual size"
+// in the language the app shows.
+func ReaderZoomReset() string {
+	return i18n.Say(func(l string) string { return In(l).ReaderZoomReset() })
+}
+
+// ReaderZoomReset says "Actual size"
+// in the language of msgs.
+func (msgs Messages) ReaderZoomReset() string {
+	return Catalog.Format(msgs.locale, "readerZoomReset", nil)
+}
+
+// ViewOpenApart says "Open in new window"
+// in the language the app shows.
+func ViewOpenApart() string {
+	return i18n.Say(func(l string) string { return In(l).ViewOpenApart() })
+}
+
+// ViewOpenApart says "Open in new window"
+// in the language of msgs.
+func (msgs Messages) ViewOpenApart() string {
+	return Catalog.Format(msgs.locale, "viewOpenApart", nil)
+}

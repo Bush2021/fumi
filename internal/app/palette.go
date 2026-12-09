@@ -90,6 +90,19 @@ func (a *App) commands(move bool) []command {
 		}{{locales.Reply(), "reply huifu", "R", iconReply, replyOne}, {locales.ReplyAll(), "reply all huifu", "A", iconReplyAll, replyAll}, {locales.Forward(), "forward zhuanfa", "F", iconForward, forward}} {
 			out = append(out, command{label: r.label, words: r.words, key: r.key, icon: r.icon, run: func() { a.reply(r.kind) }})
 		}
+		rd := &a.reader
+		if id := a.list.chosen.Peek(); id != 0 {
+			out = append(out, command{label: locales.ViewOpenApart(), words: "open new window xin chuangkou", key: "Enter", icon: iconPopOut,
+				run: func() { a.openApart(id) }})
+		}
+		out = append(out,
+			command{label: locales.ReaderFind(), words: "find search chazhao", key: cmdKey("F"), icon: iconSearch, run: func() { rd.finding.Set(true) }},
+			command{label: locales.ReaderZoomIn(), words: "zoom in bigger larger fangda", key: cmdKey("+"), icon: iconZoomIn, run: func() { a.zoomBy(1) }},
+			command{label: locales.ReaderZoomOut(), words: "zoom out smaller suoxiao", key: cmdKey("-"), icon: iconZoomOut, run: func() { a.zoomBy(-1) }})
+		if rd.zoom.Peek() != 1 {
+			out = append(out, command{label: locales.ReaderZoomReset(), words: "zoom reset actual size huifu", key: cmdKey("0"), icon: iconZoomIn,
+				run: func() { rd.zoom.Set(1) }})
+		}
 	}
 	src := a.list.src.Peek()
 	if len(threads) > 0 {

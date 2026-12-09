@@ -14,7 +14,7 @@ import (
 func TestRemoteImages(t *testing.T) {
 	h := newHarness(t, false)
 	m := store.Message{ID: 1, From: store.Address{Addr: "news@shop.example"}}
-	if !h.showsRemote(m) {
+	if !h.showsRemote(&h.reader, m) {
 		t.Error("remote images ask by default")
 	}
 	h.nav.Set(navSettings)
@@ -27,11 +27,11 @@ func TestRemoteImages(t *testing.T) {
 	}
 	h.tt.ClickAt(ui.Point{X: 1214, Y: r.Y + r.H})
 	h.settle()
-	if !h.settings.AskRemote || h.showsRemote(m) {
-		t.Errorf("switched off: ask %v, shows %v", h.settings.AskRemote, h.showsRemote(m))
+	if !h.settings.AskRemote || h.showsRemote(&h.reader, m) {
+		t.Errorf("switched off: ask %v, shows %v", h.settings.AskRemote, h.showsRemote(&h.reader, m))
 	}
 	h.settings.RemoteFrom = []string{"news@shop.example"}
-	if !h.showsRemote(m) {
+	if !h.showsRemote(&h.reader, m) {
 		t.Error("a sender always shown asks")
 	}
 }

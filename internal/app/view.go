@@ -161,6 +161,7 @@ func (a *App) sidebar() {
 		})
 		ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
 			ui.SidebarSection(acc.Label(), a.section(acc.ID), func() {
+				a.accountTrouble(acc.ID)
 				ui.For(func() []navBox { return a.navBoxes(acc.ID) }, func(b navBox) int64 { return b.id }, func(b navBox) {
 					a.mailboxItem(shown, b)
 				})
@@ -341,6 +342,73 @@ func (a *App) unifiedItem(shown *ui.Signal[string], role string) {
 		m.Item(locales.FoldersMarkAllRead()).Disabled(!unread).OnClick(func() {
 			for _, b := range boxes {
 				a.markMailboxRead(b)
+			}
+		})
+	})
+}
+
+// trouble is what an account's section says while its mail cannot be
+// checked: why, and what to do about it.
+type trouble struct {
+	word, tip string
+	failed    bool // the sign-in failed; else the server can't be reached
+}
+
+func (a *App) troubleOf(id string) trouble {
+	// Engines start and stop as the accounts change.
+	a.shownAccounts.Get()
+	r := a.engines[id]
+	if r == nil {
+		return trouble{}
+	}
+	var t trouble
+	st := r.status.Get()
+	switch st.State {
+	case backend.Offline:
+		t.word = locales.ViewOffline()
+	case backend.Failed:
+		t.word, t.failed = locales.ViewSignInFailed(), true
+	default:
+		return trouble{}
+	}
+	if st.Err != nil {
+		t.tip = errorText(st.Err)
+	}
+	return t
+}
+
+var troubleButton = s.Of(s.Padding(2, 6), s.FontSize(12), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent),
+	s.TextColor(s.Palette.Accent), s.NoShrink(true), s.Hover(s.Background(s.Palette.Accent.Alpha(.1))))
+
+// accountTrouble says at the top of an account's section of the sidebar
+// why its mail is not being checked, with what fixes it, as Flectar's:
+// trying again, signing in again, or the server settings.
+func (a *App) accountTrouble(id string) {
+	ui.DynamicOn(func() trouble { return a.troubleOf(id) }, func(t trouble) {
+		if t.word == "" {
+			return
+		}
+		ui.Row().Key("trouble").Style(s.Padding(2, 8, 6, 12), s.Gap(8), s.Align(s.Center)).Tooltip(t.tip).Children(func() {
+			ui.Box().Style(statusDot, s.Background(s.Palette.Danger))
+			ui.Text(t.word).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12), s.TextColor(s.Palette.Danger))
+			acc, _ := a.account(id)
+			switch {
+			case !t.failed:
+				kit.Button(locales.ReaderRetry()).Key("retry").Style(troubleButton).OnClick(func() {
+					if r := a.engines[id]; r != nil {
+						r.engine.Wake()
+					}
+				})
+			case acc.Kind != config.KindIMAP:
+				kit.Button(locales.SignInAgain()).Key("signin").Style(troubleButton).Disabled(func() bool { return a.signing.Get() != "" }).OnClick(func() {
+					a.signIn(acc.Kind, id)
+				})
+			default:
+				kit.Button(locales.SettingsServersButton()).Key("servers").Style(troubleButton).OnClick(func() {
+					if acc, ok := a.account(id); ok {
+						a.editServers(acc)
+					}
+				})
 			}
 		})
 	})
@@ -694,6 +762,9 @@ func (a *App) threadRows() {
 				// A right-click acts on its row without opening it, as in
 				// Gmail.
 				MenuKeepsSelection().
+				// A double click or Enter opens the thread in a window of its
+				// own, as in Outlook.
+				OnActivate(a.openApart).
 				RowLabel(func(id int64) string { return l.rowOf(id).Subject }).
 				DragRows(func(rows []int) any {
 					threads := l.threads.Peek()
@@ -756,9 +827,13 @@ func (a *App) threadRow(id int64, outgoing bool) {
 	line := ui.Row().Style(s.Padding(10, 12), s.Gap(8), s.Align(s.Start), s.Radius(radius)).OnHover(hover.Set)
 	line.ContextMenu(func(m *ui.Menu) { a.rowMenu(m, a.menuThreads(id)) })
 	line.Children(func() {
+		var short string
 		if unified {
-			if acc, ok := ui.Untrack(func() accountChoice { acc, ok := a.account(owner.account); return accountChoice{acc, ok} }).get(); ok && acc.Color != "" {
-				ui.Box().Style(accountBar, s.Background(s.Hex(acc.Color)))
+			if acc, ok := ui.Untrack(func() accountChoice { acc, ok := a.account(owner.account); return accountChoice{acc, ok} }).get(); ok {
+				if acc.Color != "" {
+					ui.Box().Style(accountBar, s.Background(s.Hex(acc.Color)))
+				}
+				short = acc.Short
 			}
 		}
 		on := ui.NewSignal(false)
@@ -787,6 +862,9 @@ func (a *App) threadRow(id int64, outgoing bool) {
 					kit.Figure(ui.Text(func() string { return strconv.Itoa(r.Get().Count) }).Style(rowFigure)).Style(s.NoShrink(true))
 				})
 				ui.Spacer()
+				if short != "" {
+					ui.Text(short).Style(rowFigure, s.SingleLine(true), s.MaxWidth(96), s.NoShrink(true)).Hidden(hover)
+				}
 				ui.Show(func() bool { _, ok := l.until.Get()[id]; return ok }, func() {
 					// Snoozed shows when the thread comes back instead of its date.
 					kit.Figure(ui.Text(func() string { return scheduleText(l.until.Get()[id], time.Now()) }).Style(rowFigure, s.TextColor(s.Palette.Warning))).
@@ -797,7 +875,7 @@ func (a *App) threadRow(id int64, outgoing bool) {
 			})
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.PaddingEnd(room)).Children(func() {
 				ui.Text(func() string { return subjectOf(r.Get()) }).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.FontWeight(weight), s.TextColor(s.Palette.Text))
-				ui.Show(func() bool { return r.Get().Attachments }, func() {
+				ui.Show(func() bool { row := r.Get(); return row.Attachments && len(row.Files) == 0 }, func() {
 					ui.Icon(iconPaperclip).Style(rowIcon, s.TextColor(s.Palette.TextMuted)).Label(locales.ViewHasAttachment()).Hidden(hover)
 				})
 				ui.Show(func() bool { return r.Get().Flagged }, func() {
@@ -805,8 +883,65 @@ func (a *App) threadRow(id int64, outgoing bool) {
 				})
 			})
 			ui.Text(func() string { return r.Get().Snippet + " " }).Style(rowFigure, s.SingleLine(true))
+			a.rowChips(r)
 		})
 		ui.Show(hover, func() { a.rowActions(id, r) })
+	})
+}
+
+var (
+	chipLook = s.Of(s.Padding(2, 8), s.Gap(4), s.Align(s.Center), s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.MinWidth(0), s.FontSize(12), s.TextColor(s.Palette.Text))
+	chipIcon = s.Of(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+)
+
+// filesChip is what a row says of the files of its thread: the first's
+// name, and how many others there are.
+type filesChip struct {
+	first string
+	more  int
+}
+
+// rowChips shows below a row's text the sign-in code its latest message
+// gives, which a click copies, and the files the thread carries, as
+// Gmail's chips.
+func (a *App) rowChips(r *ui.Signal[store.ThreadRow]) {
+	code := ui.NewMemo(func() string { row := r.Get(); return signInCode(row.Subject, row.Snippet) })
+	files := ui.NewMemo(func() filesChip {
+		row := r.Get()
+		if len(row.Files) == 0 {
+			return filesChip{}
+		}
+		return filesChip{row.Files[0], len(row.Files) - 1}
+	})
+	ui.Show(func() bool { return code.Get() != "" || files.Get().first != "" }, func() {
+		ui.Row().Key("chips").Style(s.Gap(6), s.Align(s.Center), s.Margin(4, 0, 0, 0), s.MinWidth(0)).Children(func() {
+			ui.Show(func() bool { return code.Get() != "" }, func() {
+				label := func() string { return locales.ViewCopyCode(code.Get()) }
+				kit.Button("").Key("code").Label(label).Tooltip(label).Style(chipLook, s.NoShrink(true),
+					s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+					ui.Icon(iconKey).Style(chipIcon)
+					ui.Text(code).Style(s.FontWeight(600))
+				}).OnClick(func() {
+					ui.Current().Clipboard().SetText(code.Peek())
+					a.toast(func() ui.Toast { return ui.Toast{Title: locales.ViewCodeCopied()} })
+				})
+			})
+			ui.Show(func() bool { return files.Get().first != "" }, func() {
+				ui.Row().Style(chipLook).Label(func() string {
+					if f := files.Get(); f.more > 0 {
+						return locales.ViewFilesMore(f.first, f.more)
+					}
+					return locales.ViewFile(files.Get().first)
+				}).Children(func() {
+					ui.Icon(iconPaperclip).Style(chipIcon)
+					ui.Text(func() string { return files.Get().first }).Style(s.SingleLine(true), s.MinWidth(0), s.MaxWidth(200))
+					ui.Show(func() bool { return files.Get().more > 0 }, func() {
+						ui.Text(func() string { return "+" + strconv.Itoa(files.Get().more) }).Style(s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					})
+				})
+			})
+		})
 	})
 }
 

@@ -295,7 +295,7 @@ func (a *App) compose() {
 // reply starts a reply to, or a forward of, the latest message of the
 // thread the reader shows, below it.
 func (a *App) reply(kind replyKind) {
-	r := &a.reader
+	r := a.rd()
 	msgs := r.msgs.Peek()
 	i := len(msgs) - 1
 	for i >= 0 && a.isDraft(msgs[i]) {
@@ -304,12 +304,20 @@ func (a *App) reply(kind replyKind) {
 	if i < 0 {
 		return
 	}
-	m := msgs[i]
+	a.replyMessage(msgs[i], kind)
+}
+
+// replyMessage starts a reply to m or a forward of it, below the thread
+// open.
+func (a *App) replyMessage(m store.Message, kind replyKind) {
+	r := a.rd()
 	acc, ok := a.account(m.Account)
 	if !ok {
 		return
 	}
-	if old := a.inline.Peek(); old != nil && !old.empty() {
+	// A thread in a window of its own is answered in another.
+	apart := r != &a.reader
+	if old := a.inline.Peek(); !apart && old != nil && !old.empty() {
 		// What was being written keeps on in a window.
 		a.openComposer(old)
 	}
@@ -327,7 +335,11 @@ func (a *App) reply(kind replyKind) {
 	} else {
 		cm.focus = focusBody
 	}
-	a.inline.Set(cm)
+	if apart {
+		a.openComposer(cm)
+	} else {
+		a.inline.Set(cm)
+	}
 	e := a.engine(m.Account)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

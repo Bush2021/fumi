@@ -541,5 +541,16 @@
   "calendarWeek": "周",
   "readerCc": "抄送 {cc}",
   "settingsLanguage": "语言",
-  "settingsLanguageSystem": "跟随系统"
+  "settingsLanguageSystem": "跟随系统",
+  "viewCopyCode": "复制验证码 {code}",
+  "viewCodeCopied": "已复制验证码",
+  "viewFile": "附件：{name}",
+  "viewFilesMore": "附件：{name} 和另外 {more} 个",
+  "settingsShortName": "简称",
+  "settingsShortNameNote": "在\"所有账户\"里显示在这个账户的邮件旁。",
+  "readerFind": "在会话中查找",
+  "readerZoomIn": "放大邮件",
+  "readerZoomOut": "缩小邮件",
+  "readerZoomReset": "恢复原始大小",
+  "viewOpenApart": "在新窗口中打开"
 }

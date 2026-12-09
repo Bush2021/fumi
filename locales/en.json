@@ -1342,5 +1342,42 @@
   "calendarWeek": "Week",
   "readerCc": "cc {cc}",
   "settingsLanguage": "Language",
-  "settingsLanguageSystem": "System default"
+  "settingsLanguageSystem": "System default",
+  "viewCopyCode": "Copy code {code}",
+  "@viewCopyCode": {
+    "description": "Tooltip of a sign-in code shown on a row of the list; a click copies it.",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "viewCodeCopied": "Code copied",
+  "viewFile": "Attachment: {name}",
+  "@viewFile": {
+    "description": "Accessible label of the attachment chip of a row.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFilesMore": "Attachments: {name} and {more} more",
+  "@viewFilesMore": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "more": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsShortName": "Short name",
+  "settingsShortNameNote": "Shown beside this account's mail in All Accounts.",
+  "readerFind": "Find in conversation",
+  "readerZoomIn": "Zoom in",
+  "readerZoomOut": "Zoom out",
+  "readerZoomReset": "Actual size",
+  "viewOpenApart": "Open in new window"
 }

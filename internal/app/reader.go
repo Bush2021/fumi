@@ -46,6 +46,15 @@ type reader struct {
 	drafting bool
 	cursor   int               // the message N and P moved to, -1 before they do
 	scrollTo *ui.Signal[int64] // the message to bring into view
+	zoom     *ui.Signal[float32]
+	// finding is whether the find bar shows, query what it looks for,
+	// current which match is chosen, found how many matches each message
+	// shown has, and hit the match chosen.
+	finding *ui.Signal[bool]
+	query   *ui.Signal[string]
+	current *ui.Signal[int]
+	found   *ui.Signal[map[int64]int]
+	hit     *ui.Memo[findHit]
 }
 
 // thumb is a picture attached, made small to show; src is nil while it
@@ -75,6 +84,9 @@ func (r *reader) init() {
 	r.open, r.remote, r.quotes = ui.NewSet[int64](), ui.NewSet[int64](), ui.NewSet[int64]()
 	r.getting = ui.NewSet[string]()
 	r.scrollTo = ui.NewSignal[int64](0)
+	r.zoom = ui.NewSignal[float32](1)
+	r.finding, r.query, r.current = ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(0)
+	r.found = ui.NewSignalFunc(map[int64]int{}, nil)
 	r.clear()
 }
 
@@ -92,6 +104,8 @@ func (r *reader) clear() {
 	r.quotes.Clear()
 	r.getting.Clear()
 	r.scrollTo.Set(0)
+	r.finding.Set(false)
+	r.current.Set(0)
 	r.fetch, r.asked, r.docs = map[int64]bool{}, map[string]bool{}, map[docKey]mailmime.Document{}
 	r.invites = map[int64]*invite.Invite{}
 	r.drafting, r.cursor = false, -1
@@ -186,7 +200,7 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 			}
 			r.set(msgs, bodies)
 			// The latest message opens, not the draft of a reply below it.
-			if shown := ui.Untrack(a.shownMessages); len(shown) > 0 {
+			if shown := ui.Untrack(func() []store.Message { return a.shownMessages(r) }); len(shown) > 0 {
 				r.open.Add(shown[len(shown)-1].ID)
 			}
 			a.readOpened(account, thread, mailbox)
@@ -310,11 +324,11 @@ type draftState struct {
 // threadPane shows the thread open.
 func (a *App) threadPane(thread int64) {
 	r := &a.reader
-	shown := ui.NewMemoFunc(a.shownMessages, func(x, y []store.Message) bool {
+	shown := ui.NewMemoFunc(func() []store.Message { return a.shownMessages(r) }, func(x, y []store.Message) bool {
 		return slices.EqualFunc(x, y, func(p, q store.Message) bool { return p.ID == q.ID })
 	})
 	ui.Watch(func() draftState {
-		_, draft := a.threadView()
+		_, draft := a.threadView(r)
 		st := draftState{writing: a.writing()}
 		if draft != nil {
 			st.draft = draft.ID
@@ -331,8 +345,11 @@ func (a *App) threadPane(thread int64) {
 			}
 		}
 	})
+	r.hit = ui.NewMemo(func() findHit { return a.findHit(r) })
+	a.readerKeys()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.toolbar(true)
+		ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
 		ui.ScrollView().Style(s.Grow(1), s.Padding(4, kit.PageSide, kit.PageSide)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				ui.Text(func() string {
@@ -344,7 +361,7 @@ func (a *App) threadPane(thread int64) {
 				a.mutedBar()
 				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 					ui.For(shown, func(m store.Message) int64 { return m.ID }, a.messageView)
-					a.sending()
+					a.sending(r)
 				})
 				a.replyArea()
 			})
@@ -375,7 +392,7 @@ func (a *App) replyArea() {
 			if a.writing() {
 				return replyWriting
 			}
-			shown, draft := a.threadView()
+			shown, draft := a.threadView(&a.reader)
 			if draft != nil || len(shown) == 0 || a.isDraft(shown[len(shown)-1]) {
 				return replyNone
 			}
@@ -419,8 +436,7 @@ type sent struct {
 }
 
 // sentReplies are the replies to the thread open the outbox holds.
-func (a *App) sentReplies() []sent {
-	r := &a.reader
+func (a *App) sentReplies(r *reader) []sent {
 	thread, msgs := r.thread.Get(), r.msgs.Get()
 	var out []sent
 	for _, it := range a.outgoing.Get() {
@@ -438,8 +454,8 @@ func (a *App) sentReplies() []sent {
 
 // sending shows below a thread the replies to it the outbox holds, until
 // the server's copy comes, as Gmail shows a reply at once.
-func (a *App) sending() {
-	ui.For(a.sentReplies, func(it sent) sent { return it }, func(it sent) {
+func (a *App) sending(r *reader) {
+	ui.For(func() []sent { return a.sentReplies(r) }, func(it sent) sent { return it }, func(it sent) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(12), s.Align(s.Start)).Children(func() {
 			ui.Avatar(locales.Me(), nil).Style(s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
@@ -462,8 +478,8 @@ func (a *App) sending() {
 // threadView returns the messages the reader shows of its thread, and the
 // draft of a reply in it, which shows as the reply being written: a draft
 // alone, or one open in a window, shows as a message.
-func (a *App) threadView() ([]store.Message, *store.Message) {
-	msgs := a.reader.msgs.Get()
+func (a *App) threadView(r *reader) ([]store.Message, *store.Message) {
+	msgs := r.msgs.Get()
 	var sent []store.Message
 	var draft *store.Message
 	for i, m := range msgs {
@@ -480,8 +496,8 @@ func (a *App) threadView() ([]store.Message, *store.Message) {
 }
 
 // shownMessages are the messages the reader shows of its thread.
-func (a *App) shownMessages() []store.Message {
-	shown, _ := a.threadView()
+func (a *App) shownMessages(r *reader) []store.Message {
+	shown, _ := a.threadView(r)
 	return shown
 }
 
@@ -513,6 +529,7 @@ func (a *App) toolbar(steps bool) {
 			a.actionButtons()
 			if steps {
 				ui.Spacer()
+				a.zoomButton()
 				a.stepButtons()
 			}
 		})
@@ -545,7 +562,7 @@ var (
 )
 
 func (a *App) messageView(m store.Message) {
-	r := &a.reader
+	r := a.rd()
 	several := func() bool { return len(r.msgs.Get()) > 1 }
 	open := func() bool { return r.open.Has(m.ID) || !several() }
 	toggle := func() {
@@ -599,6 +616,9 @@ func (a *App) messageView(m store.Message) {
 			})
 			head.ContextMenu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
 			head.OnClick(toggle).OnShortcut(0, ui.KeyEnter, toggle)
+			ui.Show(func() bool { return !a.isDraft(m) }, func() {
+				kit.IconButton("reply", iconReply, locales.Reply(), "").Style(s.Margin(-6, 0, -6, 0)).OnClick(func() { a.replyMessage(m, replyOne) })
+			})
 			kit.IconButton("more", iconMore, locales.ReaderMore(), "").Style(s.Margin(-6, -6, -6, 0)).Menu(func(menu *ui.Menu) { a.messageMenu(menu, m) })
 		})
 		ui.Show(open, func() {
@@ -638,7 +658,7 @@ type bodyState struct {
 }
 
 func (a *App) body(m store.Message) {
-	r := &a.reader
+	r := a.rd()
 	ui.DynamicOn(func() bodyState {
 		b, ok := r.bodies.Get()[m.ID]
 		return bodyState{b, ok, r.errs.Get()[m.ID]}
@@ -676,20 +696,60 @@ var quoteLine = s.Of(s.BorderColor(s.Palette.Border), s.PaddingStart(12), s.Text
 // plainBody shows a message of plain text, its quotation hidden unless
 // the user asked for it.
 func (a *App) plainBody(m store.Message, plain string) {
-	r := &a.reader
+	r := a.rd()
 	flowed := m.Structure.Text != nil && m.Structure.Text.Flowed
+	c := ui.Current()
 	ui.DynamicOn(func() bool { return r.quotes.Has(m.ID) }, func(whole bool) {
 		blocks, trimmed := mailmime.Blocks(plain, flowed), false
 		if !whole {
 			blocks, trimmed = mailmime.Trim(blocks)
 		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Selectable().Children(func() {
-			for _, blk := range blocks {
-				if blk.Depth == 0 {
-					linkified(blk.Text)
-					continue
+		// How many matches of the find bar's text each block has.
+		counts := ui.NewMemoFunc(func() []int {
+			q := r.findText()
+			out := make([]int, len(blocks))
+			for i, blk := range blocks {
+				out[i] = len(matchesIn(blk.Text, q))
+			}
+			return out
+		}, slices.Equal)
+		ui.Watch(func() int {
+			n := 0
+			for _, k := range counts.Get() {
+				n += k
+			}
+			return n
+		}, func(n, _ int) { r.setFound(m.ID, n) })
+		ui.OnCleanup(func() { r.setFound(m.ID, -1) })
+		zoomed := s.FontSize(func() float32 { return c.Theme().FontSize * r.zoom.Get() })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), zoomed).Selectable().Children(func() {
+			for i, blk := range blocks {
+				// The block's match the find bar chose, -1 for none.
+				mark := func() int {
+					h := r.hit.Get()
+					if h.msg != m.ID {
+						return -1
+					}
+					k := h.k
+					for _, n := range counts.Get()[:i] {
+						k -= n
+					}
+					if k < 0 || k >= counts.Get()[i] {
+						return -1
+					}
+					return k
 				}
-				ui.Column().Style(quoteLine, s.MarginStart(float32(12*(blk.Depth-1)))).Children(func() { linkified(blk.Text) })
+				var el ui.Element
+				if blk.Depth == 0 {
+					el = linkified(blk.Text, r.findText, mark)
+				} else {
+					el = ui.Column().Style(quoteLine, s.MarginStart(float32(12*(blk.Depth-1)))).Children(func() { linkified(blk.Text, r.findText, mark) })
+				}
+				ui.Watch(mark, func(k, _ int) {
+					if k >= 0 {
+						el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Center})
+					}
+				})
 			}
 		})
 		a.quoteButton(m, trimmed)
@@ -702,7 +762,7 @@ var quoteButtonLook = s.Of(s.Padding(0, 6), s.Height(16), s.Radius(4), s.Backgro
 // quoteButton shows or hides the quotation a message ends with, which
 // repeats the messages before it.
 func (a *App) quoteButton(m store.Message, trimmed bool) {
-	r := &a.reader
+	r := a.rd()
 	if !trimmed && !ui.Untrack(func() bool { return r.quotes.Has(m.ID) }) {
 		return
 	}
@@ -720,25 +780,25 @@ func (a *App) quoteButton(m store.Message, trimmed bool) {
 // links finds the addresses of web pages in plain text.
 var links = regexp.MustCompile("https?://[^\\s<>\"'（）【】「」，。]+")
 
-// linkified shows plain text with its web addresses as links.
-func linkified(text string) {
+// linkified shows plain text with its web addresses as links, and the
+// matches of what find gives highlighted, match mark the most.
+func linkified(text string, find func() string, mark func() int) ui.Element {
 	spans := links.FindAllStringIndex(text, -1)
-	if len(spans) == 0 {
-		ui.Text(text)
-		return
+	run := func(from, to int) {
+		ui.Spans(func() []ui.Span { return findRuns(text, from, to, find(), mark()) })
 	}
-	ui.RichText(func() {
+	return ui.RichText(func() {
 		at := 0
 		for _, sp := range spans {
 			url := strings.TrimRight(text[sp[0]:sp[1]], ".,;:!?)]")
 			if sp[0] > at {
-				ui.Text(text[at:sp[0]])
+				run(at, sp[0])
 			}
 			kit.Link(url, url)
 			at = sp[0] + len(url)
 		}
 		if at < len(text) {
-			ui.Text(text[at:])
+			run(at, len(text))
 		}
 	})
 }
@@ -746,7 +806,7 @@ func linkified(text string) {
 // fetchBody asks the account's engine for a body the cache lacks; the
 // cache's change brings it to the reader.
 func (a *App) fetchBody(m store.Message) {
-	r := &a.reader
+	r := a.rd()
 	if r.fetch[m.ID] {
 		return
 	}
@@ -794,10 +854,10 @@ type htmlState struct {
 
 func (a *App) htmlBody(m store.Message, b store.Body) {
 	c := ui.Current()
-	r := &a.reader
+	r := a.rd()
 	radius := ui.Untrack(func() float32 { return c.Theme().Radius })
 	ui.DynamicOn(func() htmlState {
-		return htmlState{c.Theme().Dark, a.showsRemote(m), !r.quotes.Has(m.ID)}
+		return htmlState{c.Theme().Dark, a.showsRemote(r, m), !r.quotes.Has(m.ID)}
 	}, func(st htmlState) {
 		key := docKey{m.ID, st.dark, st.remote, st.trim}
 		doc, ok := r.docs[key]
@@ -831,10 +891,12 @@ func (a *App) htmlBody(m store.Message, b store.Body) {
 // webBody shows a message's HTML in a web view of the pool, once one is
 // free.
 func (a *App) webBody(msg int64, html string) {
+	r := a.rd()
+	pool, win := a.poolOf(r)
 	base := fmt.Sprintf("fumi://localhost/m%d/", msg)
 	var first *webSlot
 	var slot *ui.Signal[*webSlot]
-	release := a.web.take(msg, func(w *webSlot) {
+	release := pool.take(msg, func(w *webSlot) {
 		w.show(html, base)
 		if slot == nil {
 			first = w
@@ -845,7 +907,7 @@ func (a *App) webBody(msg int64, html string) {
 	ui.OnCleanup(release)
 	slot = ui.NewSignal(first)
 	if first == nil {
-		a.makeWebView()
+		a.makeWebView(pool, win)
 	}
 	ui.DynamicOn(slot.Get, func(w *webSlot) {
 		if w == nil {
@@ -855,19 +917,21 @@ func (a *App) webBody(msg int64, html string) {
 			})
 			return
 		}
-		ui.WebView(w.view).Style(s.AlignSelf(s.Stretch), s.Height(func() float32 { return max(w.height.Get(), 48) }))
+		ui.Watch(r.zoom.Get, func(z, _ float32) { w.view.Page().SetZoomFactor(float64(z)) })
+		a.findInWeb(r, msg, w)
+		ui.WebView(w.view).Style(s.AlignSelf(s.Stretch), s.Height(func() float32 { return max(w.height.Get()*r.zoom.Get(), 48) }))
 	})
 }
 
 // showsRemote tells a message whose remote images load.
-func (a *App) showsRemote(m store.Message) bool {
+func (a *App) showsRemote(r *reader, m store.Message) bool {
 	st := a.shownSettings.Get()
-	return !st.AskRemote || a.reader.remote.Has(m.ID) || slices.Contains(st.RemoteFrom, m.From.Addr)
+	return !st.AskRemote || r.remote.Has(m.ID) || slices.Contains(st.RemoteFrom, m.From.Addr)
 }
 
 func (a *App) attachments(m store.Message) {
 	c := ui.Current()
-	r := &a.reader
+	r := a.rd()
 	if len(m.Structure.Attachments) == 0 {
 		return
 	}
@@ -919,7 +983,7 @@ func (a *App) attachments(m store.Message) {
 // fetchThumb fetches the picture of an image attached, the first time it
 // shows.
 func (a *App) fetchThumb(m store.Message, p mailmime.Part, key string) {
-	r := &a.reader
+	r := a.rd()
 	if !strings.HasPrefix(p.Type, "image/") || p.Size > 10<<20 || r.asked[key] {
 		return
 	}
@@ -957,7 +1021,7 @@ func (a *App) fetchThumb(m store.Message, p mailmime.Part, key string) {
 // openAttachment fetches an attachment into the cache and opens it with
 // the app the system has for it.
 func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string) {
-	r := &a.reader
+	r := a.rd()
 	e := a.engine(m.Account)
 	if e == nil {
 		return
@@ -989,7 +1053,7 @@ func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string)
 
 // saveAttachment asks where to keep an attachment, then fetches it there.
 func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string) {
-	r := &a.reader
+	r := a.rd()
 	e := a.engine(m.Account)
 	if e == nil {
 		return

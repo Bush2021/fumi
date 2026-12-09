@@ -45,7 +45,7 @@ func mutedBy(mutes []config.Mute, msgs []store.Message) []config.Mute {
 
 // unmute forgets the mutes of the thread open.
 func (a *App) unmute() {
-	drop := mutedBy(a.settings.Muted, a.reader.msgs.Peek())
+	drop := mutedBy(a.settings.Muted, a.rd().msgs.Peek())
 	a.settings.Muted = slices.DeleteFunc(slices.Clone(a.settings.Muted), func(m config.Mute) bool {
 		return slices.ContainsFunc(drop, func(d config.Mute) bool { return sameMute(d, m) })
 	})
@@ -58,7 +58,8 @@ func sameMute(x, y config.Mute) bool {
 
 // mutedBar tells that the thread open is muted, and takes the mute back.
 func (a *App) mutedBar() {
-	muted := func() bool { return len(mutedBy(a.shownSettings.Get().Muted, a.reader.msgs.Get())) > 0 }
+	r := a.rd()
+	muted := func() bool { return len(mutedBy(a.shownSettings.Get().Muted, r.msgs.Get())) > 0 }
 	ui.Show(muted, func() {
 		ui.Row().Key("muted").Style(s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Margin(0, 0, 8, 0),
 			s.Background(s.Palette.SurfaceHover)).Children(func() {

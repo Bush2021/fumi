@@ -896,6 +896,7 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 		}{{locales.Reply(), 0, ui.KeyR, replyOne}, {locales.ReplyAll(), 0, ui.KeyA, replyAll}, {locales.Forward(), 0, ui.KeyF, forward}} {
 			m.Item(r.label).Shortcut(r.mods, r.key).OnClick(func() { a.replyTo(id, r.kind) })
 		}
+		m.Item(locales.ViewOpenApart()).Shortcut(0, ui.KeyEnter).OnClick(func() { a.openApart(id) })
 		if row := a.list.rowOf(id); row.From != "" {
 			m.Item(locales.ActionsFindFrom(row.FromName)).OnClick(func() { a.search("from:" + row.From) })
 		}

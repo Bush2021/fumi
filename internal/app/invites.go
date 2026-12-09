@@ -55,7 +55,7 @@ func answerOf(status string) (answerText, bool) {
 
 // invitation returns the event a message carries, parsed once.
 func (a *App) invitation(m store.Message, b store.Body) *invite.Invite {
-	r := &a.reader
+	r := a.rd()
 	if inv, ok := r.invites[m.ID]; ok {
 		return inv
 	}
@@ -70,7 +70,8 @@ func (a *App) invitation(m store.Message, b store.Body) *invite.Invite {
 // inviteCard shows the event a message carries above its text, with the
 // user's answer to it.
 func (a *App) inviteCard(m store.Message) {
-	ui.DynamicOn(func() string { return a.reader.bodies.Get()[m.ID].Calendar }, func(calendar string) {
+	r := a.rd()
+	ui.DynamicOn(func() string { return r.bodies.Get()[m.ID].Calendar }, func(calendar string) {
 		if calendar == "" {
 			return
 		}

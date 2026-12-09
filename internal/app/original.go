@@ -21,6 +21,12 @@ import (
 
 // messageMenu is the menu of a message of the thread the reader shows.
 func (a *App) messageMenu(m *ui.Menu, msg store.Message) {
+	if !a.isDraft(msg) {
+		m.Item(locales.Reply()).OnClick(func() { a.replyMessage(msg, replyOne) })
+		m.Item(locales.ReplyAll()).OnClick(func() { a.replyMessage(msg, replyAll) })
+		m.Item(locales.Forward()).OnClick(func() { a.replyMessage(msg, forward) })
+		m.Separator()
+	}
 	m.Item(locales.OriginalShow()).OnClick(func() {
 		a.showOriginal(msg)
 	})
@@ -201,7 +207,7 @@ func fullAddress(ad store.Address) string {
 // printMessage opens a message in a window of its own and asks the system
 // to print it.
 func (a *App) printMessage(m store.Message) {
-	remote := a.showsRemote(m)
+	remote := a.showsRemote(a.rd(), m)
 	e := a.engine(m.Account)
 	go func() {
 		b, ok, err := a.store.Body(m.ID)

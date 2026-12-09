@@ -54,6 +54,9 @@ type Account struct {
 	Aliases []Identity `json:",omitempty"`
 	// Color marks the account's threads in the unified inbox, as #rrggbb.
 	Color string `json:",omitempty"`
+	// Short names the account beside its threads in lists of every
+	// account's, as "Work".
+	Short string `json:",omitempty"`
 	// CalDAV is where an IMAP account's calendars are found: the server's
 	// address, a principal or a calendar. Empty, it is looked for from the
 	// address's domain.

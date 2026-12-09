@@ -64,6 +64,7 @@ type App struct {
 	list   threadList
 	reader reader
 	web    webPool
+	apart  []*threadWin // threads open in windows of their own
 	form   accountForm
 	typed  *ui.Signal[string] // what the search field holds
 	// searching cancels the search typing waits to start.
@@ -485,6 +486,9 @@ func (a *App) reload() {
 			}
 			if a.reader.thread.Peek() == thread && thread != 0 {
 				a.reader.set(msgs, bodies)
+			}
+			for _, tw := range a.apart {
+				a.loadApart(tw)
 			}
 			a.ensureNav()
 			if p := a.revealing; p != nil {

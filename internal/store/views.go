@@ -42,8 +42,11 @@ type ThreadRow struct {
 	Unread      bool
 	Flagged     bool
 	Attachments bool
-	Latest      int64 // the latest message's ID
-	Draft       bool  // a reply to it waits in the Drafts mailbox
+	// Files are the names of the files its messages carry, the earliest
+	// first, each once.
+	Files  []string
+	Latest int64 // the latest message's ID
+	Draft  bool  // a reply to it waits in the Drafts mailbox
 	// From and FromName are the address and the name of its latest
 	// sender but the account.
 	From, FromName string
@@ -70,7 +73,7 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 	args = append(args, anys(threads)...)
 	ids := map[int64]map[string]bool{}
 	err := s.r.query(`SELECT m.thread, m.mailbox, m.message_id, m.date, m.subject, m.from_name, m.from_addr, m.flags,
-		m.attachments, m.snippet, x.role, m.id, m.recipients
+		m.attachments, m.snippet, x.role, m.id, m.recipients, m.structure
 		FROM messages m JOIN mailboxes x ON x.id = m.mailbox
 		WHERE `+scope+` AND `+visible+` AND m.thread IN (`+placeholders(len(threads))+`) ORDER BY m.date`, args, func(st *sqlite3.Stmt) {
 		t := st.ColumnInt64(0)
@@ -120,7 +123,16 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 			r.Unread = r.Unread || flags&Seen == 0
 		}
 		r.Flagged = r.Flagged || flags&Flagged != 0
-		r.Attachments = r.Attachments || st.ColumnBool(8)
+		if st.ColumnBool(8) {
+			r.Attachments = true
+			var parts struct{ Attachments []struct{ Name string } }
+			json.Unmarshal(st.ColumnRawText(13), &parts)
+			for _, p := range parts.Attachments {
+				if p.Name != "" && !slices.Contains(r.Files, p.Name) {
+					r.Files = append(r.Files, p.Name)
+				}
+			}
+		}
 		if sn := st.ColumnText(9); sn != "" {
 			r.Snippet = sn
 		}

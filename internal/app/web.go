@@ -30,6 +30,7 @@ type webSlot struct {
 	base   string              // inline images load from it, by message
 	height *ui.Signal[float32] // its page's, as it measured it
 	gen    int                 // counts the pages loaded, to tell a height of the page shown
+	ready  *ui.Signal[int]     // gen once its page loaded
 	stop   context.CancelFunc
 }
 
@@ -39,6 +40,7 @@ type webPool struct {
 	slots   []*webSlot
 	waiting []*webWait
 	making  bool
+	closed  bool // its window closed
 }
 
 // webWait is a body waiting for a web view.
@@ -110,15 +112,14 @@ func (s *webSlot) show(html, base string) {
 func kitWindow(o mygo.WindowOptions) mygo.WindowOptions { return kit.Window(o) }
 
 // makeWebView makes another web view for the pool, after the frame.
-func (a *App) makeWebView() {
-	if a.web.making || len(a.web.slots) >= maxWebViews || a.win == nil {
+func (a *App) makeWebView(p *webPool, win *mygo.Window) {
+	if p.making || len(p.slots) >= maxWebViews || win == nil {
 		return
 	}
-	a.web.making = true
-	win := a.win
+	p.making = true
 	win.Update(func() {
-		a.web.making = false
-		if a.win != win {
+		p.making = false
+		if p.closed {
 			return
 		}
 		v, err := win.NewWebView(mygo.WebViewOptions{
@@ -131,12 +132,12 @@ func (a *App) makeWebView() {
 			a.fail(func() string { return locales.WebCannotShowHTML(err.Error()) })
 			return
 		}
-		s := &webSlot{view: v, height: ui.NewSignal[float32](0)}
+		s := &webSlot{view: v, height: ui.NewSignal[float32](0), ready: ui.NewSignal(0)}
 		page := v.Page()
 		keepPage(page)
 		page.OnDidFinishLoad(func() { a.measure(s) })
-		a.web.slots = append(a.web.slots, s)
-		a.web.handOn(s)
+		p.slots = append(p.slots, s)
+		p.handOn(s)
 	})
 }
 
@@ -208,6 +209,7 @@ func (a *App) measure(s *webSlot) {
 	gen := s.gen
 	ctx, stop := context.WithCancel(context.Background())
 	s.stop = stop
+	a.post(func() { s.ready.Set(gen) })
 	page := s.view.Page()
 	go func() {
 		for {
