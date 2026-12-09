@@ -106,6 +106,14 @@ func (a *App) mailSettings() {
 		})
 		a.settingSwitch("remote", locales.SettingsRemoteImages(), locales.SettingsRemoteImagesNote(), !a.settings.AskRemote, func(on bool) { a.settings.AskRemote = !on })
 		a.settingSwitch("send-archive", locales.SettingsSendArchive(), "", a.settings.SendArchive, func(on bool) { a.settings.SendArchive = on })
+		readLabels := []string{locales.SettingsReadAtOnce(), locales.SettingsReadAfterSeconds(2), locales.SettingsReadAfterSeconds(5), locales.SettingsReadNever()}
+		read := ui.NewSignal(max(slices.Index(readChoices, a.settings.ReadAfter), 0))
+		kit.SettingRow(locales.SettingsReadAfter(), "", func() {
+			kit.Segmented("read-after", read, readLabels...).OnChange(func() {
+				a.settings.ReadAfter = readChoices[read.Peek()]
+				a.saveSettings()
+			})
+		}).Key("read-after")
 		undo := ui.NewSignal(max(slices.Index(undoChoices, int(a.undoSend()/time.Second)), 0))
 		undoLabels := make([]string, len(undoChoices))
 		for i, n := range undoChoices {

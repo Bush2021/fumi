@@ -312,6 +312,10 @@ func (a *App) reply(kind replyKind) {
 		// What was being written keeps on in a window.
 		a.openComposer(old)
 	}
+	// Answering a thread tells it was read, whatever the wait for it.
+	if a.reading != nil || a.readDelay() < 0 {
+		a.readOpen(m.Account, r.thread.Peek(), r.mailbox)
+	}
 	cm := startFrom(acc, m, kind)
 	a.sign(cm)
 	cm.thread, cm.home = r.thread.Peek(), m.Account

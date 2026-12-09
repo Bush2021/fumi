@@ -28,6 +28,7 @@ var (
 	iconReplyAll     = kit.Icon("<polyline points=\"7 17 2 12 7 7\"/><polyline points=\"12 17 7 12 12 7\"/><path d=\"M22 18v-2a4 4 0 0 0-4-4H7\"/>")
 	iconForward      = kit.Icon("<polyline points=\"15 17 20 12 15 7\"/><path d=\"M4 18v-2a4 4 0 0 1 4-4h12\"/>")
 	iconPen          = kit.Icon("<path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/>")
+	iconFilter       = kit.Icon("<path d=\"M3 6h18\"/><path d=\"M7 12h10\"/><path d=\"M10 18h4\"/>")
 	iconCheckAll     = kit.Icon("<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>")
 	iconDownload     = kit.Icon("<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>")
 	iconClock        = kit.Icon("<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>")

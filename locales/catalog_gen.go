@@ -1215,6 +1215,138 @@ func (msgs Messages) SettingsRemoteImagesNote() string {
 	return Catalog.Format(msgs.locale, "settingsRemoteImagesNote", nil)
 }
 
+// ViewFilter says "Filter"
+// in the language the app shows.
+func ViewFilter() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilter() })
+}
+
+// ViewFilter says "Filter"
+// in the language of msgs.
+func (msgs Messages) ViewFilter() string {
+	return Catalog.Format(msgs.locale, "viewFilter", nil)
+}
+
+// ViewFilterAll says "All mail"
+// in the language the app shows.
+func ViewFilterAll() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilterAll() })
+}
+
+// ViewFilterAll says "All mail"
+// in the language of msgs.
+func (msgs Messages) ViewFilterAll() string {
+	return Catalog.Format(msgs.locale, "viewFilterAll", nil)
+}
+
+// ViewFilterUnread says "Unread"
+// in the language the app shows.
+func ViewFilterUnread() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilterUnread() })
+}
+
+// ViewFilterUnread says "Unread"
+// in the language of msgs.
+func (msgs Messages) ViewFilterUnread() string {
+	return Catalog.Format(msgs.locale, "viewFilterUnread", nil)
+}
+
+// ViewFilterStarred says "Starred"
+// in the language the app shows.
+func ViewFilterStarred() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilterStarred() })
+}
+
+// ViewFilterStarred says "Starred"
+// in the language of msgs.
+func (msgs Messages) ViewFilterStarred() string {
+	return Catalog.Format(msgs.locale, "viewFilterStarred", nil)
+}
+
+// ViewFilterAttachments says "Has attachments"
+// in the language the app shows.
+func ViewFilterAttachments() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilterAttachments() })
+}
+
+// ViewFilterAttachments says "Has attachments"
+// in the language of msgs.
+func (msgs Messages) ViewFilterAttachments() string {
+	return Catalog.Format(msgs.locale, "viewFilterAttachments", nil)
+}
+
+// ViewFilterEmpty says "No mail matches the filter"
+// in the language the app shows.
+func ViewFilterEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ViewFilterEmpty() })
+}
+
+// ViewFilterEmpty says "No mail matches the filter"
+// in the language of msgs.
+func (msgs Messages) ViewFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "viewFilterEmpty", nil)
+}
+
+// ViewShowAll says "Show all"
+// in the language the app shows.
+func ViewShowAll() string {
+	return i18n.Say(func(l string) string { return In(l).ViewShowAll() })
+}
+
+// ViewShowAll says "Show all"
+// in the language of msgs.
+func (msgs Messages) ViewShowAll() string {
+	return Catalog.Format(msgs.locale, "viewShowAll", nil)
+}
+
+// SettingsReadAfter says "Mark as read when opened"
+// in the language the app shows.
+func SettingsReadAfter() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsReadAfter() })
+}
+
+// SettingsReadAfter says "Mark as read when opened"
+// in the language of msgs.
+func (msgs Messages) SettingsReadAfter() string {
+	return Catalog.Format(msgs.locale, "settingsReadAfter", nil)
+}
+
+// SettingsReadAtOnce says "At once"
+// in the language the app shows.
+func SettingsReadAtOnce() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsReadAtOnce() })
+}
+
+// SettingsReadAtOnce says "At once"
+// in the language of msgs.
+func (msgs Messages) SettingsReadAtOnce() string {
+	return Catalog.Format(msgs.locale, "settingsReadAtOnce", nil)
+}
+
+// SettingsReadAfterSeconds says "After {count, plural, one {# second} other {# seconds}}"
+// in the language the app shows.
+func SettingsReadAfterSeconds(count int) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsReadAfterSeconds(count) })
+}
+
+// SettingsReadAfterSeconds says "After {count, plural, one {# second} other {# seconds}}"
+// in the language of msgs.
+func (msgs Messages) SettingsReadAfterSeconds(count int) string {
+	return Catalog.Format(msgs.locale, "settingsReadAfterSeconds", map[string]any{"count": count})
+}
+
+// SettingsReadNever says "Never"
+// in the language the app shows.
+func SettingsReadNever() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsReadNever() })
+}
+
+// SettingsReadNever says "Never"
+// in the language of msgs.
+func (msgs Messages) SettingsReadNever() string {
+	return Catalog.Format(msgs.locale, "settingsReadNever", nil)
+}
+
 // SettingsUndoSend says "Undo send period"
 // in the language the app shows.
 func SettingsUndoSend() string {

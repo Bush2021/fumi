@@ -22,6 +22,7 @@ type listSource struct {
 	unified bool           // the inboxes of every account
 	tab     store.Category // the tab shown
 	server  bool           // a search that asked the servers too
+	filter  store.ListFilter
 }
 
 // owner is the account of a thread of a list of every account's, and the
@@ -62,6 +63,9 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 				out.owners[h.Thread] = owner{h.Account, 0}
 			}
 		}
+		if err == nil {
+			out.threads, err = s.narrow(st, account, nil, out.threads, open)
+		}
 		return out, err
 	case s.inbox:
 		boxes := []store.Mailbox{{ID: s.mailbox, Account: s.account}}
@@ -97,13 +101,37 @@ func (s listSource) load(st *store.Store, categories map[string]store.Category, 
 				out.from[t.Thread] = t.From
 			}
 		}
-		return out, errors.Join(errs...)
-	case s.mailbox != 0:
+		ids := make([]int64, len(boxes))
+		for i, b := range boxes {
+			ids[i] = b.ID
+		}
 		var err error
-		out.threads, err = st.Threads(s.mailbox)
+		out.threads, err = s.narrow(st, "", ids, out.threads, open)
+		return out, errors.Join(append(errs, err)...)
+	case s.mailbox != 0:
+		threads, err := st.Threads(s.mailbox)
+		if err == nil {
+			threads, err = s.narrow(st, "", []int64{s.mailbox}, threads, open)
+		}
+		out.threads = threads
 		return out, err
 	}
 	return out, nil
+}
+
+// narrow keeps the threads the source's filter asks for, and the one
+// open, which stays while it shows as it would leave an unread list
+// once read.
+func (s listSource) narrow(st *store.Store, account string, mailboxes, threads []int64, open int64) ([]int64, error) {
+	got, err := st.Filtered(account, mailboxes, threads, s.filter)
+	if err != nil || s.filter == store.FilterNone || open == 0 || slices.Contains(got, open) || !slices.Contains(threads, open) {
+		return got, err
+	}
+	keep := map[int64]bool{open: true}
+	for _, t := range got {
+		keep[t] = true
+	}
+	return slices.DeleteFunc(slices.Clone(threads), func(t int64) bool { return !keep[t] }), nil
 }
 
 // threadList is the list of threads beside the reader.

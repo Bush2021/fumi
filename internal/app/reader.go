@@ -189,21 +189,64 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 			if shown := ui.Untrack(a.shownMessages); len(shown) > 0 {
 				r.open.Add(shown[len(shown)-1].ID)
 			}
-			// markRead marks them read, which the cache tells later.
-			r.msgs.Update(func(msgs []store.Message) []store.Message {
-				msgs = slices.Clone(msgs)
-				for i := range msgs {
-					msgs[i].Flags |= store.Seen
-				}
-				return msgs
-			})
+			a.readOpened(account, thread, mailbox)
 			if p := a.replyNext; p.thread == thread {
 				a.replyNext = pendingReply{}
 				a.reply(p.kind)
 			}
 		})
-		a.markRead(account, thread, mailbox)
 	}()
+}
+
+// readOpened marks the thread just opened read, at once or once it has
+// been open as long as the user chose; one left before then stays unread.
+func (a *App) readOpened(account string, thread, mailbox int64) {
+	a.stopReading()
+	switch d := a.readDelay(); {
+	case d < 0:
+	case d == 0 || a.c == nil:
+		a.readOpen(account, thread, mailbox)
+	default:
+		a.reading = a.c.After(d, func() {
+			a.reading = nil
+			if a.reader.thread.Peek() == thread {
+				a.readOpen(account, thread, mailbox)
+			}
+		})
+	}
+}
+
+func (a *App) stopReading() {
+	if a.reading != nil {
+		a.reading()
+		a.reading = nil
+	}
+}
+
+// readChoices are the waits Settings offers, in seconds.
+var readChoices = []int{0, 2, 5, -1}
+
+// readDelay is how long a thread is open before it is marked read, below
+// zero for never.
+func (a *App) readDelay() time.Duration {
+	if a.settings.ReadAfter < 0 {
+		return -1
+	}
+	return time.Duration(a.settings.ReadAfter) * time.Second
+}
+
+// readOpen marks the thread open read: in the reader at once, and in the
+// cache through markRead, which the list tells later.
+func (a *App) readOpen(account string, thread, mailbox int64) {
+	a.stopReading()
+	a.reader.msgs.Update(func(msgs []store.Message) []store.Message {
+		msgs = slices.Clone(msgs)
+		for i := range msgs {
+			msgs[i].Flags |= store.Seen
+		}
+		return msgs
+	})
+	go a.markRead(account, thread, mailbox)
 }
 
 // readerShows is what the reader shows.

@@ -367,6 +367,7 @@ func (a *App) listPane() {
 					OnChange(func() { l.checkAll(all.Peek() == ui.CheckOn) })
 				kit.IconButton("read-all", iconCheckAll, locales.ViewMarkAllRead(), locales.ViewMarkAllRead()).OnClick(a.markAllRead)
 			})
+			a.filterButton()
 			kit.IconButton("refresh", iconRefresh, locales.ViewRefresh(), "").OnClick(func() {
 				src := l.src.Peek()
 				b, hasBox := a.mailbox(a.nav.Peek())
@@ -395,6 +396,48 @@ func (a *App) listPane() {
 		a.emptyRow()
 		a.threadRows()
 	})
+}
+
+// filterButton narrows the list to unread, starred or attached mail, as
+// Mimestream's list filter does; it is in the accent while one is on.
+func (a *App) filterButton() {
+	l := &a.list
+	on := func() bool { return l.source().filter != store.FilterNone }
+	kit.IconButton("filter", iconFilter, locales.ViewFilter(), "").
+		Style(s.When(on, s.TextColor(s.Palette.Accent))).
+		Menu(func(m *ui.Menu) {
+			cur := l.src.Peek().filter
+			for _, f := range []store.ListFilter{store.FilterNone, store.FilterUnread, store.FilterStarred, store.FilterAttachments} {
+				m.Item(filterName(f)).Radio(cur == f).OnClick(func() { a.setFilter(f) })
+			}
+		})
+}
+
+func filterName(f store.ListFilter) string {
+	switch f {
+	case store.FilterUnread:
+		return locales.ViewFilterUnread()
+	case store.FilterStarred:
+		return locales.ViewFilterStarred()
+	case store.FilterAttachments:
+		return locales.ViewFilterAttachments()
+	}
+	return locales.ViewFilterAll()
+}
+
+// setFilter shows the list through f, keeping the thread open if it
+// stays, and keeps f for the sidebar's choice for the session.
+func (a *App) setFilter(f store.ListFilter) {
+	l := &a.list
+	src := l.src.Peek()
+	if src.filter == f {
+		return
+	}
+	a.filters[a.nav.Peek()] = f
+	src.filter = f
+	l.show(src)
+	l.keep = a.reader.thread.Peek()
+	a.reload()
 }
 
 // applySearch shows what the search typed finds, keeping the thread open
@@ -451,6 +494,7 @@ const (
 	listNoResults
 	listSyncing
 	listEmpty
+	listFiltered
 )
 
 func (a *App) listShows() listShows {
@@ -462,6 +506,8 @@ func (a *App) listShows() listShows {
 		return listRows
 	case l.source().query != "":
 		return listNoResults
+	case l.source().filter != store.FilterNone:
+		return listFiltered
 	}
 	if b, ok := a.mailbox(a.nav.Get()); ok && a.syncing(b.Account) {
 		return listSyncing
@@ -490,6 +536,11 @@ func (a *App) threadRows() {
 			return
 		case listEmpty:
 			kit.Empty(iconInbox, locales.ViewEmpty(), "", nil)
+			return
+		case listFiltered:
+			kit.Empty(iconFilter, locales.ViewFilterEmpty(), "", func() {
+				kit.Button(locales.ViewShowAll()).OnClick(func() { a.setFilter(store.FilterNone) })
+			})
 			return
 		}
 		// Sent and Drafts say whom their mail goes to, as Gmail's.

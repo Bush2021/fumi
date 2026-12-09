@@ -31,6 +31,9 @@ type Settings struct {
 	Quiet bool
 	// SendArchive offers 发送并归档 in replies, as Gmail's setting does.
 	SendArchive bool `json:",omitempty"`
+	// ReadAfter is how many seconds a thread is open before it is marked
+	// read: 0 at once, below 0 never.
+	ReadAfter int `json:",omitempty"`
 	// UndoSend is how many seconds a message sent waits in the outbox, for
 	// the user to take it back: 5, 10, 20 or 30, 0 for 5.
 	UndoSend int `json:",omitempty"`

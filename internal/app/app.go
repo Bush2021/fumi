@@ -67,6 +67,11 @@ type App struct {
 	typed  *ui.Signal[string] // what the search field holds
 	// searching cancels the search typing waits to start.
 	searching func()
+	// reading cancels the wait before the thread open is marked read.
+	reading func()
+	// filters are the list's filters the user chose this session, by the
+	// sidebar's choice.
+	filters map[string]store.ListFilter
 	// c is the main window's context while it is open.
 	c *ui.Context
 	// toasts wait for the window to open; shown are the toasts showing, by
@@ -206,7 +211,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
-		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{},
+		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{}, filters: map[string]store.ListFilter{},
 		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
 		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
@@ -515,6 +520,7 @@ func (a *App) choose(nav string) {
 	} else {
 		return
 	}
+	src.filter = a.filters[nav]
 	if cur := a.list.src.Peek(); cur.unified != src.unified || cur.mailbox != src.mailbox || cur.query != "" {
 		a.list.show(src)
 		a.reader.close()
