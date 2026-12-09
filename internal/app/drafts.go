@@ -60,7 +60,12 @@ type draft struct {
 
 // draftWrites lets one draft be written at a time: two saves of the same
 // draft would rename their files over each other, which Windows refuses.
-var draftWrites sync.Mutex
+// pending counts the writes started, which a test waits for before its
+// folder goes.
+var draftWrites struct {
+	sync.Mutex
+	pending sync.WaitGroup
+}
 
 // draftImage is a picture of a draft's text, in a file beside it.
 type draftImage struct {
@@ -156,7 +161,7 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 	quoted := d.Quote.Inline
 	d.Quote.Inline = nil
 	dir := a.draftDir(cm.messageID)
-	go func() {
+	draftWrites.pending.Go(func() {
 		if done != nil {
 			defer close(done)
 		}
@@ -205,7 +210,7 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 		if err != nil {
 			log.Printf("draft: %v", err)
 		}
-	}()
+	})
 }
 
 // saveServer puts a composer's draft in the Drafts mailbox, in place of
@@ -266,13 +271,13 @@ func (a *App) dropDraft(cm *composer) {
 		return
 	}
 	dir := a.draftDir(cm.messageID)
-	go func() {
+	draftWrites.pending.Go(func() {
 		draftWrites.Lock()
 		defer draftWrites.Unlock()
 		if err := os.RemoveAll(dir); err != nil {
 			log.Printf("draft: %v", err)
 		}
-	}()
+	})
 	a.dropServerDraft(cm)
 }
 

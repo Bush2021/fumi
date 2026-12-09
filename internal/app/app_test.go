@@ -27,6 +27,8 @@ type harness struct {
 func newHarness(t *testing.T, dark bool) *harness {
 	t.Helper()
 	dir := t.TempDir()
+	// Drafts written in the background are done before dir goes.
+	t.Cleanup(draftWrites.pending.Wait)
 	st, err := store.Open(filepath.Join(dir, "mail.db"))
 	if err != nil {
 		t.Fatal(err)
