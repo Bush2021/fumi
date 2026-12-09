@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
 )
@@ -36,7 +37,8 @@ func (a *App) runNotifier(last int64) {
 		}
 		// Muted threads stay quiet.
 		mutes := onMain(a, a.mutes)
-		quiet := map[int64]bool{}
+		rules := onMain(a, func() []config.Rule { return slices.Clone(a.settings.Rules) })
+		quiet := quietByRules(rules, a.ruleMatches(rules, last))
 		for _, fs := range a.mutedMail(mutes, last) {
 			for _, f := range fs {
 				quiet[f.ID] = true

@@ -52,6 +52,7 @@ func (a *App) blockMenu(m *ui.Menu, msg store.Message) {
 	}
 	m.Separator()
 	who := msg.From.Label()
+	m.Item(locales.RulesForSender(who)).OnClick(func() { a.newRule("from:" + addr) })
 	if a.blocked(addr) {
 		m.Item(locales.BlockUnblockSender(who)).OnClick(func() {
 			a.unblock(addr)

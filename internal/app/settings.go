@@ -39,6 +39,7 @@ func (a *App) settingsPage() {
 			}).Key("add")
 		})
 		a.templateSettings()
+		a.rulesSettings()
 		a.blockedSettings()
 		a.clientSettings()
 	})

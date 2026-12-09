@@ -53,6 +53,8 @@ type Settings struct {
 	Reminders []Reminder `json:",omitempty"`
 	// Muted are the threads whose later mail skips the inbox.
 	Muted []Mute `json:",omitempty"`
+	// Rules are what the user asked done to new mail of the inbox, in order.
+	Rules []Rule `json:",omitempty"`
 	// Searches are the searches the user saved, which the sidebar lists.
 	Searches []SavedSearch `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
@@ -103,6 +105,21 @@ type Mute struct {
 	Account    string
 	MessageIDs []string
 	At         time.Time
+}
+
+// Rule does its actions to the mail a search finds as it comes to the
+// inbox of Account, or of every account when it is "". It moves to Folder,
+// a mailbox of Account by name, or to the archive.
+type Rule struct {
+	ID      string // when it was made, in nanoseconds
+	Query   string
+	Account string    `json:",omitempty"`
+	Folder  string    `json:",omitempty"`
+	Archive bool      `json:",omitempty"`
+	Read    bool      `json:",omitempty"`
+	Star    bool      `json:",omitempty"`
+	Quiet   bool      `json:",omitempty"`
+	Since   time.Time // mail dated before was there before the rule
 }
 
 // SavedSearch is a search the user named.

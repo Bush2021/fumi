@@ -35,6 +35,7 @@ func (a *App) view() {
 	a.blockDialog()
 	a.snoozeDialog()
 	a.renameSearchDialog()
+	a.ruleDialog()
 	a.folderDialog()
 	a.folderDeletionDialog()
 	a.subscriptionDialog()

@@ -122,6 +122,7 @@ func (a *App) searchChips() {
 			return q != "" && !slices.ContainsFunc(a.shownSettings.Get().Searches, func(sv config.SavedSearch) bool { return sv.Query == q })
 		}, func() {
 			textButton("save-search", locales.SearchSave()).OnClick(a.saveSearch)
+			textButton("rule-from-search", locales.RulesFromSearch()).OnClick(func() { a.newRule(a.list.src.Peek().query) })
 		})
 		ui.Show(func() bool { return a.list.source().query != "" && len(a.list.threads.Get()) > 0 }, func() {
 			ui.Spacer()

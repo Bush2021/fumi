@@ -130,6 +130,10 @@ type App struct {
 	blockedUpTo atomic.Int64
 	// mutedUpTo is the last message moveMuted looked at.
 	mutedUpTo atomic.Int64
+	// rulesUpTo is the last message applyRules looked at: the mail the
+	// cache had as Fumi started was there before.
+	rulesUpTo atomic.Int64
+	ruleQ     ruleForm
 
 	notifyKick chan struct{}
 	// notifyFrom is, by account, how old mail may be and still be told of:
@@ -235,6 +239,9 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 	a.post = a.onMain
 	a.reader.init()
 	a.list.init()
+	if last, err := st.LastMessage(); err == nil {
+		a.rulesUpTo.Store(last)
+	}
 	return a
 }
 
@@ -399,6 +406,7 @@ func (a *App) reload() {
 	snoozed := slices.Clone(a.settings.Snoozed)
 	reminders, mine := slices.Clone(a.settings.Reminders), a.ownAddresses()
 	muted := a.mutes()
+	rules := slices.Clone(a.settings.Rules)
 	searches := slices.Clone(a.settings.Searches)
 	engines := map[string]backend.Engine{}
 	for id, r := range a.engines {
@@ -420,6 +428,7 @@ func (a *App) reload() {
 		}
 		a.moveBlocked(blocked, boxes, engines)
 		a.moveMuted(muted, boxes, engines)
+		a.applyRules(rules, boxes, engines)
 		a.wakeSnoozed(snoozed, boxes, engines)
 		var inboxes []store.Mailbox
 		for _, id := range ids {

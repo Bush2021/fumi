@@ -3171,6 +3171,258 @@ func (msgs Messages) SearchPhrase() string {
 	return Catalog.Format(msgs.locale, "searchPhrase", nil)
 }
 
+// RulesTitle says "Rules"
+// in the language the app shows.
+func RulesTitle() string {
+	return i18n.Say(func(l string) string { return In(l).RulesTitle() })
+}
+
+// RulesTitle says "Rules"
+// in the language of msgs.
+func (msgs Messages) RulesTitle() string {
+	return Catalog.Format(msgs.locale, "rulesTitle", nil)
+}
+
+// RulesAdd says "Add a rule"
+// in the language the app shows.
+func RulesAdd() string {
+	return i18n.Say(func(l string) string { return In(l).RulesAdd() })
+}
+
+// RulesAdd says "Add a rule"
+// in the language of msgs.
+func (msgs Messages) RulesAdd() string {
+	return Catalog.Format(msgs.locale, "rulesAdd", nil)
+}
+
+// RulesAddButton says "Add…"
+// in the language the app shows.
+func RulesAddButton() string {
+	return i18n.Say(func(l string) string { return In(l).RulesAddButton() })
+}
+
+// RulesAddButton says "Add…"
+// in the language of msgs.
+func (msgs Messages) RulesAddButton() string {
+	return Catalog.Format(msgs.locale, "rulesAddButton", nil)
+}
+
+// RulesEdit says "Edit…"
+// in the language the app shows.
+func RulesEdit() string {
+	return i18n.Say(func(l string) string { return In(l).RulesEdit() })
+}
+
+// RulesEdit says "Edit…"
+// in the language of msgs.
+func (msgs Messages) RulesEdit() string {
+	return Catalog.Format(msgs.locale, "rulesEdit", nil)
+}
+
+// RulesNewTitle says "New rule"
+// in the language the app shows.
+func RulesNewTitle() string {
+	return i18n.Say(func(l string) string { return In(l).RulesNewTitle() })
+}
+
+// RulesNewTitle says "New rule"
+// in the language of msgs.
+func (msgs Messages) RulesNewTitle() string {
+	return Catalog.Format(msgs.locale, "rulesNewTitle", nil)
+}
+
+// RulesEditTitle says "Edit rule"
+// in the language the app shows.
+func RulesEditTitle() string {
+	return i18n.Say(func(l string) string { return In(l).RulesEditTitle() })
+}
+
+// RulesEditTitle says "Edit rule"
+// in the language of msgs.
+func (msgs Messages) RulesEditTitle() string {
+	return Catalog.Format(msgs.locale, "rulesEditTitle", nil)
+}
+
+// RulesWhen says "Mail that matches"
+// in the language the app shows.
+func RulesWhen() string {
+	return i18n.Say(func(l string) string { return In(l).RulesWhen() })
+}
+
+// RulesWhen says "Mail that matches"
+// in the language of msgs.
+func (msgs Messages) RulesWhen() string {
+	return Catalog.Format(msgs.locale, "rulesWhen", nil)
+}
+
+// RulesQueryNote says "Written as a search. Applies to new mail in the inbox."
+// in the language the app shows.
+func RulesQueryNote() string {
+	return i18n.Say(func(l string) string { return In(l).RulesQueryNote() })
+}
+
+// RulesQueryNote says "Written as a search. Applies to new mail in the inbox."
+// in the language of msgs.
+func (msgs Messages) RulesQueryNote() string {
+	return Catalog.Format(msgs.locale, "rulesQueryNote", nil)
+}
+
+// RulesCounting says "Counting…"
+// in the language the app shows.
+func RulesCounting() string {
+	return i18n.Say(func(l string) string { return In(l).RulesCounting() })
+}
+
+// RulesCounting says "Counting…"
+// in the language of msgs.
+func (msgs Messages) RulesCounting() string {
+	return Catalog.Format(msgs.locale, "rulesCounting", nil)
+}
+
+// RulesMatches says "{count, plural, =0 {Nothing in the inbox matches now} one {# message in the inbox matches now} other {# messages in t…"
+// in the language the app shows.
+func RulesMatches(count int) string {
+	return i18n.Say(func(l string) string { return In(l).RulesMatches(count) })
+}
+
+// RulesMatches says "{count, plural, =0 {Nothing in the inbox matches now} one {# message in the inbox matches now} other {# messages in t…"
+// in the language of msgs.
+func (msgs Messages) RulesMatches(count int) string {
+	return Catalog.Format(msgs.locale, "rulesMatches", map[string]any{"count": count})
+}
+
+// RulesAccount says "Account"
+// in the language the app shows.
+func RulesAccount() string {
+	return i18n.Say(func(l string) string { return In(l).RulesAccount() })
+}
+
+// RulesAccount says "Account"
+// in the language of msgs.
+func (msgs Messages) RulesAccount() string {
+	return Catalog.Format(msgs.locale, "rulesAccount", nil)
+}
+
+// RulesAllAccounts says "All accounts"
+// in the language the app shows.
+func RulesAllAccounts() string {
+	return i18n.Say(func(l string) string { return In(l).RulesAllAccounts() })
+}
+
+// RulesAllAccounts says "All accounts"
+// in the language of msgs.
+func (msgs Messages) RulesAllAccounts() string {
+	return Catalog.Format(msgs.locale, "rulesAllAccounts", nil)
+}
+
+// RulesMove says "Move to"
+// in the language the app shows.
+func RulesMove() string {
+	return i18n.Say(func(l string) string { return In(l).RulesMove() })
+}
+
+// RulesMove says "Move to"
+// in the language of msgs.
+func (msgs Messages) RulesMove() string {
+	return Catalog.Format(msgs.locale, "rulesMove", nil)
+}
+
+// RulesNoMove says "Don't move"
+// in the language the app shows.
+func RulesNoMove() string {
+	return i18n.Say(func(l string) string { return In(l).RulesNoMove() })
+}
+
+// RulesNoMove says "Don't move"
+// in the language of msgs.
+func (msgs Messages) RulesNoMove() string {
+	return Catalog.Format(msgs.locale, "rulesNoMove", nil)
+}
+
+// RulesMoveTo says "Move to “{folder}”"
+// in the language the app shows.
+func RulesMoveTo(folder string) string {
+	return i18n.Say(func(l string) string { return In(l).RulesMoveTo(folder) })
+}
+
+// RulesMoveTo says "Move to “{folder}”"
+// in the language of msgs.
+func (msgs Messages) RulesMoveTo(folder string) string {
+	return Catalog.Format(msgs.locale, "rulesMoveTo", map[string]any{"folder": folder})
+}
+
+// RulesQuiet says "Don't notify"
+// in the language the app shows.
+func RulesQuiet() string {
+	return i18n.Say(func(l string) string { return In(l).RulesQuiet() })
+}
+
+// RulesQuiet says "Don't notify"
+// in the language of msgs.
+func (msgs Messages) RulesQuiet() string {
+	return Catalog.Format(msgs.locale, "rulesQuiet", nil)
+}
+
+// RulesApplyNow says "Also apply to mail already in the inbox"
+// in the language the app shows.
+func RulesApplyNow() string {
+	return i18n.Say(func(l string) string { return In(l).RulesApplyNow() })
+}
+
+// RulesApplyNow says "Also apply to mail already in the inbox"
+// in the language of msgs.
+func (msgs Messages) RulesApplyNow() string {
+	return Catalog.Format(msgs.locale, "rulesApplyNow", nil)
+}
+
+// RulesSeparator says " · "
+// in the language the app shows.
+func RulesSeparator() string {
+	return i18n.Say(func(l string) string { return In(l).RulesSeparator() })
+}
+
+// RulesSeparator says " · "
+// in the language of msgs.
+func (msgs Messages) RulesSeparator() string {
+	return Catalog.Format(msgs.locale, "rulesSeparator", nil)
+}
+
+// RulesApplied says "{count, plural, one {Rule applied to # message.} other {Rule applied to # messages.}}"
+// in the language the app shows.
+func RulesApplied(count int) string {
+	return i18n.Say(func(l string) string { return In(l).RulesApplied(count) })
+}
+
+// RulesApplied says "{count, plural, one {Rule applied to # message.} other {Rule applied to # messages.}}"
+// in the language of msgs.
+func (msgs Messages) RulesApplied(count int) string {
+	return Catalog.Format(msgs.locale, "rulesApplied", map[string]any{"count": count})
+}
+
+// RulesFromSearch says "Make a rule…"
+// in the language the app shows.
+func RulesFromSearch() string {
+	return i18n.Say(func(l string) string { return In(l).RulesFromSearch() })
+}
+
+// RulesFromSearch says "Make a rule…"
+// in the language of msgs.
+func (msgs Messages) RulesFromSearch() string {
+	return Catalog.Format(msgs.locale, "rulesFromSearch", nil)
+}
+
+// RulesForSender says "Make a rule for {name}…"
+// in the language the app shows.
+func RulesForSender(name string) string {
+	return i18n.Say(func(l string) string { return In(l).RulesForSender(name) })
+}
+
+// RulesForSender says "Make a rule for {name}…"
+// in the language of msgs.
+func (msgs Messages) RulesForSender(name string) string {
+	return Catalog.Format(msgs.locale, "rulesForSender", map[string]any{"name": name})
+}
+
 // SearchUnread says "Is unread"
 // in the language the app shows.
 //
