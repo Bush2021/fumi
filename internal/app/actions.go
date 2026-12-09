@@ -681,6 +681,18 @@ func (a *App) shortcuts() {
 			a.openPalette(false)
 		}
 	})
+	// The desktop's keys for a new message and for checking mail, as
+	// Outlook's and Thunderbird's.
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if !off() {
+			a.compose()
+		}
+	})
+	ui.Shortcut(0, ui.KeyF5, func() {
+		if !off() {
+			a.refresh()
+		}
+	})
 	step := func(d int) {
 		threads := l.threads.Peek()
 		if len(threads) == 0 {

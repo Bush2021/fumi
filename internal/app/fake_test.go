@@ -19,6 +19,7 @@ type fakeEngine struct {
 	raw    map[int64][]byte  // whole messages, by ID
 	sent   [][]byte
 	kicks  int
+	wakes  int
 	boxes  []string      // what it was asked to do to mailboxes
 	hold   chan struct{} // closed, lets DiscardDraft go on
 	found  []int64       // what its search finds
@@ -40,7 +41,11 @@ func (h *harness) fake() *fakeEngine {
 }
 
 func (f *fakeEngine) Run(ctx context.Context) { <-ctx.Done() }
-func (f *fakeEngine) Wake()                   {}
+func (f *fakeEngine) Wake() {
+	f.mu.Lock()
+	f.wakes++
+	f.mu.Unlock()
+}
 func (f *fakeEngine) Kick() {
 	f.mu.Lock()
 	f.kicks++

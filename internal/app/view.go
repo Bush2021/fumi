@@ -378,15 +378,7 @@ func (a *App) listPane() {
 				kit.IconButton("read-all", iconCheckAll, locales.ViewMarkAllRead(), locales.ViewMarkAllRead()).OnClick(a.markAllRead)
 			})
 			a.filterButton()
-			kit.IconButton("refresh", iconRefresh, locales.ViewRefresh(), "").OnClick(func() {
-				src := l.src.Peek()
-				b, hasBox := a.mailbox(a.nav.Peek())
-				for id, r := range a.engines {
-					if src.unified || (hasBox && id == b.Account) {
-						r.engine.Wake()
-					}
-				}
-			})
+			kit.IconButton("refresh", iconRefresh, locales.ViewRefresh(), "").OnClick(a.refresh)
 		})
 		ui.Row().Style(s.Padding(0, 16, 8, kit.PageSide)).Children(func() {
 			field := kit.SearchField(a.typed).Placeholder(locales.ViewSearchMail()).OnChange(func() {
@@ -408,6 +400,17 @@ func (a *App) listPane() {
 		a.emptyRow()
 		a.threadRows()
 	})
+}
+
+// refresh asks the servers of the accounts the list shows for new mail.
+func (a *App) refresh() {
+	src := a.list.src.Peek()
+	b, hasBox := a.mailbox(a.nav.Peek())
+	for id, r := range a.engines {
+		if src.unified || (hasBox && id == b.Account) {
+			r.engine.Wake()
+		}
+	}
 }
 
 // filterButton narrows the list to unread, starred or attached mail, as

@@ -484,3 +484,19 @@ func TestMoreKeys(t *testing.T) {
 		t.Errorf("[ opened %d, not the newer %d", h.reader.thread.Peek(), thread)
 	}
 }
+
+func TestF5ChecksMail(t *testing.T) {
+	h := newHarness(t, false)
+	f := h.fake()
+	h.settle()
+	f.mu.Lock()
+	before := f.wakes
+	f.mu.Unlock()
+	h.tt.Key(0, ui.KeyF5)
+	h.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.wakes != before+1 {
+		t.Errorf("F5 woke the engine %d times", f.wakes-before)
+	}
+}
