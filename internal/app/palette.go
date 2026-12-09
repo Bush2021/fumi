@@ -106,6 +106,7 @@ func (a *App) commands(move bool) []command {
 		add(verbRead, locales.MarkRead(), "mark read yidu", "Shift+I", iconMailOpen)
 		add(verbUnread, locales.MarkUnread(), "mark unread weidu", "Shift+U", iconMail)
 		add(verbStar, locales.PaletteToggleStar(), "star unstar flag xingbiao", "S", iconStar)
+		add(verbMute, locales.Mute(), "mute jingyin", "M", iconBellOff)
 		if a.can(verbMove) {
 			out = append(out, command{label: locales.PaletteMoveTo(), words: "move yidong", key: "V", icon: iconFolderInput,
 				run: func() { a.openPalette(true) }})

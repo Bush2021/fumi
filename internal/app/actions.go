@@ -31,6 +31,7 @@ const (
 	verbNotJunk
 	verbSnooze
 	verbUnsnooze
+	verbMute
 )
 
 // undoWindow is how long a move waits before the engine makes it: as long
@@ -45,6 +46,7 @@ type undoable struct {
 	// snoozes are the snoozes an unsnooze dropped, which come back with
 	// the threads.
 	snoozes []config.Snooze
+	muted   []config.Mute // the mutes the move made, which go with it
 }
 
 type undoPart struct {
@@ -200,6 +202,9 @@ func (a *App) canIn(v verb, account string, mailbox int64) bool {
 	case verbUnsnooze:
 		_, ok := a.roleBox(account, store.RoleInbox)
 		return ok && isSnooze(cur)
+	case verbMute:
+		_, ok := a.archiveBox(account)
+		return ok
 	case verbDelete:
 		if cur.Role == store.RoleTrash {
 			// Gmail empties its trash itself, and lets Fumi only move to it.
@@ -245,7 +250,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 		j := job{group: g, dest: dest}
 		cur, _ := a.mailbox("m" + fmt.Sprint(g.mailbox))
 		switch v {
-		case verbArchive:
+		case verbArchive, verbMute:
 			b, _ := a.archiveBox(g.account)
 			j.dest = b.ID
 		case verbDelete:
@@ -295,6 +300,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 		var errs []error
 		var snoozed []config.Snooze
 		freed := map[string][]string{} // the Message-IDs an unsnooze moves, by account
+		var muted []config.Mute
 		for _, j := range jobs {
 			targets, err := a.store.Targets(j.account, j.mailbox, j.threads)
 			var ops []store.Op
@@ -309,6 +315,9 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 				for _, t := range targets {
 					freed[j.account] = append(freed[j.account], t.MessageID)
 				}
+			}
+			if v == verbMute {
+				muted = append(muted, muteOf(j.account, targets, now)...)
 			}
 			var ids []int64
 			if err == nil && len(ops) > 0 {
@@ -334,11 +343,20 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 				a.scheduleWake()
 			}
 			dropped := a.dropSnoozes(freed)
+			if len(muted) > 0 {
+				a.settings.Muted = append(slices.Clone(a.settings.Muted), muted...)
+				a.saveSettings()
+				// A muted thread already archived has nothing to take back.
+				if len(parts) == 0 {
+					n := len(threads)
+					a.toast(func() ui.Toast { return ui.Toast{ID: "moved", Title: movedText(v, n, "")} })
+				}
+			}
 			if !moves || expunge || len(parts) == 0 {
 				return
 			}
 			undoID++
-			a.undo = undoable{undoID, parts, dropped}
+			a.undo = undoable{undoID, parts, dropped, muted}
 			u := a.undo
 			n := len(threads)
 			a.toast(func() ui.Toast {
@@ -400,7 +418,7 @@ func opsFor(v verb, targets []store.Target, mailbox, dest int64, expunge bool, n
 			case t.Mailbox == dest:
 			// A search archives what is in the inbox, and deletes what is
 			// anywhere but the trash.
-			case mailbox == 0 && v == verbArchive && t.Role != store.RoleInbox:
+			case mailbox == 0 && (v == verbArchive || v == verbMute) && t.Role != store.RoleInbox:
 			case v == verbSnooze && (t.Role == store.RoleSent || t.Role == store.RoleDrafts):
 			default:
 				ops = append(ops, store.Op{Message: t.ID, Kind: store.OpMove, Dest: dest, Due: due})
@@ -441,6 +459,8 @@ func movedText(v verb, n int, to string) string {
 		return locales.ActionsSnoozed(n, to)
 	case verbUnsnooze:
 		return locales.ActionsNotSpam(n)
+	case verbMute:
+		return locales.ActionsMuted(n)
 	}
 	return locales.ActionsMoved(n, to)
 }
@@ -466,6 +486,12 @@ func (a *App) takeBack(u undoable) {
 		a.settings.Snoozed = append(slices.Clone(a.settings.Snoozed), u.snoozes...)
 		a.saveSettings()
 		a.scheduleWake()
+	}
+	if len(u.muted) > 0 {
+		a.settings.Muted = slices.DeleteFunc(slices.Clone(a.settings.Muted), func(m config.Mute) bool {
+			return slices.ContainsFunc(u.muted, func(d config.Mute) bool { return sameMute(d, m) })
+		})
+		a.saveSettings()
 	}
 	go func() {
 		var errs []error
@@ -727,6 +753,7 @@ func (a *App) shortcuts() {
 	key(ui.Shift, ui.Key3, func() { a.act(verbDelete, a.picked(), 0) })
 	key(0, ui.KeyDelete, func() { a.act(verbDelete, a.picked(), 0) })
 	key(0, ui.KeyS, func() { a.act(verbStar, a.picked(), 0) })
+	key(0, ui.KeyM, func() { a.act(verbMute, a.picked(), 0) })
 	key(ui.Shift, ui.Key1, func() {
 		if a.can(verbNotJunk) {
 			a.act(verbNotJunk, a.picked(), 0)
@@ -835,6 +862,7 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 		star = locales.Unstar()
 	}
 	m.Item(star).Shortcut(0, ui.KeyS).OnClick(do(verbStar))
+	m.Item(locales.Mute()).Shortcut(0, ui.KeyM).Disabled(!can(verbMute)).OnClick(do(verbMute))
 	account, mailbox, one := "", int64(0), len(groups) == 1
 	if one {
 		account, mailbox = groups[0].account, groups[0].mailbox

@@ -122,6 +122,8 @@ type App struct {
 	passMu sync.Mutex
 	// blockedUpTo is the last message moveBlocked looked at.
 	blockedUpTo atomic.Int64
+	// mutedUpTo is the last message moveMuted looked at.
+	mutedUpTo atomic.Int64
 
 	notifyKick chan struct{}
 	// notifyFrom is, by account, how old mail may be and still be told of:
@@ -388,6 +390,7 @@ func (a *App) reload() {
 	blocked := slices.Clone(a.settings.Blocked)
 	snoozed := slices.Clone(a.settings.Snoozed)
 	reminders, mine := slices.Clone(a.settings.Reminders), a.ownAddresses()
+	muted := a.mutes()
 	engines := map[string]backend.Engine{}
 	for id, r := range a.engines {
 		engines[id] = r.engine
@@ -407,6 +410,7 @@ func (a *App) reload() {
 			boxes[id] = b
 		}
 		a.moveBlocked(blocked, boxes, engines)
+		a.moveMuted(muted, boxes, engines)
 		a.wakeSnoozed(snoozed, boxes, engines)
 		var inboxes []store.Mailbox
 		for _, id := range ids {

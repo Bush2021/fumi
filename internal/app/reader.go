@@ -341,6 +341,7 @@ func (a *App) threadPane(thread int64) {
 					}
 					return ""
 				}).Style(s.FontSize(20), s.FontWeight(600), s.Width(s.Fill), s.Margin(0, 0, 12, 0), kit.PageEnter).Selectable()
+				a.mutedBar()
 				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 					ui.For(shown, func(m store.Message) int64 { return m.ID }, a.messageView)
 					a.sending()

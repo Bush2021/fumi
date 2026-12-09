@@ -51,6 +51,8 @@ type Settings struct {
 	Snoozed []Snooze `json:",omitempty"`
 	// Reminders are the messages sent to be told of if no reply comes.
 	Reminders []Reminder `json:",omitempty"`
+	// Muted are the threads whose later mail skips the inbox.
+	Muted []Mute `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
 	// account's ID and the calendar's path, a space between, or as a
 	// subscription's ID.
@@ -92,6 +94,13 @@ type Reminder struct {
 	Sent      time.Time
 	Due       time.Time
 	Told      bool `json:",omitempty"` // its notification showed
+}
+
+// Mute is a thread muted at At, by the Message-IDs of its messages.
+type Mute struct {
+	Account    string
+	MessageIDs []string
+	At         time.Time
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

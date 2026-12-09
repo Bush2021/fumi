@@ -275,6 +275,54 @@ func (msgs Messages) FollowupDismiss() string {
 	return Catalog.Format(msgs.locale, "followupDismiss", nil)
 }
 
+// Mute says "Mute"
+// in the language the app shows.
+func Mute() string {
+	return i18n.Say(func(l string) string { return In(l).Mute() })
+}
+
+// Mute says "Mute"
+// in the language of msgs.
+func (msgs Messages) Mute() string {
+	return Catalog.Format(msgs.locale, "mute", nil)
+}
+
+// Unmute says "Unmute"
+// in the language the app shows.
+func Unmute() string {
+	return i18n.Say(func(l string) string { return In(l).Unmute() })
+}
+
+// Unmute says "Unmute"
+// in the language of msgs.
+func (msgs Messages) Unmute() string {
+	return Catalog.Format(msgs.locale, "unmute", nil)
+}
+
+// MuteNote says "Muted. New mail in this conversation skips the inbox unless it's sent only to you."
+// in the language the app shows.
+func MuteNote() string {
+	return i18n.Say(func(l string) string { return In(l).MuteNote() })
+}
+
+// MuteNote says "Muted. New mail in this conversation skips the inbox unless it's sent only to you."
+// in the language of msgs.
+func (msgs Messages) MuteNote() string {
+	return Catalog.Format(msgs.locale, "muteNote", nil)
+}
+
+// ActionsMuted says "{count, plural, one {Conversation muted.} other {# conversations muted.}}"
+// in the language the app shows.
+func ActionsMuted(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ActionsMuted(count) })
+}
+
+// ActionsMuted says "{count, plural, one {Conversation muted.} other {# conversations muted.}}"
+// in the language of msgs.
+func (msgs Messages) ActionsMuted(count int) string {
+	return Catalog.Format(msgs.locale, "actionsMuted", map[string]any{"count": count})
+}
+
 // Snooze says "Snooze"
 // in the language the app shows.
 func Snooze() string {

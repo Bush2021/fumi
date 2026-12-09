@@ -34,6 +34,15 @@ func (a *App) runNotifier(last int64) {
 			log.Printf("notify: %v", err)
 			continue
 		}
+		// Muted threads stay quiet.
+		mutes := onMain(a, a.mutes)
+		quiet := map[int64]bool{}
+		for _, fs := range a.mutedMail(mutes, last) {
+			for _, f := range fs {
+				quiet[f.ID] = true
+			}
+		}
+		got = slices.DeleteFunc(got, func(m store.Arrival) bool { return quiet[m.ID] })
 		last = top
 		a.post(func() { a.notify(got) })
 	}
