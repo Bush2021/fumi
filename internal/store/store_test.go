@@ -93,7 +93,7 @@ func TestSearch(t *testing.T) {
 			t.Fatalf("%q: %v", q, err)
 		}
 		if len(got) != want {
-			t.Errorf("%q found %d threads, want %d (%q)", q, len(got), want, ParseQuery(q).Match)
+			t.Errorf("%q found %d threads, want %d (%+v)", q, len(got), want, ParseQuery(q).Expr)
 		}
 	}
 }

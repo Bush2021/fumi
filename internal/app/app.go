@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -117,6 +118,11 @@ type App struct {
 	// unanswered are the messages sent that no one answered in time.
 	unanswered *ui.Signal[[]unanswered]
 	wakeTimer  *time.Timer
+	// savedOpen is whether the sidebar's saved searches show; savedUnread,
+	// the unread threads of each, by query.
+	savedOpen   *ui.Signal[bool]
+	savedUnread *ui.Signal[map[string]int]
+	renaming    searchRenaming
 	// passMu keeps one pass at a time of those that move mail by the
 	// user's rules, so that the next sees the messages the last hid.
 	passMu sync.Mutex
@@ -216,7 +222,9 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
 		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{}, filters: map[string]store.ListFilter{},
-		unanswered:    ui.NewSignalFunc([]unanswered(nil), func(x, y []unanswered) bool { return slices.Equal(x, y) }),
+		unanswered: ui.NewSignalFunc([]unanswered(nil), func(x, y []unanswered) bool { return slices.Equal(x, y) }),
+		savedOpen:  ui.NewSignal(true), savedUnread: ui.NewSignalFunc(map[string]int{}, maps.Equal[map[string]int]),
+		renaming:      searchRenaming{query: ui.NewSignal(""), name: ui.NewSignal("")},
 		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
 		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
@@ -391,6 +399,7 @@ func (a *App) reload() {
 	snoozed := slices.Clone(a.settings.Snoozed)
 	reminders, mine := slices.Clone(a.settings.Reminders), a.ownAddresses()
 	muted := a.mutes()
+	searches := slices.Clone(a.settings.Searches)
 	engines := map[string]backend.Engine{}
 	for id, r := range a.engines {
 		engines[id] = r.engine
@@ -428,6 +437,7 @@ func (a *App) reload() {
 			threads.until = a.snoozedUntil(b, snoozed)
 		}
 		due, answered := a.checkReminders(reminders, mine)
+		savedUnread := a.savedUnreadOf(searches)
 		var msgs []store.Message
 		var bodies map[int64]store.Body
 		if thread != 0 {
@@ -435,6 +445,7 @@ func (a *App) reload() {
 		}
 		a.post(func() {
 			a.boxes.Set(boxes)
+			a.savedUnread.Set(savedUnread)
 			a.showUnread()
 			a.showReminders(due, answered)
 			if l := &a.list; l.src.Peek() == list {
@@ -471,6 +482,9 @@ func (a *App) ensureNav() {
 		return
 	}
 	if _, ok := a.mailbox(nav); ok {
+		return
+	}
+	if _, ok := a.savedSearch(nav); ok {
 		return
 	}
 	boxes := a.boxes.Peek()
@@ -526,7 +540,16 @@ func (a *App) mailbox(nav string) (store.Mailbox, bool) {
 func (a *App) choose(nav string) {
 	a.nav.Set(nav)
 	var src listSource
-	if nav == navUnified {
+	if sv, ok := a.savedSearch(nav); ok {
+		src = listSource{query: sv.Query, unified: true}
+		a.typed.Set(sv.Query)
+		if a.list.src.Peek() != src {
+			a.list.show(src)
+			a.reader.close()
+			a.reload()
+		}
+		return
+	} else if nav == navUnified {
 		src = listSource{inbox: true, unified: true}
 	} else if b, ok := a.mailbox(nav); ok {
 		src = listSource{account: b.Account, mailbox: b.ID, inbox: b.Role == store.RoleInbox}

@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/locales"
 )
 
@@ -116,6 +117,12 @@ func (a *App) searchChips() {
 				a.search(strings.Join(words, " "))
 			})
 		}
+		ui.Show(func() bool {
+			q := strings.TrimSpace(a.list.source().query)
+			return q != "" && !slices.ContainsFunc(a.shownSettings.Get().Searches, func(sv config.SavedSearch) bool { return sv.Query == q })
+		}, func() {
+			textButton("save-search", locales.SearchSave()).OnClick(a.saveSearch)
+		})
 		ui.Show(func() bool { return a.list.source().query != "" && len(a.list.threads.Get()) > 0 }, func() {
 			ui.Spacer()
 			a.serverSearchRow()

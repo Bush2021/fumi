@@ -2,6 +2,7 @@ package store
 
 import (
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/ncruces/go-sqlite3"
@@ -98,13 +99,9 @@ func phrase(term string) string {
 	return p
 }
 
-// Query is a search as the user typed it: words, which a message must all
-// have, and terms with a key, as from:ada or is:unread.
+// Query is a search as the user typed it.
 type Query struct {
-	Match      string // FTS5's query
-	Unread     bool
-	Flagged    bool
-	Attachment bool
+	Expr Expr
 	// Also are messages a search on the server found, which match as the
 	// index's do: the index has only the words of bodies fetched.
 	Also []int64
@@ -115,122 +112,38 @@ type Term struct {
 	Key, Value string
 }
 
-// Terms splits what the user typed into its terms, their keys lowercase.
+// Terms returns the terms of what the user typed that a message must all
+// have, their keys lowercase, for a server's search.
 func Terms(s string) []Term {
 	var out []Term
-	for _, f := range fields(s) {
-		if key, val, ok := strings.Cut(f, ":"); ok && val != "" && key != "" && !strings.HasPrefix(val, "//") {
-			out = append(out, Term{strings.ToLower(key), val})
-			continue
-		}
-		out = append(out, Term{Value: f})
+	for _, e := range Parse(s).Terms() {
+		out = append(out, Term{e.Key, e.Value})
 	}
 	return out
 }
 
 // ParseQuery reads what the user typed in the search field.
-func ParseQuery(s string) Query {
-	var q Query
-	var parts []string
-	for _, f := range fields(s) {
-		key, val, ok := strings.Cut(f, ":")
-		if ok && val != "" {
-			switch strings.ToLower(key) {
-			case "from", "to", "cc":
-				column := map[string]string{"from": "sender", "to": "recipient", "cc": "cc"}[strings.ToLower(key)]
-				if p := phrase(val); p != "" {
-					parts = append(parts, column+" : "+p)
-				}
-				continue
-			case "subject":
-				if p := phrase(val); p != "" {
-					parts = append(parts, "subject : "+p)
-				}
-				continue
-			case "is":
-				switch strings.ToLower(val) {
-				case "unread":
-					q.Unread = true
-					continue
-				case "starred", "flagged":
-					q.Flagged = true
-					continue
-				}
-			case "has":
-				if strings.HasPrefix(strings.ToLower(val), "attachment") {
-					q.Attachment = true
-					continue
-				}
-			}
-		}
-		if p := phrase(f); p != "" {
-			parts = append(parts, p)
-		}
-	}
-	q.Match = strings.Join(parts, " AND ")
-	return q
-}
-
-// fields splits s at spaces outside double quotes.
-func fields(s string) []string {
-	var out []string
-	var b strings.Builder
-	quoted := false
-	for _, r := range s {
-		switch {
-		case r == '"':
-			quoted = !quoted
-		case unicode.IsSpace(r) && !quoted:
-			if b.Len() > 0 {
-				out = append(out, b.String())
-				b.Reset()
-			}
-		default:
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() > 0 {
-		out = append(out, b.String())
-	}
-	return out
-}
+func ParseQuery(s string) Query { return Query{Expr: Parse(s)} }
 
 // Search returns the threads of an account, or of every account when it is
 // "", with messages that match q, the latest first, at most limit of them.
 func (s *Store) Search(account string, q Query, limit int) ([]Hit, error) {
+	cond, args, ok := q.Expr.where(compiling{now: time.Now(), also: q.Also})
+	if !ok {
+		return nil, nil
+	}
+	var where strings.Builder
+	where.WriteString(visible + " AND " + cond)
 	// As ThreadRows of a search, which shows none of the trash or the junk:
 	// a thread found only there would be a blank row.
-	where := visible + " AND x.role NOT IN ('trash', 'junk')"
-	var args []any
+	where.WriteString(" AND x.role NOT IN ('trash', 'junk')")
 	if account != "" {
-		where += " AND m.account = ?"
+		where.WriteString(" AND m.account = ?")
 		args = append(args, account)
-	}
-	if q.Match != "" {
-		match := "m.id IN (SELECT rowid FROM search WHERE search MATCH ?)"
-		args = append(args, q.Match)
-		if len(q.Also) > 0 {
-			match = "(" + match + " OR m.id IN (" + placeholders(len(q.Also)) + "))"
-			args = append(args, anys(q.Also)...)
-		}
-		where += " AND " + match
-	}
-	from := "messages m JOIN mailboxes x ON x.id = m.mailbox"
-	if q.Unread {
-		where += " AND m.flags & 1 = 0"
-	}
-	if q.Flagged {
-		where += " AND m.flags & 2 != 0"
-	}
-	if q.Attachment {
-		where += " AND m.attachments"
-	}
-	if q.Match == "" && !q.Unread && !q.Flagged && !q.Attachment {
-		return nil, nil
 	}
 	args = append(args, limit)
 	var hits []Hit
-	err := s.r.query("SELECT m.thread, max(m.date) AS d, m.account FROM "+from+" WHERE "+where+" GROUP BY m.thread ORDER BY d DESC LIMIT ?",
+	err := s.r.query("SELECT m.thread, max(m.date) AS d, m.account FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+where.String()+" GROUP BY m.thread ORDER BY d DESC LIMIT ?",
 		args, func(st *sqlite3.Stmt) { hits = append(hits, Hit{st.ColumnInt64(0), st.ColumnText(2)}) })
 	return hits, err
 }

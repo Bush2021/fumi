@@ -562,6 +562,23 @@
       }
     }
   },
+  "searchSave": "Save search",
+  "searchSavedTitle": "Saved searches",
+  "searchRename": "Rename…",
+  "searchRenameTitle": "Rename search",
+  "searchName": "Name",
+  "searchSyntax": "Search operators",
+  "searchFrom": "From",
+  "searchTo": "To",
+  "searchSubject": "Subject",
+  "searchFilename": "Attachment name",
+  "searchIn": "In folder",
+  "searchAfter": "After a date",
+  "searchNewerThan": "Within the last 7 days",
+  "searchLarger": "Larger than 5 MB",
+  "searchOr": "Either word",
+  "searchNot": "Without a word",
+  "searchPhrase": "Exact phrase",
   "searchUnread": "Is unread",
   "@searchUnread": {
     "description": "Search filter chip."

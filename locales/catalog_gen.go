@@ -2967,6 +2967,210 @@ func (msgs Messages) CategoriesMoved(count int, sender string, tab string) strin
 	return Catalog.Format(msgs.locale, "categoriesMoved", map[string]any{"count": count, "sender": sender, "tab": tab})
 }
 
+// SearchSave says "Save search"
+// in the language the app shows.
+func SearchSave() string {
+	return i18n.Say(func(l string) string { return In(l).SearchSave() })
+}
+
+// SearchSave says "Save search"
+// in the language of msgs.
+func (msgs Messages) SearchSave() string {
+	return Catalog.Format(msgs.locale, "searchSave", nil)
+}
+
+// SearchSavedTitle says "Saved searches"
+// in the language the app shows.
+func SearchSavedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SearchSavedTitle() })
+}
+
+// SearchSavedTitle says "Saved searches"
+// in the language of msgs.
+func (msgs Messages) SearchSavedTitle() string {
+	return Catalog.Format(msgs.locale, "searchSavedTitle", nil)
+}
+
+// SearchRename says "Rename…"
+// in the language the app shows.
+func SearchRename() string {
+	return i18n.Say(func(l string) string { return In(l).SearchRename() })
+}
+
+// SearchRename says "Rename…"
+// in the language of msgs.
+func (msgs Messages) SearchRename() string {
+	return Catalog.Format(msgs.locale, "searchRename", nil)
+}
+
+// SearchRenameTitle says "Rename search"
+// in the language the app shows.
+func SearchRenameTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SearchRenameTitle() })
+}
+
+// SearchRenameTitle says "Rename search"
+// in the language of msgs.
+func (msgs Messages) SearchRenameTitle() string {
+	return Catalog.Format(msgs.locale, "searchRenameTitle", nil)
+}
+
+// SearchName says "Name"
+// in the language the app shows.
+func SearchName() string {
+	return i18n.Say(func(l string) string { return In(l).SearchName() })
+}
+
+// SearchName says "Name"
+// in the language of msgs.
+func (msgs Messages) SearchName() string {
+	return Catalog.Format(msgs.locale, "searchName", nil)
+}
+
+// SearchSyntax says "Search operators"
+// in the language the app shows.
+func SearchSyntax() string {
+	return i18n.Say(func(l string) string { return In(l).SearchSyntax() })
+}
+
+// SearchSyntax says "Search operators"
+// in the language of msgs.
+func (msgs Messages) SearchSyntax() string {
+	return Catalog.Format(msgs.locale, "searchSyntax", nil)
+}
+
+// SearchFrom says "From"
+// in the language the app shows.
+func SearchFrom() string {
+	return i18n.Say(func(l string) string { return In(l).SearchFrom() })
+}
+
+// SearchFrom says "From"
+// in the language of msgs.
+func (msgs Messages) SearchFrom() string {
+	return Catalog.Format(msgs.locale, "searchFrom", nil)
+}
+
+// SearchTo says "To"
+// in the language the app shows.
+func SearchTo() string {
+	return i18n.Say(func(l string) string { return In(l).SearchTo() })
+}
+
+// SearchTo says "To"
+// in the language of msgs.
+func (msgs Messages) SearchTo() string {
+	return Catalog.Format(msgs.locale, "searchTo", nil)
+}
+
+// SearchSubject says "Subject"
+// in the language the app shows.
+func SearchSubject() string {
+	return i18n.Say(func(l string) string { return In(l).SearchSubject() })
+}
+
+// SearchSubject says "Subject"
+// in the language of msgs.
+func (msgs Messages) SearchSubject() string {
+	return Catalog.Format(msgs.locale, "searchSubject", nil)
+}
+
+// SearchFilename says "Attachment name"
+// in the language the app shows.
+func SearchFilename() string {
+	return i18n.Say(func(l string) string { return In(l).SearchFilename() })
+}
+
+// SearchFilename says "Attachment name"
+// in the language of msgs.
+func (msgs Messages) SearchFilename() string {
+	return Catalog.Format(msgs.locale, "searchFilename", nil)
+}
+
+// SearchIn says "In folder"
+// in the language the app shows.
+func SearchIn() string {
+	return i18n.Say(func(l string) string { return In(l).SearchIn() })
+}
+
+// SearchIn says "In folder"
+// in the language of msgs.
+func (msgs Messages) SearchIn() string {
+	return Catalog.Format(msgs.locale, "searchIn", nil)
+}
+
+// SearchAfter says "After a date"
+// in the language the app shows.
+func SearchAfter() string {
+	return i18n.Say(func(l string) string { return In(l).SearchAfter() })
+}
+
+// SearchAfter says "After a date"
+// in the language of msgs.
+func (msgs Messages) SearchAfter() string {
+	return Catalog.Format(msgs.locale, "searchAfter", nil)
+}
+
+// SearchNewerThan says "Within the last 7 days"
+// in the language the app shows.
+func SearchNewerThan() string {
+	return i18n.Say(func(l string) string { return In(l).SearchNewerThan() })
+}
+
+// SearchNewerThan says "Within the last 7 days"
+// in the language of msgs.
+func (msgs Messages) SearchNewerThan() string {
+	return Catalog.Format(msgs.locale, "searchNewerThan", nil)
+}
+
+// SearchLarger says "Larger than 5 MB"
+// in the language the app shows.
+func SearchLarger() string {
+	return i18n.Say(func(l string) string { return In(l).SearchLarger() })
+}
+
+// SearchLarger says "Larger than 5 MB"
+// in the language of msgs.
+func (msgs Messages) SearchLarger() string {
+	return Catalog.Format(msgs.locale, "searchLarger", nil)
+}
+
+// SearchOr says "Either word"
+// in the language the app shows.
+func SearchOr() string {
+	return i18n.Say(func(l string) string { return In(l).SearchOr() })
+}
+
+// SearchOr says "Either word"
+// in the language of msgs.
+func (msgs Messages) SearchOr() string {
+	return Catalog.Format(msgs.locale, "searchOr", nil)
+}
+
+// SearchNot says "Without a word"
+// in the language the app shows.
+func SearchNot() string {
+	return i18n.Say(func(l string) string { return In(l).SearchNot() })
+}
+
+// SearchNot says "Without a word"
+// in the language of msgs.
+func (msgs Messages) SearchNot() string {
+	return Catalog.Format(msgs.locale, "searchNot", nil)
+}
+
+// SearchPhrase says "Exact phrase"
+// in the language the app shows.
+func SearchPhrase() string {
+	return i18n.Say(func(l string) string { return In(l).SearchPhrase() })
+}
+
+// SearchPhrase says "Exact phrase"
+// in the language of msgs.
+func (msgs Messages) SearchPhrase() string {
+	return Catalog.Format(msgs.locale, "searchPhrase", nil)
+}
+
 // SearchUnread says "Is unread"
 // in the language the app shows.
 //

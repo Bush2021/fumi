@@ -53,6 +53,8 @@ type Settings struct {
 	Reminders []Reminder `json:",omitempty"`
 	// Muted are the threads whose later mail skips the inbox.
 	Muted []Mute `json:",omitempty"`
+	// Searches are the searches the user saved, which the sidebar lists.
+	Searches []SavedSearch `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
 	// account's ID and the calendar's path, a space between, or as a
 	// subscription's ID.
@@ -101,6 +103,11 @@ type Mute struct {
 	Account    string
 	MessageIDs []string
 	At         time.Time
+}
+
+// SavedSearch is a search the user named.
+type SavedSearch struct {
+	Name, Query string
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

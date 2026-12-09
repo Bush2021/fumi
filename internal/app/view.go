@@ -34,6 +34,7 @@ func (a *App) view() {
 	a.unsubscribeDialog()
 	a.blockDialog()
 	a.snoozeDialog()
+	a.renameSearchDialog()
 	a.folderDialog()
 	a.folderDeletionDialog()
 	a.subscriptionDialog()
@@ -137,7 +138,7 @@ func (a *App) sidebar() {
 	// A search looks through the whole account: no mailbox is chosen.
 	shown := ui.NewSignal(a.nav.Peek())
 	ui.Watch(func() string {
-		if a.list.source().query != "" {
+		if q := a.list.source().query; q != "" && a.nav.Get() != navSaved+q {
 			return ""
 		}
 		return a.nav.Get()
@@ -165,6 +166,7 @@ func (a *App) sidebar() {
 				})
 			}).Key(acc.ID)
 		})
+		a.savedNav(shown)
 		ui.Show(func() bool { return a.waiting() > 0 }, func() {
 			kit.NavItem(shown, navOutbox, iconSend, locales.ViewOutbox(), func() { badge(a.waiting) })
 		})
@@ -335,6 +337,13 @@ func (a *App) page() {
 // listTitle names what the list shows.
 func (a *App) listTitle() string {
 	switch src := a.list.source(); {
+	case src.query != "" && a.nav.Get() == navSaved+src.query:
+		for _, sv := range a.shownSettings.Get().Searches {
+			if sv.Query == src.query {
+				return sv.Name
+			}
+		}
+		return locales.ViewSearchResults()
 	case src.query != "":
 		return locales.ViewSearchResults()
 	case src.unified:
@@ -387,6 +396,7 @@ func (a *App) listPane() {
 			})
 			field.Label(locales.ViewSearchMail()).Style(s.Grow(1))
 			a.searchField = field
+			a.syntaxButton()
 		})
 		a.unansweredList()
 		ui.Show(func() bool { return a.typed.Get() != "" || l.source().query != "" }, a.searchChips)
