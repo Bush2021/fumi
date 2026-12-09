@@ -114,7 +114,9 @@ type App struct {
 	signing   *ui.Signal[string] // the account signing in again
 	blockQ    blocking
 	snoozeQ   snoozing
-	wakeTimer *time.Timer
+	// unanswered are the messages sent that no one answered in time.
+	unanswered *ui.Signal[[]unanswered]
+	wakeTimer  *time.Timer
 	// passMu keeps one pass at a time of those that move mail by the
 	// user's rules, so that the next sees the messages the last hid.
 	passMu sync.Mutex
@@ -212,6 +214,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
 		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{}, filters: map[string]store.ListFilter{},
+		unanswered:    ui.NewSignalFunc([]unanswered(nil), func(x, y []unanswered) bool { return slices.Equal(x, y) }),
 		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
 		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
@@ -384,6 +387,7 @@ func (a *App) reload() {
 	open := a.list.opened.Peek()
 	blocked := slices.Clone(a.settings.Blocked)
 	snoozed := slices.Clone(a.settings.Snoozed)
+	reminders, mine := slices.Clone(a.settings.Reminders), a.ownAddresses()
 	engines := map[string]backend.Engine{}
 	for id, r := range a.engines {
 		engines[id] = r.engine
@@ -416,6 +420,10 @@ func (a *App) reload() {
 		if err != nil {
 			log.Printf("threads: %v", err)
 		}
+		if b, ok := snoozeBoxOf(boxes[list.account]); ok && list.query == "" && list.mailbox == b.ID {
+			threads.until = a.snoozedUntil(b, snoozed)
+		}
+		due, answered := a.checkReminders(reminders, mine)
 		var msgs []store.Message
 		var bodies map[int64]store.Body
 		if thread != 0 {
@@ -424,6 +432,7 @@ func (a *App) reload() {
 		a.post(func() {
 			a.boxes.Set(boxes)
 			a.showUnread()
+			a.showReminders(due, answered)
 			if l := &a.list; l.src.Peek() == list {
 				a.setThreads(threads)
 				if k := l.keep; k != 0 {

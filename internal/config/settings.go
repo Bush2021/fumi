@@ -49,6 +49,8 @@ type Settings struct {
 	Blocked []string `json:",omitempty"`
 	// Snoozed are the threads put away until a time.
 	Snoozed []Snooze `json:",omitempty"`
+	// Reminders are the messages sent to be told of if no reply comes.
+	Reminders []Reminder `json:",omitempty"`
 	// HiddenCalendars are the calendars the 日历 page leaves out, as the
 	// account's ID and the calendar's path, a space between, or as a
 	// subscription's ID.
@@ -79,6 +81,17 @@ type Snooze struct {
 	Account    string
 	MessageIDs []string
 	Until      time.Time
+}
+
+// Reminder is a message sent, by its Message-ID, to be told of at Due if
+// no one has replied by then.
+type Reminder struct {
+	Account   string
+	MessageID string
+	Subject   string
+	Sent      time.Time
+	Due       time.Time
+	Told      bool `json:",omitempty"` // its notification showed
 }
 
 // Answer is the user's answer to an invitation: its PARTSTAT, and the

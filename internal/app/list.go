@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -35,9 +36,10 @@ type owner struct {
 // listed is what a list's source holds.
 type listed struct {
 	threads []int64
-	from    map[int64]string // the latest sender of each thread of an inbox
-	owners  map[int64]owner  // the owner of each thread of a unified list
-	unread  [4]int           // the unread threads of each tab of an inbox
+	from    map[int64]string    // the latest sender of each thread of an inbox
+	owners  map[int64]owner     // the owner of each thread of a unified list
+	unread  [4]int              // the unread threads of each tab of an inbox
+	until   map[int64]time.Time // when each thread of Snoozed comes back
 }
 
 // load reads the threads of the source; categories are the tabs the user
@@ -140,6 +142,7 @@ type threadList struct {
 	from   map[int64]string // see listed
 	owners map[int64]owner
 	unread *ui.Signal[[4]int]
+	until  *ui.Signal[map[int64]time.Time] // see listed
 
 	threads *ui.Signal[[]int64]
 	loaded  *ui.Signal[bool]                      // threads came for this source
@@ -170,6 +173,7 @@ type threadList struct {
 func (l *threadList) init() {
 	l.src = ui.NewSignal(listSource{})
 	l.unread = ui.NewSignal([4]int{})
+	l.until = ui.NewSignalFunc(map[int64]time.Time(nil), maps.Equal)
 	l.threads = ui.NewSignalFunc([]int64(nil), slices.Equal)
 	l.loaded = ui.NewSignal(false)
 	l.rows, l.fresh = map[int64]*ui.Signal[store.ThreadRow]{}, map[int64]bool{}
@@ -293,6 +297,7 @@ func (a *App) setThreads(got listed) {
 	l.threads.Set(got.threads)
 	l.from, l.owners = got.from, got.owners
 	l.unread.Set(got.unread)
+	l.until.Set(got.until)
 	if l.want != 0 && slices.Contains(got.threads, l.want) {
 		l.choose(l.want)
 		l.want = 0

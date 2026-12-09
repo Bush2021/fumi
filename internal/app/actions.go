@@ -30,6 +30,7 @@ const (
 	verbJunk
 	verbNotJunk
 	verbSnooze
+	verbUnsnooze
 )
 
 // undoWindow is how long a move waits before the engine makes it: as long
@@ -41,6 +42,9 @@ const undoWindow = 6 * time.Second
 type undoable struct {
 	id    int
 	parts []undoPart
+	// snoozes are the snoozes an unsnooze dropped, which come back with
+	// the threads.
+	snoozes []config.Snooze
 }
 
 type undoPart struct {
@@ -193,6 +197,9 @@ func (a *App) canIn(v verb, account string, mailbox int64) bool {
 	case verbSnooze:
 		_, ok := a.roleBox(account, store.RoleInbox)
 		return ok && !isSnooze(cur) && !slices.Contains([]string{store.RoleTrash, store.RoleJunk, store.RoleDrafts, store.RoleSent}, cur.Role)
+	case verbUnsnooze:
+		_, ok := a.roleBox(account, store.RoleInbox)
+		return ok && isSnooze(cur)
 	case verbDelete:
 		if cur.Role == store.RoleTrash {
 			// Gmail empties its trash itself, and lets Fumi only move to it.
@@ -257,7 +264,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 		case verbJunk:
 			b, _ := a.roleBox(g.account, store.RoleJunk)
 			j.dest = b.ID
-		case verbNotJunk:
+		case verbNotJunk, verbUnsnooze:
 			b, _ := a.roleBox(g.account, store.RoleInbox)
 			j.dest = b.ID
 		case verbSnooze:
@@ -287,6 +294,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 		var parts []undoPart
 		var errs []error
 		var snoozed []config.Snooze
+		freed := map[string][]string{} // the Message-IDs an unsnooze moves, by account
 		for _, j := range jobs {
 			targets, err := a.store.Targets(j.account, j.mailbox, j.threads)
 			var ops []store.Op
@@ -296,6 +304,11 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 			if v == verbSnooze {
 				ops = snoozable(ops, targets)
 				snoozed = append(snoozed, snoozeOf(j.account, targets, ops, until)...)
+			}
+			if v == verbUnsnooze {
+				for _, t := range targets {
+					freed[j.account] = append(freed[j.account], t.MessageID)
+				}
 			}
 			var ids []int64
 			if err == nil && len(ops) > 0 {
@@ -320,11 +333,12 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 				a.saveSettings()
 				a.scheduleWake()
 			}
+			dropped := a.dropSnoozes(freed)
 			if !moves || expunge || len(parts) == 0 {
 				return
 			}
 			undoID++
-			a.undo = undoable{undoID, parts}
+			a.undo = undoable{undoID, parts, dropped}
 			u := a.undo
 			n := len(threads)
 			a.toast(func() ui.Toast {
@@ -425,6 +439,8 @@ func movedText(v verb, n int, to string) string {
 		return locales.ActionsNotSpam(n)
 	case verbSnooze:
 		return locales.ActionsSnoozed(n, to)
+	case verbUnsnooze:
+		return locales.ActionsNotSpam(n)
 	}
 	return locales.ActionsMoved(n, to)
 }
@@ -446,6 +462,11 @@ func (a *App) takeBack(u undoable) {
 		a.undo = undoable{}
 	}
 	a.closeToast("moved")
+	if len(u.snoozes) > 0 {
+		a.settings.Snoozed = append(slices.Clone(a.settings.Snoozed), u.snoozes...)
+		a.saveSettings()
+		a.scheduleWake()
+	}
 	go func() {
 		var errs []error
 		short := false
@@ -765,6 +786,9 @@ func (a *App) actionButtons() {
 		ui.Show(can(verbMove), func() {
 			kit.IconButton("move", iconFolderInput, locales.MoveTo(), locales.ActionsShortcut(locales.MoveTo(), "V")).OnClick(func() { a.openPalette(true) })
 		})
+		ui.Show(can(verbUnsnooze), func() {
+			kit.IconButton("unsnooze", iconInbox, locales.Unsnooze(), "").OnClick(do(verbUnsnooze))
+		})
 		ui.Show(can(verbSnooze), func() {
 			kit.IconButton("snooze", iconClock, locales.Snooze(), locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads.Peek()) })
 		})
@@ -826,10 +850,14 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 			m.Item(boxPath(b)).OnClick(func() { a.act(verbMove, threads, b.ID) })
 		}
 	})
-	m.Submenu(locales.Snooze(), func(m *ui.Menu) {
-		if can(verbSnooze) {
-			a.snoozeMenu(m, threads)
-		}
-	})
+	if can(verbUnsnooze) {
+		m.Item(locales.Unsnooze()).OnClick(do(verbUnsnooze))
+	} else {
+		m.Submenu(locales.Snooze(), func(m *ui.Menu) {
+			if can(verbSnooze) {
+				a.snoozeMenu(m, threads)
+			}
+		})
+	}
 	a.categoryMenu(m, threads)
 }

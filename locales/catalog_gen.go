@@ -179,6 +179,102 @@ func (msgs Messages) NotSpam() string {
 	return Catalog.Format(msgs.locale, "notSpam", nil)
 }
 
+// Unsnooze says "Unsnooze"
+// in the language the app shows.
+func Unsnooze() string {
+	return i18n.Say(func(l string) string { return In(l).Unsnooze() })
+}
+
+// Unsnooze says "Unsnooze"
+// in the language of msgs.
+func (msgs Messages) Unsnooze() string {
+	return Catalog.Format(msgs.locale, "unsnooze", nil)
+}
+
+// ViewSnoozedUntil says "Back {when}"
+// in the language the app shows.
+func ViewSnoozedUntil(when string) string {
+	return i18n.Say(func(l string) string { return In(l).ViewSnoozedUntil(when) })
+}
+
+// ViewSnoozedUntil says "Back {when}"
+// in the language of msgs.
+func (msgs Messages) ViewSnoozedUntil(when string) string {
+	return Catalog.Format(msgs.locale, "viewSnoozedUntil", map[string]any{"when": when})
+}
+
+// ComposeRemind says "Remind me if no reply"
+// in the language the app shows.
+func ComposeRemind() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeRemind() })
+}
+
+// ComposeRemind says "Remind me if no reply"
+// in the language of msgs.
+func (msgs Messages) ComposeRemind() string {
+	return Catalog.Format(msgs.locale, "composeRemind", nil)
+}
+
+// ComposeRemindOff says "Don't remind me"
+// in the language the app shows.
+func ComposeRemindOff() string {
+	return i18n.Say(func(l string) string { return In(l).ComposeRemindOff() })
+}
+
+// ComposeRemindOff says "Don't remind me"
+// in the language of msgs.
+func (msgs Messages) ComposeRemindOff() string {
+	return Catalog.Format(msgs.locale, "composeRemindOff", nil)
+}
+
+// ComposeRemindAfter says "{count, plural, one {After # day} other {After # days}}"
+// in the language the app shows.
+func ComposeRemindAfter(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ComposeRemindAfter(count) })
+}
+
+// ComposeRemindAfter says "{count, plural, one {After # day} other {After # days}}"
+// in the language of msgs.
+func (msgs Messages) ComposeRemindAfter(count int) string {
+	return Catalog.Format(msgs.locale, "composeRemindAfter", map[string]any{"count": count})
+}
+
+// ComposeRemindTip says "Remind me if no reply: {when}"
+// in the language the app shows.
+func ComposeRemindTip(when string) string {
+	return i18n.Say(func(l string) string { return In(l).ComposeRemindTip(when) })
+}
+
+// ComposeRemindTip says "Remind me if no reply: {when}"
+// in the language of msgs.
+func (msgs Messages) ComposeRemindTip(when string) string {
+	return Catalog.Format(msgs.locale, "composeRemindTip", map[string]any{"when": when})
+}
+
+// FollowupNoReply says "{count, plural, one {Sent # day ago, no reply yet} other {Sent # days ago, no reply yet}}"
+// in the language the app shows.
+func FollowupNoReply(count int) string {
+	return i18n.Say(func(l string) string { return In(l).FollowupNoReply(count) })
+}
+
+// FollowupNoReply says "{count, plural, one {Sent # day ago, no reply yet} other {Sent # days ago, no reply yet}}"
+// in the language of msgs.
+func (msgs Messages) FollowupNoReply(count int) string {
+	return Catalog.Format(msgs.locale, "followupNoReply", map[string]any{"count": count})
+}
+
+// FollowupDismiss says "Dismiss"
+// in the language the app shows.
+func FollowupDismiss() string {
+	return i18n.Say(func(l string) string { return In(l).FollowupDismiss() })
+}
+
+// FollowupDismiss says "Dismiss"
+// in the language of msgs.
+func (msgs Messages) FollowupDismiss() string {
+	return Catalog.Format(msgs.locale, "followupDismiss", nil)
+}
+
 // Snooze says "Snooze"
 // in the language the app shows.
 func Snooze() string {

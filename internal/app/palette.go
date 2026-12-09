@@ -102,6 +102,7 @@ func (a *App) commands(move bool) []command {
 		add(verbDelete, locales.Delete(), "delete trash shanchu", "#", iconTrash)
 		add(verbJunk, locales.ReportSpam(), "junk spam report laji", "!", iconJunk)
 		add(verbNotJunk, locales.NotSpam(), "not junk spam laji", "!", iconInbox)
+		add(verbUnsnooze, locales.Unsnooze(), "unsnooze snooze shaohou", "", iconInbox)
 		add(verbRead, locales.MarkRead(), "mark read yidu", "Shift+I", iconMailOpen)
 		add(verbUnread, locales.MarkUnread(), "mark unread weidu", "Shift+U", iconMail)
 		add(verbStar, locales.PaletteToggleStar(), "star unstar flag xingbiao", "S", iconStar)

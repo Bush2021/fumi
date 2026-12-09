@@ -388,6 +388,7 @@ func (a *App) listPane() {
 			field.Label(locales.ViewSearchMail()).Style(s.Grow(1))
 			a.searchField = field
 		})
+		a.unansweredList()
 		ui.Show(func() bool { return a.typed.Get() != "" || l.source().query != "" }, a.searchChips)
 		ui.Show(func() bool {
 			src := l.source()
@@ -657,7 +658,13 @@ func (a *App) threadRow(id int64, outgoing bool) {
 					kit.Figure(ui.Text(func() string { return strconv.Itoa(r.Get().Count) }).Style(rowFigure)).Style(s.NoShrink(true))
 				})
 				ui.Spacer()
-				kit.Figure(ui.Text(func() string { return shortDate(r.Get().Date, time.Now()) }).Style(rowFigure)).Style(s.NoShrink(true)).Hidden(hover)
+				ui.Show(func() bool { _, ok := l.until.Get()[id]; return ok }, func() {
+					// Snoozed shows when the thread comes back instead of its date.
+					kit.Figure(ui.Text(func() string { return scheduleText(l.until.Get()[id], time.Now()) }).Style(rowFigure, s.TextColor(s.Palette.Warning))).
+						Style(s.NoShrink(true)).Label(func() string { return locales.ViewSnoozedUntil(scheduleText(l.until.Get()[id], time.Now())) }).Hidden(hover)
+				}, func() {
+					kit.Figure(ui.Text(func() string { return shortDate(r.Get().Date, time.Now()) }).Style(rowFigure)).Style(s.NoShrink(true)).Hidden(hover)
+				})
 			})
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.PaddingEnd(room)).Children(func() {
 				ui.Text(func() string { return subjectOf(r.Get()) }).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.FontWeight(weight), s.TextColor(s.Palette.Text))
@@ -705,6 +712,9 @@ func (a *App) rowActions(id int64, r *ui.Signal[store.ThreadRow]) {
 		}, func() {
 			rowButton("star", iconStar, locales.Star()).OnClick(do(verbStar))
 		})
+		if can(verbUnsnooze) {
+			rowButton("unsnooze", iconInbox, locales.Unsnooze()).OnClick(do(verbUnsnooze))
+		}
 		if can(verbSnooze) {
 			rowButton("snooze", iconClock, locales.Snooze()).Menu(func(m *ui.Menu) { a.snoozeMenu(m, threads) })
 		}

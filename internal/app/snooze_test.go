@@ -93,6 +93,9 @@ func TestSnooze(t *testing.T) {
 	if !h.tt.HasText("本周周报") {
 		t.Errorf("not in Snoozed: %q", h.tt.Texts())
 	}
+	if when := scheduleText(h.settings.Snoozed[0].Until, time.Now()); !h.tt.HasText(when) {
+		t.Errorf("no %q: %q", when, h.tt.Texts())
+	}
 	h.shot(t, "snooze-box")
 
 	// Its time comes.

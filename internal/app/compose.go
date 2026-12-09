@@ -73,7 +73,7 @@ type composer struct {
 	inReplyTo  string
 	refs       []string
 	answers    int64
-	thread     int64 // the thread it replies in, below which it shows
+	thread     int64    // the thread it replies in, below which it shows
 	home       string   // the account of that thread
 	archived   undoPart // the archive of that thread, made with the send
 	archivedIn int64    // the mailbox of the list the thread left, 0 when it was not there
@@ -83,6 +83,7 @@ type composer struct {
 	scheduling *ui.Signal[bool]      // the dialog choosing when to send shows
 	asking     *ui.Signal[sendCheck] // what the dialog before sending asks about
 	pending    sending               // the send it holds
+	remind     *ui.Signal[int]       // days to wait for a reply before telling, 0 for never
 	when       *ui.Signal[time.Time] // the time it chooses
 	err        *ui.Signal[string]
 	// touched counts the changes of the sender, which autosave follows
@@ -93,9 +94,9 @@ type composer struct {
 	// first is the To field, body the editor; tokens are how many
 	// addresses each field held.
 	first, body, subjectEl ui.Element
-	tokens      [3]int
-	bar         formatBar
-	sig         string // the signature at the end of the text, as put there
+	tokens                 [3]int
+	bar                    formatBar
+	sig                    string // the signature at the end of the text, as put there
 	// naming shows the dialog that names a template.
 	naming                    *ui.Signal[bool]
 	templateName, templateErr *ui.Signal[string]
@@ -124,7 +125,7 @@ func newComposer(account string, body richtext.Text) *composer {
 		found: addresses(nil), showCc: ui.NewSignal(false), showBcc: ui.NewSignal(false),
 		expanded: ui.NewSignal(false), showFormat: ui.NewSignal(false), subject: ui.NewSignal(""),
 		quoting: ui.NewSignal(false), showQuote: ui.NewSignal(false), files: ui.NewSignalFunc([]attachment(nil), nil),
-		fetching: ui.NewSignal(0), queuing: ui.NewSignal(false), scheduling: ui.NewSignal(false), asking: ui.NewSignal(sendCheck(0)),
+		fetching: ui.NewSignal(0), queuing: ui.NewSignal(false), scheduling: ui.NewSignal(false), asking: ui.NewSignal(sendCheck(0)), remind: ui.NewSignal(0),
 		when: ui.NewSignal(time.Time{}), err: ui.NewSignal(""), touched: ui.NewSignal(0), bar: newFormatBar(),
 		naming: ui.NewSignal(false), templateName: ui.NewSignal(""), templateErr: ui.NewSignal("")}
 	for i := range cm.queries {
@@ -681,6 +682,7 @@ func (a *App) composerButtons(cm *composer, inline bool) {
 			kit.IconButton("format", iconFormat, locales.ComposeFormatting(), "").OnClick(func() { cm.showFormat.Set(!cm.showFormat.Peek()) })
 		}
 		a.templateButton(cm)
+		remindButton(cm)
 		ui.Spacer()
 		if inline {
 			kit.IconButton("pop-out", iconPopOut, locales.ComposePopOut(), locales.ComposePopOut()).OnClick(func() { a.openComposer(cm) })
@@ -1072,6 +1074,7 @@ func (a *App) sent(cm *composer, at time.Time, scheduled, archive bool) func(mai
 		}
 		cm.sent = true
 		a.unsent[it.ID] = cm
+		a.remindLater(cm, it.Account, it.Subject, at)
 		a.dropServerDraft(cm)
 		a.closeComposer(cm)
 		if archive {

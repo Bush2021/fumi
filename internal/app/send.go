@@ -224,6 +224,7 @@ func (a *App) unsend(id string) {
 			case !ok:
 				a.fail(func() string { return locales.SendAlreadySent() })
 			case cm != nil:
+				a.dropReminder(it.MessageID)
 				cm.sent, cm.dropped = false, false
 				cm.seen = cm.state()
 				// Sending deleted the server's copy.

@@ -234,17 +234,69 @@ func snoozeOf(account string, targets []store.Target, ops []store.Op, until time
 	return []config.Snooze{{Account: account, MessageIDs: ids, Until: until}}
 }
 
-// scheduleWake reloads when the next snoozed thread is due, which brings it
-// back.
+// dropSnoozes forgets the snoozes of the messages of freed, by account,
+// which the user brought back early, and returns them.
+func (a *App) dropSnoozes(freed map[string][]string) []config.Snooze {
+	if len(freed) == 0 {
+		return nil
+	}
+	var dropped []config.Snooze
+	a.settings.Snoozed = slices.DeleteFunc(slices.Clone(a.settings.Snoozed), func(s config.Snooze) bool {
+		if slices.ContainsFunc(s.MessageIDs, func(id string) bool { return slices.Contains(freed[s.Account], id) }) {
+			dropped = append(dropped, s)
+			return true
+		}
+		return false
+	})
+	if len(dropped) > 0 {
+		a.saveSettings()
+		a.scheduleWake()
+	}
+	return dropped
+}
+
+// snoozedUntil is when each thread of box, a Snoozed mailbox, comes back.
+// It runs off the main thread.
+func (a *App) snoozedUntil(box store.Mailbox, snoozed []config.Snooze) map[int64]time.Time {
+	out := map[int64]time.Time{}
+	for _, s := range snoozed {
+		if s.Account != box.Account {
+			continue
+		}
+		targets, err := a.store.WithMessageIDs(box.ID, s.MessageIDs)
+		if err != nil {
+			log.Printf("snooze: %v", err)
+			continue
+		}
+		for _, t := range targets {
+			if u, ok := out[t.Thread]; !ok || s.Until.Before(u) {
+				out[t.Thread] = s.Until
+			}
+		}
+	}
+	return out
+}
+
+// scheduleWake reloads when the next snoozed thread or reminder is due,
+// which brings it back.
 func (a *App) scheduleWake() {
 	if a.wakeTimer != nil {
 		a.wakeTimer.Stop()
 		a.wakeTimer = nil
 	}
 	var next time.Time
+	var times []time.Time
 	for _, s := range a.settings.Snoozed {
-		if s.Until.After(time.Now()) && (next.IsZero() || s.Until.Before(next)) {
-			next = s.Until
+		times = append(times, s.Until)
+	}
+	for _, r := range a.settings.Reminders {
+		if !r.Told {
+			times = append(times, r.Due)
+		}
+	}
+	for _, t := range times {
+		if t.After(time.Now()) && (next.IsZero() || t.Before(next)) {
+			next = t
 		}
 	}
 	if next.IsZero() {
