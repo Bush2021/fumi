@@ -1,0 +1,188 @@
+name: Release build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (1.2.3 or 1.2.3-beta.1)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo '::error::Release builds must run from main'
+            exit 1
+          fi
+          number='(0|[1-9][0-9]*)'
+          identifier='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)'
+          if ! [[ "$VERSION" =~ ^$number\.$number\.$number(-$identifier(\.$identifier)*)?$ ]]; then
+            echo '::error::Expected a version such as 1.2.3 or 1.2.3-beta.1'
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            echo '::error::This version already has a tag'
+            exit 1
+          fi
+          # mygo build makes the release notes of this section.
+          if ! grep -qxF "## $VERSION" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section ## $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Set the version
+        run: |
+          jq --arg version "$VERSION" '.version = $version' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+          git add mygo.json
+          git write-tree > "$RUNNER_TEMP/source-tree"
+      # fumi.com goes beside Fumi.exe as a resource, so the installer and
+      # the updates carry it too.
+      - name: Build fumi.com
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p resources/windows-$arch
+            GOOS=windows GOARCH=$arch go build -trimpath -ldflags="-s -w" -o resources/windows-$arch/fumi.com ./cmd/fumicom
+          done
+      - name: Build Fumi, its installers and update files
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          test -n "$MYGO_UPDATER_PRIVATE_KEY"
+          go tool mygo build -platform windows/amd64,windows/arm64
+          git diff --exit-code
+      # The portable copy: a data folder beside Fumi.exe keeps the accounts
+      # and the cache there.
+      - name: Package release files
+        run: |
+          mkdir -p out/dist
+          for arch in amd64 arm64; do
+            dir=build/windows-$arch
+            cmp build/windows-amd64/install.ps1 $dir/install.ps1
+            mkdir -p "$RUNNER_TEMP/portable-$arch/data"
+            cp $dir/Fumi.exe $dir/fumi.com $dir/licenses.txt "$RUNNER_TEMP/portable-$arch/"
+            (cd "$RUNNER_TEMP/portable-$arch" && zip -X -r "$GITHUB_WORKSPACE/out/dist/fumi-$VERSION-windows-$arch.zip" .)
+            cp $dir/fumi-setup-*.exe $dir/*.tar.gz $dir/update-*.json out/dist/
+          done
+          cp build/windows-amd64/install.ps1 out/dist/
+          cp "$RUNNER_TEMP/source-tree" out/dist-source-tree
+      # Each artifact holds dist/, so the release job merges them into one.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files-windows
+          path: out
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: Import the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain
+      - name: Set the version
+        run: |
+          jq --arg version "$VERSION" '.version = $version' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+      # One certificate signs every build, so the Keychain lets a new
+      # version read what an earlier one stored without asking again.
+      - name: Build Fumi.app, its disk image and update files
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          test -n "$MYGO_UPDATER_PRIVATE_KEY"
+          go tool mygo build -platform darwin/arm64 -skip-notarize -sign Fumi
+          mkdir -p out/dist
+          cp build/darwin-arm64/*.dmg build/darwin-arm64/*.tar.gz build/darwin-arm64/update-*.json build/darwin-arm64/install.sh out/dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files-macos
+          path: out
+          if-no-files-found: error
+
+  create_pr:
+    needs: [version, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-windows
+          path: release-build
+      - name: Create version pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          branch=release
+          git config user.name 'Bush2021'
+          git config user.email '79072750+Bush2021@users.noreply.github.com'
+          git switch -c "$branch"
+          jq --arg version "$VERSION" '.version = $version' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+          git add mygo.json
+          test "$(git write-tree)" = "$(cat release-build/dist-source-tree)"
+          git commit -m "Update version to $VERSION" -m "Build-Run-Id: $GITHUB_RUN_ID"
+          git push --force origin "HEAD:refs/heads/$branch"
+          existing_pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" --repo "$GITHUB_REPOSITORY" \
+              --title "Update version to $VERSION" --body "Build-Run-Id: $GITHUB_RUN_ID"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title "Update version to $VERSION" --body "Build-Run-Id: $GITHUB_RUN_ID"
+          fi

@@ -1,7 +1,7 @@
 {
   "name": "Fumi",
   "identifier": "io.github.bush2021.fumi",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "copyright": "© 2026 Bush2021",
   "out": "build",
   "resourcesExclude": [
