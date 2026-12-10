@@ -7298,3 +7298,75 @@ func AboutShow() string {
 func (msgs Messages) AboutShow() string {
 	return Catalog.Format(msgs.locale, "aboutShow", nil)
 }
+
+// SettingsDefaultMail says "Default email app"
+// in the language the app shows.
+func SettingsDefaultMail() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMail() })
+}
+
+// SettingsDefaultMail says "Default email app"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMail() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMail", nil)
+}
+
+// SettingsDefaultMailMake says "Make default"
+// in the language the app shows.
+func SettingsDefaultMailMake() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMailMake() })
+}
+
+// SettingsDefaultMailMake says "Make default"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMailMake() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMailMake", nil)
+}
+
+// SettingsDefaultMailIs says "Fumi is the default"
+// in the language the app shows.
+func SettingsDefaultMailIs() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMailIs() })
+}
+
+// SettingsDefaultMailIs says "Fumi is the default"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMailIs() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMailIs", nil)
+}
+
+// SettingsDefaultMailNoteWindows says "Opens Windows Settings, where you choose Fumi."
+// in the language the app shows.
+func SettingsDefaultMailNoteWindows() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMailNoteWindows() })
+}
+
+// SettingsDefaultMailNoteWindows says "Opens Windows Settings, where you choose Fumi."
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMailNoteWindows() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMailNoteWindows", nil)
+}
+
+// SettingsDefaultMailFailed says "Couldn't make Fumi the default: {err}"
+// in the language the app shows.
+func SettingsDefaultMailFailed(err string) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMailFailed(err) })
+}
+
+// SettingsDefaultMailFailed says "Couldn't make Fumi the default: {err}"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMailFailed(err string) string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMailFailed", map[string]any{"err": err})
+}
+
+// SettingsDefaultMailDescription says "Email client"
+// in the language the app shows.
+func SettingsDefaultMailDescription() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsDefaultMailDescription() })
+}
+
+// SettingsDefaultMailDescription says "Email client"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultMailDescription() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultMailDescription", nil)
+}

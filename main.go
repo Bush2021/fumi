@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	// Invitations name their time zones; Windows has no IANA database of
 	// its own for time.LoadLocation.
 	_ "time/tzdata"
@@ -57,7 +58,7 @@ func main() {
 	// Fumi takes no arguments but commands, which read the mail for a
 	// script or an assistant and end, beside a running Fumi or without
 	// one: they take neither the lock nor the log, which are the app's.
-	if flag.NArg() > 0 {
+	if flag.NArg() > 0 && !app.IsMailTo(flag.Arg(0)) {
 		attachConsole()
 		os.Exit(cli.Run(flag.Args(), *profile, os.Stdout, os.Stderr))
 	}
@@ -92,7 +93,14 @@ func main() {
 		log.Fatal(err)
 	}
 	win := desk.NewMain(a.OpenWindow, nil)
-	mygo.App.OnSecondInstance(func([]string, string) { win.Show() })
+	// A mailto link opens a composer alone, as the system starts Fumi
+	// with it or passes it to the Fumi running.
+	mygo.App.OnOpenURL(a.OpenMailTo)
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		if !slices.ContainsFunc(args, app.IsMailTo) {
+			win.Show()
+		}
+	})
 	mygo.App.OnNotificationClick(func(id string) {
 		win.Show()
 		a.OpenNotification(id)
@@ -104,7 +112,7 @@ func main() {
 			log.Printf("tray: %v", err)
 		}
 		// At login it starts in the tray, to tell of new mail.
-		if !mygo.App.WasOpenedAtLogin() {
+		if !mygo.App.WasOpenedAtLogin() && !slices.ContainsFunc(os.Args[1:], app.IsMailTo) {
 			win.Show()
 		}
 	})

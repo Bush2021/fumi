@@ -557,5 +557,11 @@
   "aboutVersion": "版本",
   "aboutCheckUpdates": "检查更新",
   "aboutLicenses": "第三方许可",
-  "aboutShow": "查看"
+  "aboutShow": "查看",
+  "settingsDefaultMail": "默认邮件应用",
+  "settingsDefaultMailMake": "设为默认",
+  "settingsDefaultMailIs": "Fumi 已是默认",
+  "settingsDefaultMailNoteWindows": "会打开 Windows 设置，在那里选择 Fumi。",
+  "settingsDefaultMailFailed": "没能把 Fumi 设为默认：{err}",
+  "settingsDefaultMailDescription": "邮件客户端"
 }

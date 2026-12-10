@@ -36,6 +36,11 @@ Var RemoveDataBox
 ; The passwords are in Credential Manager, which keeps them after the
 ; folders go: Fumi deletes them while it is still there to ask.
 !macro customUnInstall
+  ; What Settings registered to make Fumi the default email app.
+  DeleteRegKey HKCU "Software\Classes\Fumi.mailto"
+  DeleteRegKey HKCU "Software\Fumi\Capabilities"
+  DeleteRegKey /ifempty HKCU "Software\Fumi"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Fumi"
   ${If} $RemoveData == ${BST_CHECKED}
     nsExec::Exec '"$INSTDIR\Fumi.exe" -forget-secrets'
     Pop $0

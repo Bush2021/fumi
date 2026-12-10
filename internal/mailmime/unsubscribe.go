@@ -57,14 +57,64 @@ func IsOneClick(post string) bool {
 // MailTo reads a mailto URL into the address it writes to, and the
 // subject and the body it asks for.
 func MailTo(raw string) (addr, subject, body string, ok bool) {
-	p, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(p.Scheme, "mailto") {
+	l, ok := ParseMailTo(raw)
+	if !ok || len(l.To) == 0 || !strings.Contains(l.To[0], "@") {
 		return "", "", "", false
 	}
-	addr, err = url.PathUnescape(p.Opaque)
-	if err != nil || !strings.Contains(addr, "@") {
-		return "", "", "", false
+	return l.To[0], l.Subject, l.Body, true
+}
+
+// MailLink is the message a mailto URL asks to write (RFC 6068).
+type MailLink struct {
+	To, Cc, Bcc   []string
+	Subject, Body string
+}
+
+// ParseMailTo reads a mailto URL. Its fields are percent-encoded, where a
+// + is a plus, not a space as in a form.
+func ParseMailTo(raw string) (MailLink, bool) {
+	scheme, rest, ok := strings.Cut(raw, ":")
+	if !ok || !strings.EqualFold(scheme, "mailto") {
+		return MailLink{}, false
 	}
-	q := p.Query()
-	return addr, q.Get("subject"), q.Get("body"), true
+	to, query, _ := strings.Cut(rest, "?")
+	var l MailLink
+	addrs := func(list *[]string, s string) bool {
+		s, err := url.PathUnescape(s)
+		if err != nil {
+			return false
+		}
+		for a := range strings.SplitSeq(s, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				*list = append(*list, a)
+			}
+		}
+		return true
+	}
+	if !addrs(&l.To, to) {
+		return MailLink{}, false
+	}
+	for field := range strings.SplitSeq(query, "&") {
+		name, value, _ := strings.Cut(field, "=")
+		switch strings.ToLower(name) {
+		case "to":
+			ok = addrs(&l.To, value)
+		case "cc":
+			ok = addrs(&l.Cc, value)
+		case "bcc":
+			ok = addrs(&l.Bcc, value)
+		case "subject", "body":
+			v, err := url.PathUnescape(value)
+			ok = err == nil
+			if strings.EqualFold(name, "subject") {
+				l.Subject = v
+			} else {
+				l.Body = strings.ReplaceAll(v, "\r\n", "\n")
+			}
+		}
+		if !ok {
+			return MailLink{}, false
+		}
+	}
+	return l, true
 }

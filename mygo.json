@@ -9,6 +9,9 @@
     "tray.png",
     "tray-unread.png"
   ],
+  "urlSchemes": [
+    "mailto"
+  ],
   "i18n": {
     "dir": "locales",
     "source": "en"

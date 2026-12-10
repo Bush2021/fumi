@@ -147,6 +147,7 @@ type App struct {
 	revealing   *[2]int64
 	loginItem   *mygo.MenuItem // the tray's Open at login
 	openAtLogin *ui.Signal[bool]
+	mailDefault *ui.Signal[bool] // Fumi opens mailto links
 	// The tray's icons, plain and dotted, and the one it shows, and the
 	// count on the taskbar button; tests set the functions to see them
 	// change.
@@ -235,7 +236,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		savedOpen:  ui.NewSignal(true), savedUnread: ui.NewSignalFunc(map[string]int{}, maps.Equal[map[string]int]),
 		renaming:      searchRenaming{query: ui.NewSignal(""), name: ui.NewSignal("")},
 		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
-		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false),
+		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false), mailDefault: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
 		found:            ui.NewSignalFunc(serverSearch{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
@@ -283,6 +284,9 @@ func (a *App) OpenWindow() *mygo.Window {
 		Title: "Fumi", Width: 1280, Height: 820, MinWidth: 924, MinHeight: 520, StateKey: "main",
 		Content: ui.View(a.view),
 	}))
+	// Back from the system's settings, where Fumi may have become the
+	// default email app.
+	a.win.OnFocus(a.checkDefaultMail)
 	a.win.OnClosed(func() {
 		a.web = webPool{}
 		a.win, a.c = nil, nil
@@ -299,6 +303,7 @@ func (a *App) Start() {
 		a.kickNotifier()
 	})
 	a.openAtLogin.Set(mygo.App.OpenAtLogin())
+	a.checkDefaultMail()
 	last, err := a.store.LastMessage()
 	if err != nil {
 		log.Printf("notify: %v", err)

@@ -136,6 +136,7 @@ func (a *App) mailSettings() {
 				a.setOpenAtLogin(a.openAtLogin.Peek())
 			})
 		}).Key("login")
+		a.defaultMailRow()
 	})
 }
 

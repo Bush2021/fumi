@@ -244,6 +244,44 @@ func TestAbout(t *testing.T) {
 	h.shot(t, "about")
 }
 
+func TestMailTo(t *testing.T) {
+	h := newHarness(t, false)
+	cm := h.mailToComposer("mailto:lin@example.com?cc=ren@example.com&subject=%E5%91%A8%E6%8A%A5&body=%E4%BD%A0%E5%A5%BD")
+	if cm == nil {
+		t.Fatal("no composer")
+	}
+	if !slices.Equal(cm.to.Peek(), []string{"lin@example.com"}) || !slices.Equal(cm.cc.Peek(), []string{"ren@example.com"}) || !cm.showCc.Peek() ||
+		cm.subject.Peek() != "周报" || !strings.HasPrefix(cm.doc.Text().String(), "你好") {
+		t.Errorf("to %q cc %q subject %q body %q", cm.to.Peek(), cm.cc.Peek(), cm.subject.Peek(), cm.doc.Text().String())
+	}
+}
+
+func TestDefaultMail(t *testing.T) {
+	if !defaultMailSupported {
+		t.Skip("no default email app here")
+	}
+	isDefault, made := false, 0
+	defer func(is func() bool, make func() error) { isDefaultMail, makeDefaultMail = is, make }(isDefaultMail, makeDefaultMail)
+	isDefaultMail = func() bool { return isDefault }
+	makeDefaultMail = func() error { made++; isDefault = true; return nil }
+	h := newHarness(t, false)
+	h.checkDefaultMail()
+	h.nav.Set(navSettings)
+	h.settle()
+	if !h.tt.HasText("默认邮件应用") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	h.shot(t, "default-mail")
+	if err := h.tt.Click("设为默认"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if made != 1 || !h.tt.HasText("Fumi 已是默认") {
+		t.Errorf("made %d, %q", made, h.tt.Texts())
+	}
+	h.shot(t, "default-mail-is")
+}
+
 func TestSearchServer(t *testing.T) {
 	h := newHarness(t, false)
 	f := h.fake()

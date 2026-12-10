@@ -1384,5 +1384,11 @@
   "aboutVersion": "Version",
   "aboutCheckUpdates": "Check for updates",
   "aboutLicenses": "Third-party licenses",
-  "aboutShow": "Show"
+  "aboutShow": "Show",
+  "settingsDefaultMail": "Default email app",
+  "settingsDefaultMailMake": "Make default",
+  "settingsDefaultMailIs": "Fumi is the default",
+  "settingsDefaultMailNoteWindows": "Opens Windows Settings, where you choose Fumi.",
+  "settingsDefaultMailFailed": "Couldn't make Fumi the default: {err}",
+  "settingsDefaultMailDescription": "Email client"
 }
