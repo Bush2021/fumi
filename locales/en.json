@@ -1379,5 +1379,10 @@
   "readerZoomIn": "Zoom in",
   "readerZoomOut": "Zoom out",
   "readerZoomReset": "Actual size",
-  "viewOpenApart": "Open in new window"
+  "viewOpenApart": "Open in new window",
+  "settingsAbout": "About",
+  "aboutVersion": "Version",
+  "aboutCheckUpdates": "Check for updates",
+  "aboutLicenses": "Third-party licenses",
+  "aboutShow": "Show"
 }

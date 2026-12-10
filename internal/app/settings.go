@@ -42,6 +42,7 @@ func (a *App) settingsPage() {
 		a.rulesSettings()
 		a.blockedSettings()
 		a.clientSettings()
+		a.aboutSettings()
 	})
 }
 

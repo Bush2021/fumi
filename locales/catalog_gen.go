@@ -7238,3 +7238,63 @@ func ViewOpenApart() string {
 func (msgs Messages) ViewOpenApart() string {
 	return Catalog.Format(msgs.locale, "viewOpenApart", nil)
 }
+
+// SettingsAbout says "About"
+// in the language the app shows.
+func SettingsAbout() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsAbout() })
+}
+
+// SettingsAbout says "About"
+// in the language of msgs.
+func (msgs Messages) SettingsAbout() string {
+	return Catalog.Format(msgs.locale, "settingsAbout", nil)
+}
+
+// AboutVersion says "Version"
+// in the language the app shows.
+func AboutVersion() string {
+	return i18n.Say(func(l string) string { return In(l).AboutVersion() })
+}
+
+// AboutVersion says "Version"
+// in the language of msgs.
+func (msgs Messages) AboutVersion() string {
+	return Catalog.Format(msgs.locale, "aboutVersion", nil)
+}
+
+// AboutCheckUpdates says "Check for updates"
+// in the language the app shows.
+func AboutCheckUpdates() string {
+	return i18n.Say(func(l string) string { return In(l).AboutCheckUpdates() })
+}
+
+// AboutCheckUpdates says "Check for updates"
+// in the language of msgs.
+func (msgs Messages) AboutCheckUpdates() string {
+	return Catalog.Format(msgs.locale, "aboutCheckUpdates", nil)
+}
+
+// AboutLicenses says "Third-party licenses"
+// in the language the app shows.
+func AboutLicenses() string {
+	return i18n.Say(func(l string) string { return In(l).AboutLicenses() })
+}
+
+// AboutLicenses says "Third-party licenses"
+// in the language of msgs.
+func (msgs Messages) AboutLicenses() string {
+	return Catalog.Format(msgs.locale, "aboutLicenses", nil)
+}
+
+// AboutShow says "Show"
+// in the language the app shows.
+func AboutShow() string {
+	return i18n.Say(func(l string) string { return In(l).AboutShow() })
+}
+
+// AboutShow says "Show"
+// in the language of msgs.
+func (msgs Messages) AboutShow() string {
+	return Catalog.Format(msgs.locale, "aboutShow", nil)
+}

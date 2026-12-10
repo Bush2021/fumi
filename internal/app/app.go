@@ -159,6 +159,7 @@ type App struct {
 	showNotification func(mygo.NotificationOptions)
 	// askSavePath asks where to save a file; tests answer themselves.
 	askSavePath func(mygo.SaveDialogOptions) (string, error)
+	About       About
 
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.

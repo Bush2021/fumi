@@ -14,6 +14,7 @@ import (
 
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 
 	"github.com/Bush2021/fumi/internal/app"
 	"github.com/Bush2021/fumi/internal/cli"
@@ -47,6 +48,7 @@ func main() {
 		attachConsole()
 		os.Exit(cli.Run(flag.Args(), *profile, os.Stdout, os.Stderr))
 	}
+	mygo.Use(updater.Plugin)
 	if *profile != "" {
 		mygo.App.SetPath(mygo.PathUserData, *profile)
 		mygo.App.SetPath(mygo.PathCache, filepath.Join(*profile, "cache"))
@@ -68,6 +70,10 @@ func main() {
 		})
 		mygo.App.Run()
 		os.Exit(1)
+	}
+	a.About = app.About{Version: mygo.App.Version(), CheckUpdates: updater.CheckForUpdates}
+	if dir, err := mygo.App.Path(mygo.PathResources); err == nil {
+		a.About.Licenses = filepath.Join(dir, "licenses.txt")
 	}
 	if err := mygo.Protocol.HandleFunc("fumi", a.ServeFumi); err != nil {
 		log.Fatal(err)

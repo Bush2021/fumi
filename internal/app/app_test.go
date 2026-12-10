@@ -222,6 +222,28 @@ func TestSettings(t *testing.T) {
 	h.shot(t, "add-account")
 }
 
+func TestAbout(t *testing.T) {
+	h := newHarness(t, false)
+	checked := 0
+	h.About = About{Version: "0.1.0", Licenses: "licenses.txt", CheckUpdates: func() { checked++ }}
+	h.nav.Set(navSettings)
+	h.settle()
+	for range 5 {
+		h.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 2000)
+	}
+	h.settle()
+	if !h.tt.HasText("0.1.0") || !h.tt.HasText("第三方许可") {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	if err := h.tt.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	if checked != 1 {
+		t.Errorf("checked %d times", checked)
+	}
+	h.shot(t, "about")
+}
+
 func TestSearchServer(t *testing.T) {
 	h := newHarness(t, false)
 	f := h.fake()

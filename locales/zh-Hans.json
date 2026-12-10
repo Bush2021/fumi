@@ -552,5 +552,10 @@
   "readerZoomIn": "放大邮件",
   "readerZoomOut": "缩小邮件",
   "readerZoomReset": "恢复原始大小",
-  "viewOpenApart": "在新窗口中打开"
+  "viewOpenApart": "在新窗口中打开",
+  "settingsAbout": "关于",
+  "aboutVersion": "版本",
+  "aboutCheckUpdates": "检查更新",
+  "aboutLicenses": "第三方许可",
+  "aboutShow": "查看"
 }
