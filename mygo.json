@@ -16,5 +16,8 @@
   "updates": {
     "publicKey": "XxYcPbiX+niF8iu5xFlbfAnF1TChwDualYs72q/JGno=",
     "github": "Bush2021/fumi"
+  },
+  "windows": {
+    "installerInclude": "installer.nsh"
   }
 }

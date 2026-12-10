@@ -165,3 +165,24 @@ func (f *SecretFile) save() error {
 	}
 	return os.Rename(tmp, f.path)
 }
+
+// ForgetSecrets deletes from s the secrets of the accounts and subscribed
+// calendars in dir, for the uninstaller: the folder goes with Fumi, but the
+// system's store keeps what is in it until it is deleted.
+func ForgetSecrets(dir string, s Secrets) error {
+	accounts, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	settings, err := LoadSettings(dir)
+	if err != nil {
+		return err
+	}
+	for _, acc := range accounts.List {
+		s.Delete(acc.SecretKey())
+	}
+	for _, sub := range settings.Subscriptions {
+		s.Delete(sub.SecretKey())
+	}
+	return nil
+}

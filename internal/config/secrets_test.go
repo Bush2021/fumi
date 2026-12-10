@@ -156,3 +156,24 @@ func TestSecretFileSealed(t *testing.T) {
 		t.Errorf("Get with the system's copy = %q, %v", got, err)
 	}
 }
+
+func TestForgetSecrets(t *testing.T) {
+	dir := t.TempDir()
+	accounts, _ := Load(dir)
+	accounts.List = []Account{{ID: "a", Email: "a@example.com"}}
+	if err := accounts.Save(); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := LoadSettings(dir)
+	settings.Subscriptions = []Subscription{{ID: "s"}}
+	if err := settings.Save(); err != nil {
+		t.Fatal(err)
+	}
+	system := memSecrets{"account/a": []byte("pw"), "subscription/s": []byte("url"), "other": []byte("kept")}
+	if err := ForgetSecrets(dir, system); err != nil {
+		t.Fatal(err)
+	}
+	if len(system) != 1 || system["other"] == nil {
+		t.Errorf("left %q", system)
+	}
+}

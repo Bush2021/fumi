@@ -18,6 +18,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/app"
 	"github.com/Bush2021/fumi/internal/cli"
+	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/locales"
 )
 
@@ -32,12 +33,24 @@ var (
 
 func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
+	// The uninstaller's, when it removes the data folder too.
+	forget := flag.Bool("forget-secrets", false, "delete the accounts' passwords and tokens from the system's store")
 	// What the flags print, for a mistake or -help, shows in the console
 	// that started Fumi.
 	flag.CommandLine.SetOutput(consoleWriter{})
 	flag.Usage = func() { cli.Usage(flag.CommandLine.Output()) }
 	flag.Parse()
 	mygo.App.SetName("Fumi")
+	if *forget {
+		dir, err := mygo.App.Path(mygo.PathUserData)
+		if err == nil {
+			err = config.ForgetSecrets(dir, mygo.Secrets)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *profile == "" {
 		*profile = portableData()
 	}
