@@ -79,18 +79,25 @@ jobs:
           mv mygo.json.tmp mygo.json
           git add mygo.json
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check that the third-party licenses are current
+        run: |
+          go run ./scripts/licenses
+          git diff --exit-code resources/licenses.txt
+      # fumi.com beside Fumi.exe runs its commands in cmd and PowerShell,
+      # which wait for it as they do not for Fumi.exe. As a resource, it
+      # goes beside it in the installer and the updates too.
+      - name: Build fumi.com
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p resources/windows-$arch
+            GOOS=windows GOARCH=$arch go build -trimpath -ldflags="-s -w" -o resources/windows-$arch/fumi.com ./cmd/fumicom
+          done
       # Fumi.exe is a portable copy: a data folder beside it keeps the
-      # accounts and the cache. fumi.com beside it runs its commands in cmd
-      # and PowerShell, which wait for it as they do not for Fumi.exe.
+      # accounts and the cache.
       - name: Build Fumi.exe
         run: |
           go tool mygo build -platform windows/amd64,windows/arm64 -skip-installer
           git diff --exit-code
-      - name: Build fumi.com
-        run: |
-          for arch in amd64 arm64; do
-            GOOS=windows GOARCH=$arch go build -trimpath -ldflags="-s -w" -o build/windows-$arch/fumi.com ./cmd/fumicom
-          done
       - uses: actions/upload-artifact@v7
         with:
           name: fumi-x64-${{ steps.version.outputs.version }}
