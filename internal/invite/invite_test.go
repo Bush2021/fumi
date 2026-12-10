@@ -10,7 +10,7 @@ import (
 const outlook = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nPRODID:Microsoft Exchange Server 2010\r\nVERSION:2.0\r\n" +
 	"BEGIN:VTIMEZONE\r\nTZID:China Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0800\r\nTZOFFSETTO:+0800\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n" +
 	"BEGIN:VEVENT\r\nORGANIZER;CN=Mio:mailto:mio@work.example\r\n" +
-	"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Kaede:mailto:Me@Kaede.dev\r\n" +
+	"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Aki:mailto:Me@Example.org\r\n" +
 	"ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Lin:mailto:lin@example.com\r\n" +
 	"SUMMARY;LANGUAGE=zh-CN:设计评审\r\nDTSTART;TZID=China Standard Time:20261120T140000\r\nDTEND;TZID=China Standard Time:20261120T150000\r\n" +
 	"UID:040000008200E00074C5B7101A82E008\r\nSEQUENCE:2\r\nDTSTAMP:20261117T080000Z\r\nLOCATION:3 楼会议室\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
@@ -36,7 +36,7 @@ func TestParse(t *testing.T) {
 	if inv.Organizer.Addr != "mio@work.example" || inv.Organizer.Name != "Mio" || len(inv.Attendees) != 2 {
 		t.Errorf("people %+v %+v", inv.Organizer, inv.Attendees)
 	}
-	if me, ok := inv.Attendee("me@kaede.dev"); !ok || me.Status != NeedsAction {
+	if me, ok := inv.Attendee("me@example.org"); !ok || me.Status != NeedsAction {
 		t.Errorf("me %+v %v", me, ok)
 	}
 
@@ -59,18 +59,18 @@ func TestParse(t *testing.T) {
 
 func TestReply(t *testing.T) {
 	inv, _ := Parse(outlook)
-	out, err := inv.Reply(Person{Name: "Kaede", Addr: "me@kaede.dev"}, Accepted, time.Date(2026, 11, 18, 1, 2, 3, 0, time.UTC))
+	out, err := inv.Reply(Person{Name: "Aki", Addr: "me@example.org"}, Accepted, time.Date(2026, 11, 18, 1, 2, 3, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"METHOD:REPLY", "UID:040000008200E00074C5B7101A82E008", "SEQUENCE:2", "DTSTAMP:20261118T010203Z",
 		"DTSTART;TZID=China Standard Time:20261120T140000", "ORGANIZER;CN=Mio:mailto:mio@work.example", "TZID:China Standard Time",
-		"PARTSTAT=ACCEPTED", "mailto:me@kaede.dev", "\r\n"} {
+		"PARTSTAT=ACCEPTED", "mailto:me@example.org", "\r\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	if _, err := inv.Reply(Person{Name: `Kaede "K"`, Addr: "me@kaede.dev"}, Declined, time.Now()); err != nil {
+	if _, err := inv.Reply(Person{Name: `Aki "K"`, Addr: "me@example.org"}, Declined, time.Now()); err != nil {
 		t.Errorf("a name with quotes: %v", err)
 	}
 	if strings.Contains(out, "lin@example.com") {

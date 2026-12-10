@@ -65,9 +65,9 @@ func TestMessageMenu(t *testing.T) {
 
 func TestPrintPage(t *testing.T) {
 	m := store.Message{Subject: "Q3 <plan>", From: store.Address{Name: "林晓", Addr: "lin@example.com"},
-		Recipients: store.Recipients{To: []store.Address{{Addr: "me@kaede.dev"}}}}
+		Recipients: store.Recipients{To: []store.Address{{Addr: "me@example.org"}}}}
 	page := printPage(m, store.Body{Text: "a < b\n\nsecond line"}, false)
-	for _, want := range []string{"<h1>Q3 &lt;plan&gt;</h1>", "发件人：林晓 &lt;lin@example.com&gt;", "收件人：me@kaede.dev", "a &lt; b", "html{overflow:visible}"} {
+	for _, want := range []string{"<h1>Q3 &lt;plan&gt;</h1>", "发件人：林晓 &lt;lin@example.com&gt;", "收件人：me@example.org", "a &lt; b", "html{overflow:visible}"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q in %s", want, page)
 		}

@@ -112,12 +112,12 @@ func TestLinkPopover(t *testing.T) {
 
 func TestSignature(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List[0].Signature = "<p>Kaede · Fumi</p>"
+	h.accounts.List[0].Signature = "<p>Aki · Fumi</p>"
 	h.accounts.List = append(h.accounts.List,
-		config.Account{ID: "b", Email: "b@kaede.dev", Signature: "<p><b>B</b> 签名</p>"},
-		config.Account{ID: "c", Email: "c@kaede.dev"})
+		config.Account{ID: "b", Email: "b@example.org", Signature: "<p><b>B</b> 签名</p>"},
+		config.Account{ID: "c", Email: "c@example.org"})
 	cm := replying(t, h)
-	if got := cm.doc.Text().String(); got != "\n\nKaede · Fumi" {
+	if got := cm.doc.Text().String(); got != "\n\nAki · Fumi" {
 		t.Fatalf("signed %q", got)
 	}
 	if a, z := cm.doc.Selection(); a != 0 || z != 0 {
@@ -141,13 +141,13 @@ func TestSignature(t *testing.T) {
 	}
 	cm.account = "a"
 	h.resign(cm)
-	if got := cm.doc.Text().String(); got != "好的\n\nKaede · Fumi" {
+	if got := cm.doc.Text().String(); got != "好的\n\nAki · Fumi" {
 		t.Errorf("signature of a again %q", got)
 	}
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	_, text, _ := outboxMessage(t, h)
-	if !strings.HasPrefix(text, "好的\n\nKaede · Fumi\n\n") || !strings.Contains(text, "写道：") {
+	if !strings.HasPrefix(text, "好的\n\nAki · Fumi\n\n") || !strings.Contains(text, "写道：") {
 		t.Errorf("text %q", text)
 	}
 
@@ -158,7 +158,7 @@ func TestSignature(t *testing.T) {
 	h.settle()
 	cm.account = "b"
 	h.resign(cm)
-	if got := cm.doc.Text().String(); got != "\n\nKaede · Fumi!" {
+	if got := cm.doc.Text().String(); got != "\n\nAki · Fumi!" {
 		t.Errorf("edited signature replaced: %q", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestSignatureDialog(t *testing.T) {
 	h := newHarness(t, false)
 	h.editSignature(h.accounts.List[0])
 	h.settle()
-	h.tt.Type("Kaede")
+	h.tt.Type("Aki")
 	h.tt.Key(ui.Cmd, ui.KeyA)
 	h.tt.Key(ui.Cmd, ui.KeyB)
 	h.settle()
@@ -176,7 +176,7 @@ func TestSignatureDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.sigForm.open.Peek() || h.accounts.List[0].Signature != "<p><b>Kaede</b></p>" {
+	if h.sigForm.open.Peek() || h.accounts.List[0].Signature != "<p><b>Aki</b></p>" {
 		t.Errorf("signature %q", h.accounts.List[0].Signature)
 	}
 }

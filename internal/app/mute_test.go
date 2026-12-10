@@ -49,7 +49,7 @@ func TestMute(t *testing.T) {
 	// Later mail of the thread goes to the archive, quietly; mail to the
 	// user alone comes in.
 	inbox := h.box("INBOX").ID
-	me := store.Address{Addr: "me@kaede.dev"}
+	me := store.Address{Addr: "me@example.org"}
 	h.store.AddMessages([]store.Message{
 		{Account: "a", Mailbox: inbox, UID: 20, MessageID: "w7", InReplyTo: "w3", Subject: "Re: 本周周报",
 			From: store.Address{Name: "林晓", Addr: "lin@example.com"}, Recipients: store.Recipients{To: []store.Address{me, {Addr: "team@example.com"}}}, Date: time.Now()},

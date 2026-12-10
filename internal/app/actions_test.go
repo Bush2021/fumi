@@ -409,7 +409,7 @@ func TestReplyStaysInTab(t *testing.T) {
 	inbox := h.box("INBOX")
 	sent := h.box("Sent")
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: sent.ID, UID: 9, MessageID: "g2", Subject: "Re: [Bush2021/fumi] Add the reader (#12)",
-		From: store.Address{Addr: "me@kaede.dev"}, Date: time.Now(), Flags: store.Seen, References: []string{"g1"}}})
+		From: store.Address{Addr: "me@example.org"}, Date: time.Now(), Flags: store.Seen, References: []string{"g1"}}})
 	h.settle()
 	if h.reader.thread.Peek() != thread || !h.tt.HasText("GitHub, 我") {
 		t.Errorf("the thread left: %q", h.tt.Texts())

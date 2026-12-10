@@ -43,7 +43,7 @@ func TestReplyReminder(t *testing.T) {
 	// The copy in Sent arrives, and three days pass with no reply.
 	sent := h.box("Sent")
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: sent.ID, UID: 50, MessageID: r.MessageID, InReplyTo: "w3",
-		Subject: r.Subject, From: store.Address{Addr: "me@kaede.dev"}, Date: time.Now().Add(-time.Minute), Flags: store.Seen}})
+		Subject: r.Subject, From: store.Address{Addr: "me@example.org"}, Date: time.Now().Add(-time.Minute), Flags: store.Seen}})
 	h.settings.Reminders[0].Sent = time.Now().Add(-72 * time.Hour)
 	h.settings.Reminders[0].Due = time.Now().Add(-time.Minute)
 	h.choose("m" + itoa(h.box("INBOX").ID))

@@ -25,7 +25,7 @@ let on = NSButton(checkboxWithTitle: "勾选", target: nil, action: nil); on.sta
 let mixed = NSButton(checkboxWithTitle: "", target: nil, action: nil); mixed.allowsMixedState = true; mixed.state = .mixed
 let seg = NSSegmentedControl(labels: ["重要 2", "通知", "订阅", "其他"], trackingMode: .selectOne, target: nil, action: nil); seg.selectedSegment = 0
 let pop = NSPopUpButton(); pop.addItems(withTitles: ["每 5 分钟", "每小时"])
-let field = NSTextField(string: "me@kaede.dev"); field.widthAnchor.constraint(equalToConstant: 260).isActive = true
+let field = NSTextField(string: "me@example.org"); field.widthAnchor.constraint(equalToConstant: 260).isActive = true
 let sw = NSSwitch(); sw.state = .on
 let swMini = NSSwitch(); swMini.controlSize = .mini
 let radio = NSButton(radioButtonWithTitle: "单选", target: nil, action: nil); radio.state = .on

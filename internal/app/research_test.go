@@ -88,7 +88,7 @@ func TestAccountTrouble(t *testing.T) {
 // account's.
 func TestShortName(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "kaede@work.example", Username: "kaede", Color: config.Colors[1]})
+	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "aki@work.example", Username: "aki", Color: config.Colors[1]})
 	h.shownAccounts.Notify()
 	boxes, err := h.store.SetMailboxes("b", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox}})
 	if err != nil {

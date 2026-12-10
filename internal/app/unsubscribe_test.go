@@ -49,7 +49,7 @@ func TestUnsubscribeOneClick(t *testing.T) {
 func TestUnsubscribeByMail(t *testing.T) {
 	h := newHarness(t, false)
 	m := store.Message{Account: "a", From: store.Address{Addr: "news@shop.example"},
-		Recipients: store.Recipients{To: []store.Address{{Addr: "me@kaede.dev"}}}, ListUnsubscribe: "<mailto:leave@shop.example?subject=stop>"}
+		Recipients: store.Recipients{To: []store.Address{{Addr: "me@example.org"}}}, ListUnsubscribe: "<mailto:leave@shop.example?subject=stop>"}
 	u, ok := h.unsubscribeOf(m)
 	if !ok || u.Mail == "" {
 		t.Fatalf("%+v", u)
@@ -57,11 +57,11 @@ func TestUnsubscribeByMail(t *testing.T) {
 	h.unsubscribe(m, u)
 	h.settle()
 	items, _ := h.outbox.List()
-	if len(items) != 1 || items[0].Rcpt[0] != "leave@shop.example" || items[0].Subject != "stop" || items[0].From != "me@kaede.dev" {
+	if len(items) != 1 || items[0].Rcpt[0] != "leave@shop.example" || items[0].Subject != "stop" || items[0].From != "me@example.org" {
 		t.Errorf("outbox %+v", items)
 	}
 	// The account's own mail offers none.
-	if _, ok := h.unsubscribeOf(store.Message{Account: "a", From: store.Address{Addr: "me@kaede.dev"}, ListUnsubscribe: "<https://x.com>"}); ok {
+	if _, ok := h.unsubscribeOf(store.Message{Account: "a", From: store.Address{Addr: "me@example.org"}, ListUnsubscribe: "<https://x.com>"}); ok {
 		t.Error("offered for one's own mail")
 	}
 }

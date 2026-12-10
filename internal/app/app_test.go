@@ -36,7 +36,7 @@ func newHarness(t *testing.T, dark bool) *harness {
 	}
 	t.Cleanup(func() { st.Close() })
 	accounts, _ := config.Load(dir)
-	accounts.List = []config.Account{{ID: "a", Email: "me@kaede.dev", Username: "me", Color: config.Colors[0], IMAP: config.Server{Host: "mail.kaede.dev", Port: 993, Security: config.TLS}}}
+	accounts.List = []config.Account{{ID: "a", Email: "me@example.org", Username: "me", Color: config.Colors[0], IMAP: config.Server{Host: "mail.example.org", Port: 993, Security: config.TLS}}}
 	settings, _ := config.LoadSettings(dir)
 	// The tests of actions want every thread in one tab; TestCategories
 	// clears this.
@@ -99,14 +99,14 @@ func seed(t *testing.T, st *store.Store) {
 	now := time.Now()
 	msg := func(box string, uid uint32, mid, subj, name, addr, snippet string, ago time.Duration, f store.Flags, refs ...string) store.Message {
 		return store.Message{Account: "a", Mailbox: id[box], UID: uid, MessageID: mid, Subject: subj, From: store.Address{Name: name, Addr: addr},
-			Recipients: store.Recipients{To: []store.Address{{Name: "Kaede", Addr: "me@kaede.dev"}}}, Date: now.Add(-ago), Flags: f,
+			Recipients: store.Recipients{To: []store.Address{{Name: "Aki", Addr: "me@example.org"}}}, Date: now.Add(-ago), Flags: f,
 			Snippet: snippet, References: refs, Structure: mailmime.Structure{Text: &mailmime.Part{Path: []int{1}, Type: "text/plain"}}}
 	}
 	msgs := []store.Message{
 		msg("INBOX", 1, "w1", "本周周报", "林晓", "lin@example.com", "这周完成了同步引擎和缓存，下周开始做界面。", 50*time.Hour, store.Seen),
-		msg("Sent", 1, "w2", "Re: 本周周报", "Kaede", "me@kaede.dev", "收到，界面部分我来看。", 49*time.Hour, store.Seen, "w1"),
+		msg("Sent", 1, "w2", "Re: 本周周报", "Aki", "me@example.org", "收到，界面部分我来看。", 49*time.Hour, store.Seen, "w1"),
 		msg("INBOX", 2, "w3", "Re: 本周周报", "林晓", "lin@example.com", "好的，那我先把搜索的中文分词做完。", 3*time.Hour, 0, "w1", "w2", store.GmailThread+"t1"),
-		msg("INBOX", 3, "g1", "[Bush2021/fumi] Add the reader (#12)", "GitHub", "notifications@github.com", "@kaede requested your review on this pull request.", 30*time.Minute, 0),
+		msg("INBOX", 3, "g1", "[Bush2021/fumi] Add the reader (#12)", "GitHub", "notifications@github.com", "@aki requested your review on this pull request.", 30*time.Minute, 0),
 		msg("INBOX", 4, "n1", "Your November invoice", "Fastmail", "billing@fastmail.com", "Thanks for using Fastmail. Your invoice for November is attached.", 26*time.Hour, store.Seen|store.Flagged),
 		msg("INBOX", 5, "n2", "Weekly digest: Go 1.27.4 released", "Golang Weekly", "peter@golangweekly.com", "Go 1.27.4 fixes security issues in net/http and crypto/tls.", 8*24*time.Hour, store.Seen),
 	}
@@ -213,7 +213,7 @@ func TestSettings(t *testing.T) {
 	h := newHarness(t, false)
 	h.nav.Set(navSettings)
 	h.settle()
-	if !h.tt.HasText("me@kaede.dev") {
+	if !h.tt.HasText("me@example.org") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.shot(t, "settings")
@@ -249,7 +249,7 @@ func TestSearchServer(t *testing.T) {
 
 func TestFoldedSectionsStay(t *testing.T) {
 	h := newHarness(t, false)
-	if err := h.tt.Click("me@kaede.dev"); err != nil {
+	if err := h.tt.Click("me@example.org"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
@@ -259,7 +259,7 @@ func TestFoldedSectionsStay(t *testing.T) {
 	if !slices.Equal(h.settings.Folded, []string{"a"}) {
 		t.Fatalf("folded %q", h.settings.Folded)
 	}
-	h.tt.Click("me@kaede.dev")
+	h.tt.Click("me@example.org")
 	h.settle()
 	if !h.tt.HasText("Projects") || len(h.settings.Folded) != 0 {
 		t.Errorf("the section did not open again: %q, folded %q", h.tt.Texts(), h.settings.Folded)

@@ -24,7 +24,7 @@ import (
 
 func TestReply(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List[0].Name = "Kaede"
+	h.accounts.List[0].Name = "Aki"
 	h.tt.Click("林晓, 我")
 	h.settle()
 	h.tt.Key(0, ui.KeyR)
@@ -144,7 +144,7 @@ func TestSuggestAddresses(t *testing.T) {
 func TestDraftKeepsReplacedFile(t *testing.T) {
 	h := newHarness(t, false)
 	cm := newComposer("a", richtext.NewText(""))
-	cm.messageID = "x@kaede.dev"
+	cm.messageID = "x@example.org"
 	cm.quote.Inline = []mailout.Inline{{ContentID: "logo@x", Name: "logo.png", Type: "image/png", Data: []byte("png")}}
 	save := func() {
 		done := make(chan struct{})
@@ -197,7 +197,7 @@ func TestSendFails(t *testing.T) {
 	f.refuse = errors.New("connection reset")
 	var shown []mygo.NotificationOptions
 	h.showNotification = func(o mygo.NotificationOptions) { shown = append(shown, o) }
-	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@kaede.dev", Rcpt: []string{"lin@example.com"}, Subject: "周报"}, []byte("raw"), []byte("raw"))
+	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@example.org", Rcpt: []string{"lin@example.com"}, Subject: "周报"}, []byte("raw"), []byte("raw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,12 +326,12 @@ func TestScheduleText(t *testing.T) {
 
 func TestReplyFromAlias(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List[0].Name = "Kaede"
-	h.accounts.List[0].Aliases = []config.Identity{{Name: "Kaede (work)", Email: "work@kaede.dev"}}
+	h.accounts.List[0].Name = "Aki"
+	h.accounts.List[0].Aliases = []config.Identity{{Name: "Aki (work)", Email: "work@example.org"}}
 	inbox := h.box("INBOX").ID
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: inbox, UID: 9, MessageID: "x1", Subject: "合同",
 		From: store.Address{Name: "Mio", Addr: "mio@work.example"}, Date: time.Now(),
-		Recipients: store.Recipients{To: []store.Address{{Addr: "work@kaede.dev"}}, Cc: []store.Address{{Addr: "me@kaede.dev"}, {Addr: "ren@work.example"}}}}})
+		Recipients: store.Recipients{To: []store.Address{{Addr: "work@example.org"}}, Cc: []store.Address{{Addr: "me@example.org"}, {Addr: "ren@work.example"}}}}})
 	h.settings.Categories["mio@work.example"] = "important"
 	h.settle()
 	h.tt.Click("Mio")
@@ -339,12 +339,12 @@ func TestReplyFromAlias(t *testing.T) {
 	h.tt.Key(0, ui.KeyA)
 	h.settle()
 	cm := h.inline.Peek()
-	if cc := cm.cc.Peek(); cm.from != "work@kaede.dev" || len(cc) != 1 || cc[0] != "ren@work.example" {
+	if cc := cm.cc.Peek(); cm.from != "work@example.org" || len(cc) != 1 || cc[0] != "ren@work.example" {
 		t.Fatalf("from %q, cc %q", cm.from, cc)
 	}
 	h.tt.Click("收件人和主题")
 	h.settle()
-	if !h.tt.HasText("Kaede (work) <work@kaede.dev>") {
+	if !h.tt.HasText("Aki (work) <work@example.org>") {
 		t.Errorf("no sender chosen: %q", h.tt.Texts())
 	}
 	cm.body.Focus()
@@ -354,11 +354,11 @@ func TestReplyFromAlias(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyEnter)
 	h.settle()
 	items, _ := h.outbox.List()
-	if len(items) != 1 || items[0].From != "work@kaede.dev" {
+	if len(items) != 1 || items[0].From != "work@example.org" {
 		t.Fatalf("outbox %+v", items)
 	}
 	raw, _ := h.outbox.Raw(items[0].ID)
-	if !bytes.Contains(raw, []byte("From: \"Kaede (work)\" <work@kaede.dev>")) {
+	if !bytes.Contains(raw, []byte("From: \"Aki (work)\" <work@example.org>")) {
 		t.Errorf("raw:\n%s", raw)
 	}
 }
@@ -367,7 +367,7 @@ func TestIdentitiesDialog(t *testing.T) {
 	h := newHarness(t, false)
 	h.editIdentities(h.accounts.List[0])
 	h.settle()
-	h.idForm.name.Set("楓")
+	h.idForm.name.Set("秋")
 	h.tt.Click("添加别名")
 	h.settle()
 	h.idForm.aliases.Peek()[0].email.Set("not an address")
@@ -377,11 +377,11 @@ func TestIdentitiesDialog(t *testing.T) {
 		t.Fatalf("a wrong address was kept: %+v", h.idForm)
 	}
 	h.shot(t, "identities")
-	h.idForm.aliases.Peek()[0].email.Set(" Work@Kaede.dev ")
+	h.idForm.aliases.Peek()[0].email.Set(" Work@Example.org ")
 	h.tt.Click("保存")
 	h.settle()
 	acc := h.accounts.List[0]
-	if h.idForm.open.Peek() || acc.Name != "楓" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "楓", Email: "work@kaede.dev"}) {
+	if h.idForm.open.Peek() || acc.Name != "秋" || len(acc.Aliases) != 1 || acc.Aliases[0] != (config.Identity{Name: "秋", Email: "work@example.org"}) {
 		t.Errorf("account %+v, form %+v", acc, h.idForm)
 	}
 }
@@ -409,9 +409,9 @@ func TestSendTypedAddress(t *testing.T) {
 }
 
 func TestReplyAllKeepsTo(t *testing.T) {
-	acc := config.Account{ID: "a", Email: "me@kaede.dev"}
+	acc := config.Account{ID: "a", Email: "me@example.org"}
 	m := store.Message{From: store.Address{Name: "Mio", Addr: "mio@x"}, Recipients: store.Recipients{
-		To: []store.Address{{Addr: "me@kaede.dev"}, {Addr: "bo@x"}}, Cc: []store.Address{{Addr: "ren@x"}}}}
+		To: []store.Address{{Addr: "me@example.org"}, {Addr: "bo@x"}}, Cc: []store.Address{{Addr: "ren@x"}}}}
 	cm := startFrom(acc, m, replyAll)
 	if !slices.Equal(cm.to.Peek(), []string{"Mio <mio@x>", "bo@x"}) || !slices.Equal(cm.cc.Peek(), []string{"ren@x"}) {
 		t.Errorf("to %q, cc %q", cm.to.Peek(), cm.cc.Peek())
@@ -424,7 +424,7 @@ func TestDraftInThread(t *testing.T) {
 	h := newHarness(t, false)
 	drafts := h.box("Drafts")
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: drafts.ID, UID: 1, MessageID: "d1", Subject: "Re: 本周周报",
-		From: store.Address{Addr: "me@kaede.dev"}, Recipients: store.Recipients{To: []store.Address{{Name: "林晓", Addr: "lin@example.com"}}},
+		From: store.Address{Addr: "me@example.org"}, Recipients: store.Recipients{To: []store.Address{{Name: "林晓", Addr: "lin@example.com"}}},
 		Date: time.Now(), Flags: store.Seen | store.Draft, References: []string{"w1", "w2", "w3"}, InReplyTo: "w3",
 		Structure: mailmime.Structure{Text: &mailmime.Part{Path: []int{1}, Type: "text/plain"}}}})
 	got, _ := h.store.WithoutBodies(drafts.ID, time.Time{}, 10)
@@ -494,7 +494,7 @@ func TestEnterTakesSuggestion(t *testing.T) {
 // A name with a comma or a quote, as a field shows it, is an address.
 func TestParseTokenOfSpecialName(t *testing.T) {
 	for _, a := range []store.Address{{Name: "Doe, Jane", Addr: "jane@example.com"}, {Name: `Bo "B." Li`, Addr: "bo@example.com"},
-		{Name: "林晓", Addr: "lin@example.com"}, {Name: "Kaede (work)", Addr: "work@kaede.dev"}} {
+		{Name: "林晓", Addr: "lin@example.com"}, {Name: "Aki (work)", Addr: "work@example.org"}} {
 		tok := addressToken(a)
 		got, err := parseToken(tok)
 		if err != nil || got.Name != a.Name || got.Address != a.Addr {

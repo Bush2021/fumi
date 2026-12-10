@@ -10,7 +10,7 @@ import (
 func TestTemplates(t *testing.T) {
 	h := newHarness(t, false)
 	h.fake()
-	h.accounts.List[0].Signature = "<p>Kaede</p>"
+	h.accounts.List[0].Signature = "<p>Aki</p>"
 	h.tt.Resize(1280, 1100)
 	h.tt.Click("林晓, 我")
 	h.settle()
@@ -38,7 +38,7 @@ func TestTemplates(t *testing.T) {
 		t.Fatalf("%+v", h.templates.List)
 	}
 	tp := h.templates.List[0]
-	if tp.Name != "周报模板" || !strings.Contains(tp.HTML, "本周完成：") || strings.Contains(tp.HTML, "Kaede") {
+	if tp.Name != "周报模板" || !strings.Contains(tp.HTML, "本周完成：") || strings.Contains(tp.HTML, "Aki") {
 		t.Errorf("template %+v", tp)
 	}
 	if again, _ := config.LoadTemplates(h.draftsDir + "/.."); len(again.List) != 1 {
@@ -57,7 +57,7 @@ func TestTemplates(t *testing.T) {
 		t.Fatalf("%v: %q", err, h.tt.Menu())
 	}
 	h.settle()
-	if body := cm.doc.Text().String(); !strings.HasPrefix(body, "本周完成：") || !strings.HasSuffix(body, "Kaede") || cm.subject.Peek() != subject {
+	if body := cm.doc.Text().String(); !strings.HasPrefix(body, "本周完成：") || !strings.HasSuffix(body, "Aki") || cm.subject.Peek() != subject {
 		t.Errorf("body %q, subject %q", body, cm.subject.Peek())
 	}
 

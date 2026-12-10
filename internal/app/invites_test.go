@@ -18,7 +18,7 @@ import (
 )
 
 const testInvite = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:review-1\r\nSEQUENCE:0\r\nDTSTAMP:20261117T080000Z\r\n" +
-	"ORGANIZER;CN=Mio:mailto:mio@work.example\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@kaede.dev\r\n" +
+	"ORGANIZER;CN=Mio:mailto:mio@work.example\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.org\r\n" +
 	"SUMMARY:设计评审\r\nLOCATION:3 楼会议室\r\nDTSTART:20261120T060000Z\r\nDTEND:20261120T070000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 
 func TestAnswerInvite(t *testing.T) {

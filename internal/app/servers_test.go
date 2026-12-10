@@ -8,7 +8,7 @@ import (
 )
 
 func TestServerFields(t *testing.T) {
-	s := config.Server{Host: "mail.kaede.dev", Port: 1143, Security: config.StartTLS}
+	s := config.Server{Host: "mail.example.org", Port: 1143, Security: config.StartTLS}
 	f := newServerFields(s, imapProtocol)
 	if got, err := f.server(imapProtocol); err != nil || got != s {
 		t.Errorf("%+v read back as %+v, %v", s, got, err)
@@ -31,7 +31,7 @@ func TestServerDialog(t *testing.T) {
 	h.editServers(h.accounts.List[0])
 	h.settle()
 	f := &h.servers
-	if f.imap.host.Peek() != "mail.kaede.dev" || f.imap.port.Peek() != "993" || !f.smtp.blank() || f.username.Peek() != "me" {
+	if f.imap.host.Peek() != "mail.example.org" || f.imap.port.Peek() != "993" || !f.smtp.blank() || f.username.Peek() != "me" {
 		t.Fatalf("the dialog shows %+v", *f)
 	}
 	h.shot(t, "servers")
@@ -51,9 +51,9 @@ func TestAddAccountWithSMTP(t *testing.T) {
 	h.form.start()
 	h.form.server.Set(true)
 	h.settle()
-	h.form.email.Set("you@kaede.dev")
+	h.form.email.Set("you@example.org")
 	h.form.password.Set("pw")
-	h.form.smtp.host.Set("smtp.kaede.dev")
+	h.form.smtp.host.Set("smtp.example.org")
 	h.form.smtp.port.Set("smtp")
 	h.tt.Click("添加")
 	h.settle()

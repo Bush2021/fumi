@@ -22,7 +22,7 @@ import (
 
 func TestBuild(t *testing.T) {
 	m := Message{
-		From:        &mail.Address{Name: "Kaede", Address: "me@kaede.dev"},
+		From:        &mail.Address{Name: "Aki", Address: "me@example.org"},
 		To:          []*mail.Address{{Name: "林晓", Address: "lin@example.com"}},
 		Bcc:         []*mail.Address{{Address: "boss@example.com"}},
 		Subject:     ReplySubject("本周周报"),
@@ -37,7 +37,7 @@ func TestBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(id, "@kaede.dev") {
+	if !strings.HasSuffix(id, "@example.org") {
 		t.Errorf("id %q", id)
 	}
 	r, err := mail.CreateReader(bytes.NewReader(raw))
@@ -186,8 +186,8 @@ func TestOutbox(t *testing.T) {
 }
 
 func TestBuildCalendarReply(t *testing.T) {
-	m := Message{From: &mail.Address{Name: "Kaede", Address: "me@kaede.dev"}, To: []*mail.Address{{Address: "mio@work.example"}},
-		Subject: "已接受：设计评审", Text: "Kaede 已接受。", Calendar: "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n", CalendarMethod: "REPLY"}
+	m := Message{From: &mail.Address{Name: "Aki", Address: "me@example.org"}, To: []*mail.Address{{Address: "mio@work.example"}},
+		Subject: "已接受：设计评审", Text: "Aki 已接受。", Calendar: "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n", CalendarMethod: "REPLY"}
 	raw, _, err := Build(m, false)
 	if err != nil {
 		t.Fatal(err)
@@ -200,12 +200,12 @@ func TestBuildCalendarReply(t *testing.T) {
 
 func TestBuildInline(t *testing.T) {
 	m := Message{
-		From:        &mail.Address{Address: "me@kaede.dev"},
+		From:        &mail.Address{Address: "me@example.org"},
 		To:          []*mail.Address{{Address: "lin@example.com"}},
 		Subject:     "截图",
 		Text:        "看图：\nshot.png",
-		HTML:        `<p>看图：</p><p><img src="cid:img1@kaede.dev" alt="shot.png"></p>`,
-		Inline:      []Inline{{ContentID: "img1@kaede.dev", Name: "截图.png", Type: "image/png", Data: []byte("\x89PNG")}},
+		HTML:        `<p>看图：</p><p><img src="cid:img1@example.org" alt="shot.png"></p>`,
+		Inline:      []Inline{{ContentID: "img1@example.org", Name: "截图.png", Type: "image/png", Data: []byte("\x89PNG")}},
 		Attachments: []Attachment{{Name: "a.txt", Type: "text/plain", Data: []byte("a")}},
 	}
 	raw, _, err := Build(m, false)
@@ -220,7 +220,7 @@ func TestBuildInline(t *testing.T) {
 	if s.Text == nil || s.HTML == nil || len(s.Related) != 1 || len(s.Attachments) != 1 {
 		t.Fatalf("structure %+v", s)
 	}
-	if p := s.Related[0]; p.ContentID != "img1@kaede.dev" || p.Type != "image/png" || p.Name != "截图.png" {
+	if p := s.Related[0]; p.ContentID != "img1@example.org" || p.Type != "image/png" || p.Name != "截图.png" {
 		t.Errorf("inline %+v", p)
 	}
 	if !bytes.Contains(raw, []byte("multipart/related")) {

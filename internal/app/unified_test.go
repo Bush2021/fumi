@@ -17,7 +17,7 @@ func TestUnifiedInbox(t *testing.T) {
 	if h.tt.HasText("所有账户") {
 		t.Fatal("one account shows every account's mailboxes")
 	}
-	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "kaede@work.example", Username: "kaede", Color: config.Colors[1]})
+	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Email: "aki@work.example", Username: "aki", Color: config.Colors[1]})
 	h.shownAccounts.Notify()
 	boxes, err := h.store.SetMailboxes("b", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox}, {Name: "Archive", Role: store.RoleArchive}})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestUnifiedInbox(t *testing.T) {
 // TestAllAccounts lists every account's mailboxes of a role as one.
 func TestAllAccounts(t *testing.T) {
 	h := newHarness(t, false)
-	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Kind: config.KindGmail, Email: "kaede@work.example", Username: "kaede", Color: config.Colors[1]})
+	h.accounts.List = append(h.accounts.List, config.Account{ID: "b", Kind: config.KindGmail, Email: "aki@work.example", Username: "aki", Color: config.Colors[1]})
 	h.shownAccounts.Notify()
 	boxes, err := h.store.SetMailboxes("b", []store.Mailbox{{Name: "INBOX", Role: store.RoleInbox}, {Name: "[Gmail]/All Mail", Role: store.RoleAll},
 		{Name: "[Gmail]/Drafts", Role: store.RoleDrafts}, {Name: "[Gmail]/Sent Mail", Role: store.RoleSent}})
@@ -97,7 +97,7 @@ func TestAllAccounts(t *testing.T) {
 	for _, b := range boxes {
 		id[b.Name] = b.ID
 	}
-	me := store.Address{Name: "Kaede", Addr: "kaede@work.example"}
+	me := store.Address{Name: "Aki", Addr: "aki@work.example"}
 	mio := store.Address{Name: "Mio", Addr: "mio@work.example"}
 	now := time.Now()
 	if err := h.store.AddMessages([]store.Message{

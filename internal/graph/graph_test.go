@@ -247,7 +247,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.json(w, f.msgJSON(f.msgs[id]))
 	case r.Method == "GET" && path == "/me":
-		f.json(w, map[string]string{"displayName": "Kaede", "mail": "Me@Outlook.com"})
+		f.json(w, map[string]string{"displayName": "Aki", "mail": "Me@Outlook.com"})
 	default:
 		f.t.Errorf("unexpected %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotImplemented)
@@ -471,7 +471,7 @@ func TestSendAndDrafts(t *testing.T) {
 		t.Errorf("%d drafts after discarding", n)
 	}
 	p, err := Me(ctx, f.srv.Client(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}), f.srv.URL+"/v1.0")
-	if err != nil || p.Email != "me@outlook.com" || p.Name != "Kaede" {
+	if err != nil || p.Email != "me@outlook.com" || p.Name != "Aki" {
 		t.Errorf("me %+v %v", p, err)
 	}
 }

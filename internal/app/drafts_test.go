@@ -20,7 +20,7 @@ func serverDraft(t *testing.T, h *harness, f *fakeEngine, id, raw string) store.
 	t.Helper()
 	drafts := h.box("Drafts")
 	h.store.AddMessages([]store.Message{{Account: "a", Mailbox: drafts.ID, Remote: "r-" + id, MessageID: id, Subject: "Quote",
-		From: store.Address{Addr: "me@kaede.dev"}, Date: time.Now(), Flags: store.Seen | store.Draft}})
+		From: store.Address{Addr: "me@example.org"}, Date: time.Now(), Flags: store.Seen | store.Draft}})
 	got, _ := h.store.WithoutBodies(drafts.ID, time.Time{}, 10)
 	i := slices.IndexFunc(got, func(m store.Message) bool { return m.MessageID == id })
 	if i < 0 {
@@ -46,7 +46,7 @@ func TestDraftFromServer(t *testing.T) {
 	h := newHarness(t, false)
 	f := h.fake()
 	f.st = h.store
-	m := serverDraft(t, h, f, "d2", `From: me@kaede.dev
+	m := serverDraft(t, h, f, "d2", `From: me@example.org
 To: lin@example.com
 Subject: Quote
 Message-ID: <d2>
@@ -99,7 +99,7 @@ func TestDraftChangedElsewhere(t *testing.T) {
 			h := newHarness(t, false)
 			f := h.fake()
 			f.st = h.store
-			m := serverDraft(t, h, f, "d3", "From: me@kaede.dev\nSubject: Quote\nMessage-ID: <d3>\nContent-Type: text/plain; charset=utf-8\n\n新的文字\n")
+			m := serverDraft(t, h, f, "d3", "From: me@example.org\nSubject: Quote\nMessage-ID: <d3>\nContent-Type: text/plain; charset=utf-8\n\n新的文字\n")
 			dir := h.draftDir("d3")
 			b, err := json.Marshal(draft{Account: "a", MessageID: "d3", Subject: "Quote", Body: richtext.NewText("旧的文字"),
 				Pending: c.pending, Uploaded: time.Now().Add(-c.uploaded)})
