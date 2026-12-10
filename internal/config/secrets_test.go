@@ -1,7 +1,12 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +68,91 @@ func TestSecretFile(t *testing.T) {
 	}
 	if _, err := f.Get("account/old"); err == nil {
 		t.Error("a deleted secret is still in the file")
+	}
+}
+
+// TestSecretFileSealed checks that on Windows the file holds no secret in
+// plain text, that a file of plain secrets is sealed when opened, and that
+
+// Where sealing fails, Set keeps nothing and says so, and the file keeps
+// what it held.
+func TestSecretFileSealFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secrets.json")
+	plain, _ := json.Marshal(map[string]string{"account/a": "hunter2"})
+	if err := os.WriteFile(path, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("DPAPI failed")
+	was := seal
+	seal = func([]byte) ([]byte, error) { return nil, failed }
+	t.Cleanup(func() { seal = was })
+	f, err := OpenSecretFile(dir, memSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("account/b", []byte("token")); !errors.Is(err, failed) {
+		t.Errorf("Set = %v, want the sealing's error", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != string(plain) {
+		t.Errorf("secrets.json changed: %s", b)
+	}
+	// Taken from the system's store, which keeps it.
+	f.system = memSecrets{"account/c": []byte("from the system")}
+	if got, err := f.Get("account/c"); err != nil || string(got) != "from the system" {
+		t.Errorf("Get = %q, %v", got, err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "from the system") {
+		t.Errorf("secrets.json holds a secret in plain text: %s", b)
+	}
+}
+
+// a secret sealed elsewhere is taken from the system's store or fails.
+func TestSecretFileSealed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows seals secrets")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secrets.json")
+	plain, _ := json.Marshal(map[string]string{"account/a": "hunter2"})
+	if err := os.WriteFile(path, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenSecretFile(dir, memSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set("account/b", []byte("token")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "token") {
+		t.Fatalf("secrets.json holds a secret in plain text: %s", b)
+	}
+	for key, want := range map[string]string{"account/a": "hunter2", "account/b": "token"} {
+		if got, err := f.Get(key); err != nil || string(got) != want {
+			t.Errorf("Get(%q) = %q, %v; want %q", key, got, err, want)
+		}
+	}
+
+	// A secret this user cannot unseal, as one sealed on another machine.
+	var m map[string]string
+	json.Unmarshal(b, &m)
+	m["account/a"] = sealedPrefix + "bm90IHNlYWxlZCBoZXJl"
+	b, _ = json.Marshal(m)
+	os.WriteFile(path, b, 0o600)
+	f, err = OpenSecretFile(dir, memSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Get("account/a"); !errors.Is(err, errNotFound) {
+		t.Errorf("Get of a secret sealed elsewhere: %v, want the system's not found", err)
+	}
+	f.system = memSecrets{"account/a": []byte("from the system")}
+	if got, err := f.Get("account/a"); err != nil || string(got) != "from the system" {
+		t.Errorf("Get with the system's copy = %q, %v", got, err)
 	}
 }

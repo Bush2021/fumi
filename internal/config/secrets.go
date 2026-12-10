@@ -1,10 +1,14 @@
 package config
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -22,7 +26,8 @@ type Secrets interface {
 // move with it: the system's credential store stays with the system, and a
 // new install of Windows starts without it. A secret the file lacks is read
 // from the system's store and copied in, for a profile copied from an
-// installed Fumi.
+// installed Fumi. On Windows each secret is sealed with DPAPI for the user
+// of this machine: a copy taken elsewhere signs in again there.
 type SecretFile struct {
 	path   string
 	system Secrets
@@ -43,20 +48,82 @@ func OpenSecretFile(dir string, system Secrets) (*SecretFile, error) {
 	if err := json.Unmarshal(b, &f.m); err != nil {
 		return nil, err
 	}
+	// Secrets kept in plain text before sealing are sealed now. One that
+	// does not seal stays as it was, to be sealed at the next start.
+	sealed := false
+	for key, v := range f.m {
+		if strings.HasPrefix(v, sealedPrefix) {
+			continue
+		}
+		s, err := sealText([]byte(v))
+		if err != nil {
+			log.Print(err)
+			continue
+		}
+		sealed = sealed || s != v
+		f.m[key] = s
+	}
+	if sealed {
+		if err := f.save(); err != nil {
+			return nil, err
+		}
+	}
 	return f, nil
+}
+
+// sealedPrefix starts a secret sealed by seal, in base64.
+const sealedPrefix = "dpapi:"
+
+// sealText is how the file keeps a secret: sealed where the system seals
+// secrets, as it is where none does. Where sealing fails, the secret is not
+// kept.
+func sealText(b []byte) (string, error) {
+	if seal == nil {
+		return string(b), nil
+	}
+	s, err := seal(b)
+	if err != nil {
+		return "", fmt.Errorf("secrets: seal: %w", err)
+	}
+	return sealedPrefix + base64.StdEncoding.EncodeToString(s), nil
+}
+
+// openText reads a secret as the file keeps it.
+func openText(v string) ([]byte, error) {
+	rest, ok := strings.CutPrefix(v, sealedPrefix)
+	if !ok {
+		return []byte(v), nil
+	}
+	s, err := base64.StdEncoding.DecodeString(rest)
+	if err != nil {
+		return nil, err
+	}
+	return unseal(s)
 }
 
 func (f *SecretFile) Get(key string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s, ok := f.m[key]; ok {
-		return []byte(s), nil
+	if v, ok := f.m[key]; ok {
+		b, err := openText(v)
+		if err == nil {
+			return b, nil
+		}
+		// Sealed on another machine or for another user: the system's
+		// store may have it, or else the account signs in again.
+		log.Printf("secrets: %s: %v", key, err)
 	}
 	b, err := f.system.Get(key)
 	if err != nil {
 		return nil, err
 	}
-	f.m[key] = string(b)
+	// The system's store keeps it while it does not seal.
+	s, err := sealText(b)
+	if err != nil {
+		log.Print(err)
+		return b, nil
+	}
+	f.m[key] = s
 	if err := f.save(); err != nil {
 		return nil, err
 	}
@@ -66,7 +133,11 @@ func (f *SecretFile) Get(key string) ([]byte, error) {
 func (f *SecretFile) Set(key string, secret []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.m[key] = string(secret)
+	s, err := sealText(secret)
+	if err != nil {
+		return err
+	}
+	f.m[key] = s
 	return f.save()
 }
 
