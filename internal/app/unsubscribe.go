@@ -28,12 +28,6 @@ type unsubscription struct {
 	u    mailmime.Unsubscribe
 }
 
-func (q *unsubscription) init() {
-	if q.open == nil {
-		q.open = ui.NewSignal(false)
-	}
-}
-
 // unsubscribeOf is how a message lets its reader leave its list, none
 // when it does not, or when the account sent it.
 func (a *App) unsubscribeOf(m store.Message) (mailmime.Unsubscribe, bool) {
@@ -63,14 +57,14 @@ func (a *App) unsubscribeButton(m store.Message) {
 	if !ok {
 		return
 	}
+	r := a.rd()
 	ui.Show(func() bool { return a.unsubscribed(m.From.Addr) }, func() {
 		kit.Muted(locales.UnsubscribeDone()).Style(s.NoShrink(true))
 	}, func() {
 		ui.ButtonBase().Key("unsubscribe").Label(locales.UnsubscribeButton()).Style(unsubscribeLook).Children(func() {
 			ui.Text(locales.UnsubscribeButton()).Style(unsubscribeText)
 		}).OnClick(func() {
-			q := &a.unsub
-			q.init()
+			q := &r.unsub
 			q.m, q.u = m, u
 			q.open.Set(true)
 		})
@@ -83,8 +77,7 @@ var (
 )
 
 func (a *App) unsubscribeDialog() {
-	q := &a.unsub
-	q.init()
+	q := &a.rd().unsub
 	how := func() string {
 		switch {
 		case q.u.OneClick:

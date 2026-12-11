@@ -15,16 +15,11 @@ import (
 	"github.com/Bush2021/fumi/locales"
 )
 
-// blocking is the question blocking a sender asks.
+// blocking is the question blocking a sender asks, in the window the
+// sender's message is in.
 type blocking struct {
 	open       *ui.Signal[bool]
 	addr, name string
-}
-
-func (q *blocking) init() {
-	if q.open == nil {
-		q.open = ui.NewSignal(false)
-	}
 }
 
 // blocked tells a sender the user blocked.
@@ -53,6 +48,7 @@ func (a *App) blockMenu(m *ui.Menu, msg store.Message) {
 	}
 	m.Separator()
 	who := msg.From.Label()
+	r := a.rd()
 	m.Item(locales.RulesForSender(who)).OnClick(func() { a.newRule("from:" + addr) })
 	if a.blocked(addr) {
 		m.Item(locales.BlockUnblockSender(who)).OnClick(func() {
@@ -61,16 +57,14 @@ func (a *App) blockMenu(m *ui.Menu, msg store.Message) {
 		return
 	}
 	m.Item(locales.BlockSender(who)).OnClick(func() {
-		q := &a.blockQ
-		q.init()
+		q := &r.blockQ
 		q.addr, q.name = addr, who
 		q.open.Set(true)
 	})
 }
 
 func (a *App) blockDialog() {
-	q := &a.blockQ
-	q.init()
+	q := &a.rd().blockQ
 	ui.AlertDialog(q.open, func() string { return locales.BlockTitle(q.name) }, func() string { return locales.BlockBody(q.addr) },
 		ui.AlertButton{Label: locales.Cancel()},
 		ui.AlertButton{Label: locales.BlockButton(), OnClick: func() { a.block(q.addr) }})

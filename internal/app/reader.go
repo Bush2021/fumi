@@ -55,6 +55,10 @@ type reader struct {
 	current *ui.Signal[int]
 	found   *ui.Signal[map[int64]int]
 	hit     *ui.Memo[findHit]
+	// The questions asked of a message in the window, there and of it
+	// alone.
+	blockQ blocking
+	unsub  unsubscription
 }
 
 // thumb is a picture attached, made small to show; src is nil while it
@@ -87,6 +91,7 @@ func (r *reader) init() {
 	r.zoom = ui.NewSignal[float32](1)
 	r.finding, r.query, r.current = ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(0)
 	r.found = ui.NewSignalFunc(map[int64]int{}, nil)
+	r.blockQ.open, r.unsub.open = ui.NewSignal(false), ui.NewSignal(false)
 	r.clear()
 }
 

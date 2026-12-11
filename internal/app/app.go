@@ -115,12 +115,10 @@ type App struct {
 	servers   serverForm
 	sigForm   signatureForm
 	idForm    identityForm
-	unsub     unsubscription
 	found     *ui.Signal[serverSearch]
 	folder    folderForm
 	dropping  folderDeletion
 	signing   *ui.Signal[string] // the account signing in again
-	blockQ    blocking
 	snoozeQ   snoozing
 	// unanswered are the messages sent that no one answered in time.
 	unanswered *ui.Signal[[]unanswered]
