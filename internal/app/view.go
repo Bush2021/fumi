@@ -105,6 +105,7 @@ func mailboxName(b store.Mailbox) string {
 // others by name, each after its parent.
 func sorted(boxes []store.Mailbox) []store.Mailbox {
 	out := slices.Clone(boxes)
+	loc := i18n.Locale()
 	// Snoozed comes after the inbox.
 	rank := func(b store.Mailbox) int {
 		if isSnooze(b) {
@@ -116,13 +117,7 @@ func sorted(boxes []store.Mailbox) []store.Mailbox {
 		if d := rank(x) - rank(y); d != 0 {
 			return d
 		}
-		if x.Name < y.Name {
-			return -1
-		}
-		if x.Name > y.Name {
-			return 1
-		}
-		return 0
+		return compareNames(loc, x.Name, y.Name)
 	})
 	return out
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	kit "github.com/Bush2021/mygo-kit"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -92,7 +93,10 @@ func (a *App) unblock(addr string) {
 
 // blockedSettings lists the senders blocked.
 func (a *App) blockedSettings() {
-	blocked := func() []string { return a.shownSettings.Get().Blocked }
+	blocked := func() []string {
+		loc := i18n.Locale()
+		return slices.SortedStableFunc(slices.Values(a.shownSettings.Get().Blocked), func(x, y string) int { return compareNames(loc, x, y) })
+	}
 	ui.Show(func() bool { return len(blocked()) > 0 }, func() {
 		kit.Heading(locales.BlockListTitle())
 		kit.Panel(func() {
