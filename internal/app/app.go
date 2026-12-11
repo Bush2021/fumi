@@ -74,8 +74,6 @@ type App struct {
 	typed  *ui.Signal[string] // what the search field holds
 	// searching cancels the search typing waits to start.
 	searching func()
-	// reading cancels the wait before the thread open is marked read.
-	reading func()
 	// filters are the list's filters the user chose this session, by the
 	// sidebar's choice.
 	filters map[string]store.ListFilter

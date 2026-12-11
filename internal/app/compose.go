@@ -307,6 +307,14 @@ func (a *App) reply(kind replyKind) {
 	a.replyMessage(msgs[i], kind)
 }
 
+// readAnswered marks the thread of a reader read as the user answers it:
+// answering tells it was read, whatever the wait for it.
+func (a *App) readAnswered(r *reader, account string) {
+	if r.reading != nil || a.readDelay() < 0 {
+		a.readOpen(r, account, r.thread.Peek(), r.mailbox)
+	}
+}
+
 // replyMessage starts a reply to m or a forward of it, below the thread
 // open.
 func (a *App) replyMessage(m store.Message, kind replyKind) {
@@ -321,10 +329,7 @@ func (a *App) replyMessage(m store.Message, kind replyKind) {
 		// What was being written keeps on in a window.
 		a.openComposer(old)
 	}
-	// Answering a thread tells it was read, whatever the wait for it.
-	if a.reading != nil || a.readDelay() < 0 {
-		a.readOpen(m.Account, r.thread.Peek(), r.mailbox)
-	}
+	a.readAnswered(r, m.Account)
 	cm := startFrom(acc, m, kind)
 	a.sign(cm)
 	cm.thread, cm.home = r.thread.Peek(), m.Account

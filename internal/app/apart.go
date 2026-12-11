@@ -20,6 +20,9 @@ type threadWin struct {
 	win     *mygo.Window
 	c       *ui.Context
 	account string
+	// unread is set until the window shows its thread and starts the
+	// wait to mark it read.
+	unread bool
 }
 
 // rd is the reader of the window whose view or handler runs: that of a
@@ -67,13 +70,12 @@ func (a *App) openApart(thread int64) {
 	}))
 	tw.win.OnClosed(func() {
 		tw.web.closed = true
+		tw.r.stopReading()
 		tw.win = nil
 		a.apart = slices.DeleteFunc(a.apart, func(x *threadWin) bool { return x == tw })
 	})
+	tw.unread = true
 	tw.win.Show()
-	if a.readDelay() >= 0 {
-		a.readOpen(account, thread, mailbox)
-	}
 }
 
 // newApart makes the reader of a thread open apart, and loads it.
@@ -119,6 +121,11 @@ func (a *App) loadApart(tw *threadWin) {
 func (a *App) apartView(tw *threadWin) {
 	tw.c = ui.Current()
 	r := tw.r
+	if tw.unread {
+		tw.unread = false
+		c := tw.c
+		c.Post(func() { a.readOpened(r, c, tw.account, r.thread.Peek(), r.mailbox) })
+	}
 	r.hit = ui.NewMemo(func() findHit { return a.findHit(r) })
 	a.readerKeys()
 	a.findOpens()

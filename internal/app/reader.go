@@ -59,6 +59,8 @@ type reader struct {
 	// alone.
 	blockQ blocking
 	unsub  unsubscription
+	// reading cancels the wait before the thread is marked read.
+	reading func()
 }
 
 // thumb is a picture attached, made small to show; src is nil while it
@@ -208,7 +210,7 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 			if shown := ui.Untrack(func() []store.Message { return a.shownMessages(r) }); len(shown) > 0 {
 				r.open.Add(shown[len(shown)-1].ID)
 			}
-			a.readOpened(account, thread, mailbox)
+			a.readOpened(r, a.c, account, thread, mailbox)
 			if p := a.replyNext; p.thread == thread {
 				a.replyNext = pendingReply{}
 				a.reply(p.kind)
@@ -217,28 +219,29 @@ func (a *App) openThread(account string, thread, mailbox int64) {
 	}()
 }
 
-// readOpened marks the thread just opened read, at once or once it has
-// been open as long as the user chose; one left before then stays unread.
-func (a *App) readOpened(account string, thread, mailbox int64) {
-	a.stopReading()
+// readOpened marks the thread a reader just opened read, at once or once
+// it has been open as long as the user chose, timed by the reader's window:
+// one left before then stays unread.
+func (a *App) readOpened(r *reader, c *ui.Context, account string, thread, mailbox int64) {
+	r.stopReading()
 	switch d := a.readDelay(); {
 	case d < 0:
-	case d == 0 || a.c == nil:
-		a.readOpen(account, thread, mailbox)
+	case d == 0 || c == nil:
+		a.readOpen(r, account, thread, mailbox)
 	default:
-		a.reading = a.c.After(d, func() {
-			a.reading = nil
-			if a.reader.thread.Peek() == thread {
-				a.readOpen(account, thread, mailbox)
+		r.reading = c.After(d, func() {
+			r.reading = nil
+			if r.thread.Peek() == thread {
+				a.readOpen(r, account, thread, mailbox)
 			}
 		})
 	}
 }
 
-func (a *App) stopReading() {
-	if a.reading != nil {
-		a.reading()
-		a.reading = nil
+func (r *reader) stopReading() {
+	if r.reading != nil {
+		r.reading()
+		r.reading = nil
 	}
 }
 
@@ -254,11 +257,11 @@ func (a *App) readDelay() time.Duration {
 	return time.Duration(a.settings.ReadAfter) * time.Second
 }
 
-// readOpen marks the thread open read: in the reader at once, and in the
-// cache through markRead, which the list tells later.
-func (a *App) readOpen(account string, thread, mailbox int64) {
-	a.stopReading()
-	a.reader.msgs.Update(func(msgs []store.Message) []store.Message {
+// readOpen marks the thread a reader shows read: in the reader at once,
+// and in the cache through markRead, which the list tells later.
+func (a *App) readOpen(r *reader, account string, thread, mailbox int64) {
+	r.stopReading()
+	r.msgs.Update(func(msgs []store.Message) []store.Message {
 		msgs = slices.Clone(msgs)
 		for i := range msgs {
 			msgs[i].Flags |= store.Seen
