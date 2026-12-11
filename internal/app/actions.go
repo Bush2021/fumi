@@ -795,6 +795,11 @@ func (a *App) shortcuts() {
 	key(0, ui.KeyF, func() { a.reply(forward) })
 	key(0, ui.KeySlash, func() { a.searchField.Focus() })
 	key(0, ui.KeyEscape, func() { l.checkAll(false) })
+	// Ctrl+C copies the subjects of the threads chosen, Ctrl+Shift+C what
+	// their rows say, as Explorer copies names and details. Text chosen
+	// takes the keys, and copies itself.
+	key(ui.Cmd, ui.KeyC, func() { a.copyThreads(a.picked(), false) })
+	key(ui.Cmd|ui.Shift, ui.KeyC, func() { a.copyThreads(a.picked(), true) })
 }
 
 // step chooses the thread d rows below the one chosen, above for d below
@@ -956,4 +961,6 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 		})
 	}
 	a.categoryMenu(m, threads)
+	m.Separator()
+	a.copyMenu(m, threads)
 }

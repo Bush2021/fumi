@@ -461,6 +461,58 @@ func (msgs Messages) MenuMute(count int) string {
 	return Catalog.Format(msgs.locale, "menuMute", map[string]any{"count": count})
 }
 
+// CopySubject says "{count, plural, one {Copy subject} other {Copy # subjects}}"
+// in the language the app shows.
+func CopySubject(count int) string {
+	return i18n.Say(func(l string) string { return In(l).CopySubject(count) })
+}
+
+// CopySubject says "{count, plural, one {Copy subject} other {Copy # subjects}}"
+// in the language of msgs.
+func (msgs Messages) CopySubject(count int) string {
+	return Catalog.Format(msgs.locale, "copySubject", map[string]any{"count": count})
+}
+
+// CopySender says "Copy sender's address"
+// in the language the app shows.
+func CopySender() string {
+	return i18n.Say(func(l string) string { return In(l).CopySender() })
+}
+
+// CopySender says "Copy sender's address"
+// in the language of msgs.
+func (msgs Messages) CopySender() string {
+	return Catalog.Format(msgs.locale, "copySender", nil)
+}
+
+// CopyField says "{name}: {value}"
+// in the language the app shows.
+//
+// A line of what Ctrl+Shift+C copies of a conversation, as Subject: Lunch.
+func CopyField(name string, value string) string {
+	return i18n.Say(func(l string) string { return In(l).CopyField(name, value) })
+}
+
+// CopyField says "{name}: {value}"
+// in the language of msgs.
+//
+// A line of what Ctrl+Shift+C copies of a conversation, as Subject: Lunch.
+func (msgs Messages) CopyField(name string, value string) string {
+	return Catalog.Format(msgs.locale, "copyField", map[string]any{"name": name, "value": value})
+}
+
+// CopyGone says "The conversation is no longer in the list, so nothing was copied."
+// in the language the app shows.
+func CopyGone() string {
+	return i18n.Say(func(l string) string { return In(l).CopyGone() })
+}
+
+// CopyGone says "The conversation is no longer in the list, so nothing was copied."
+// in the language of msgs.
+func (msgs Messages) CopyGone() string {
+	return Catalog.Format(msgs.locale, "copyGone", nil)
+}
+
 // Reply says "Reply"
 // in the language the app shows.
 func Reply() string {

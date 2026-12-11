@@ -35,6 +35,13 @@
   "menuStar": "{count, plural, one {Star # conversation} other {Star # conversations}}",
   "menuUnstar": "{count, plural, one {Remove the star from # conversation} other {Remove the star from # conversations}}",
   "menuMute": "{count, plural, one {Mute # conversation} other {Mute # conversations}}",
+  "copySubject": "{count, plural, one {Copy subject} other {Copy # subjects}}",
+  "copySender": "Copy sender's address",
+  "copyField": "{name}: {value}",
+  "@copyField": {
+    "description": "A line of what Ctrl+Shift+C copies of a conversation, as Subject: Lunch."
+  },
+  "copyGone": "The conversation is no longer in the list, so nothing was copied.",
   "@menuArchive": {
     "description": "A row menu's items name how many conversations they act on when several are selected; so do menuDelete to menuMute."
   },
