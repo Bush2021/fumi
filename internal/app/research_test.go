@@ -184,6 +184,35 @@ func TestFindAndZoom(t *testing.T) {
 	}
 }
 
+// Find opens the folded messages that have the text, and folds them back
+// as it closes.
+func TestFindOpensFolded(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("林晓, 我")
+	h.settle()
+	var first int64
+	for _, m := range h.reader.msgs.Peek() {
+		if m.MessageID == "w1" {
+			first = m.ID
+		}
+	}
+	if first == 0 || h.reader.open.PeekHas(first) {
+		t.Fatalf("the first message is not folded: %v", h.reader.open.PeekKeys())
+	}
+	h.tt.Key(ui.Cmd, ui.KeyF)
+	h.settle()
+	h.tt.Type("详细记录")
+	h.settle()
+	if !h.reader.open.PeekHas(first) || h.reader.found.Peek()[first] != 1 {
+		t.Fatalf("open %v, found %v", h.reader.open.PeekKeys(), h.reader.found.Peek())
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.reader.open.PeekHas(first) {
+		t.Errorf("the message stayed open after find closed")
+	}
+}
+
 // A thread opens in a window of its own with a reader of its own: its
 // messages show, and find and zoom there leave the main window's alone.
 func TestThreadApart(t *testing.T) {

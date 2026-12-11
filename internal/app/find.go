@@ -13,6 +13,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
 )
 
@@ -70,6 +72,51 @@ func (a *App) zoomButton() {
 		kit.Button(func() string { return fmt.Sprintf("%d%%", int(math.Round(float64(r.zoom.Get())*100))) }).Key("zoom").
 			Tooltip(tip).Style(textButtonLook, s.Padding(4, 8)).OnClick(func() { r.zoom.Set(1) })
 	})
+}
+
+// findOpens opens, while the find bar looks for text, the folded messages
+// that have it: a folded message shows nothing to find. As the bar closes,
+// the thread folds back as it was.
+func (a *App) findOpens() {
+	r := a.rd()
+	var before []int64
+	var thread int64
+	finding := false
+	ui.Watch(r.findText, func(q, _ string) {
+		if q == "" {
+			if finding && r.thread.Peek() == thread {
+				r.open.Replace(before...)
+			}
+			finding = false
+			return
+		}
+		if !finding {
+			finding, before, thread = true, r.open.PeekKeys(), r.thread.Peek()
+		}
+		open := slices.Clone(before)
+		bodies := r.bodies.Peek()
+		for _, m := range ui.Untrack(func() []store.Message { return a.shownMessages(r) }) {
+			if messageHas(m, bodies[m.ID], q) {
+				open = append(open, m.ID)
+			}
+		}
+		r.open.Replace(open...)
+	})
+}
+
+// messageHas tells whether a message's text, or its header as the reader
+// shows it, has q, whatever its case.
+func messageHas(m store.Message, b store.Body, q string) bool {
+	text := b.Text
+	if text == "" {
+		text = mailmime.HTMLText(b.HTML)
+	}
+	for _, t := range []string{text, m.Snippet, m.Subject, m.From.Label(), m.From.Addr} {
+		if len(matchesIn(t, q)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // findText is the text the find bar looks for, "" while it is closed.

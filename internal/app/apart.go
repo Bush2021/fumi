@@ -121,6 +121,7 @@ func (a *App) apartView(tw *threadWin) {
 	r := tw.r
 	r.hit = ui.NewMemo(func() findHit { return a.findHit(r) })
 	a.readerKeys()
+	a.findOpens()
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if tw.win != nil && !r.finding.Peek() {
 			tw.win.Close()

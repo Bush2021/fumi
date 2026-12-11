@@ -347,6 +347,7 @@ func (a *App) threadPane(thread int64) {
 	})
 	r.hit = ui.NewMemo(func() findHit { return a.findHit(r) })
 	a.readerKeys()
+	a.findOpens()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.toolbar(true)
 		ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
