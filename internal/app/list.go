@@ -200,7 +200,12 @@ type threadList struct {
 	anchor int64
 	// newer makes the thread a move leaves open the newer one.
 	newer bool
-	view  *ui.ListElement[int64, int64]
+	// refined are the threads chosen before a search or a filter changed
+	// the source, chosen again as its threads come if it shows them, and
+	// refinedChecking the checking then (refine).
+	refined         []int64
+	refinedChecking bool
+	view            *ui.ListElement[int64, int64]
 }
 
 func (l *threadList) init() {
@@ -293,6 +298,15 @@ func (l *threadList) show(s listSource) {
 	l.seen = choice{}
 	l.opened.Set(0)
 	l.want, l.keep, l.anchor, l.newer = 0, 0, 0, false
+	l.refined = nil
+}
+
+// refine shows the source a search or a filter narrowed or widened,
+// keeping chosen the threads it still shows (setThreads).
+func (l *threadList) refine(s listSource) {
+	picks, checking, anchor := l.picks.PeekKeys(), l.checking.Peek(), l.anchor
+	l.show(s)
+	l.refined, l.refinedChecking, l.anchor = picks, checking, anchor
 }
 
 // choose chooses a thread's row alone, as a click on it does, or none.
@@ -331,6 +345,26 @@ func (a *App) setThreads(got listed) {
 	l.from, l.owners = got.from, got.owners
 	l.unread.Set(got.unread)
 	l.until.Set(got.until)
+	// Threads the list no longer shows leave the choice, as Explorer's rows
+	// a search hides: an action acts on what shows.
+	shown := make(map[int64]bool, len(got.threads))
+	for _, id := range got.threads {
+		shown[id] = true
+	}
+	if l.refined != nil {
+		l.picks.Replace(l.refined...)
+		l.checking.Set(l.refinedChecking)
+		l.refined = nil
+	}
+	for _, id := range l.picks.PeekKeys() {
+		if !shown[id] {
+			l.picks.Delete(id)
+		}
+	}
+	if l.picks.PeekLen() == 0 {
+		l.checking.Set(false)
+	}
+	l.seen = ui.Untrack(l.choice)
 	if l.want != 0 && slices.Contains(got.threads, l.want) {
 		l.choose(l.want)
 		l.want = 0

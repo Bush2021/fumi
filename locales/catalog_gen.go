@@ -347,6 +347,120 @@ func (msgs Messages) MoveTo() string {
 	return Catalog.Format(msgs.locale, "moveTo", nil)
 }
 
+// MenuArchive says "{count, plural, one {Archive # conversation} other {Archive # conversations}}"
+// in the language the app shows.
+//
+// A row menu's items name how many conversations they act on when several
+// are selected; so do menuDelete to menuMute.
+func MenuArchive(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuArchive(count) })
+}
+
+// MenuArchive says "{count, plural, one {Archive # conversation} other {Archive # conversations}}"
+// in the language of msgs.
+//
+// A row menu's items name how many conversations they act on when several
+// are selected; so do menuDelete to menuMute.
+func (msgs Messages) MenuArchive(count int) string {
+	return Catalog.Format(msgs.locale, "menuArchive", map[string]any{"count": count})
+}
+
+// MenuDelete says "{count, plural, one {Delete # conversation} other {Delete # conversations}}"
+// in the language the app shows.
+func MenuDelete(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuDelete(count) })
+}
+
+// MenuDelete says "{count, plural, one {Delete # conversation} other {Delete # conversations}}"
+// in the language of msgs.
+func (msgs Messages) MenuDelete(count int) string {
+	return Catalog.Format(msgs.locale, "menuDelete", map[string]any{"count": count})
+}
+
+// MenuReportSpam says "{count, plural, one {Report # conversation as spam} other {Report # conversations as spam}}"
+// in the language the app shows.
+func MenuReportSpam(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuReportSpam(count) })
+}
+
+// MenuReportSpam says "{count, plural, one {Report # conversation as spam} other {Report # conversations as spam}}"
+// in the language of msgs.
+func (msgs Messages) MenuReportSpam(count int) string {
+	return Catalog.Format(msgs.locale, "menuReportSpam", map[string]any{"count": count})
+}
+
+// MenuNotSpam says "{count, plural, one {Move # conversation to Inbox} other {Move # conversations to Inbox}}"
+// in the language the app shows.
+func MenuNotSpam(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuNotSpam(count) })
+}
+
+// MenuNotSpam says "{count, plural, one {Move # conversation to Inbox} other {Move # conversations to Inbox}}"
+// in the language of msgs.
+func (msgs Messages) MenuNotSpam(count int) string {
+	return Catalog.Format(msgs.locale, "menuNotSpam", map[string]any{"count": count})
+}
+
+// MenuMarkRead says "{count, plural, one {Mark # conversation as read} other {Mark # conversations as read}}"
+// in the language the app shows.
+func MenuMarkRead(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuMarkRead(count) })
+}
+
+// MenuMarkRead says "{count, plural, one {Mark # conversation as read} other {Mark # conversations as read}}"
+// in the language of msgs.
+func (msgs Messages) MenuMarkRead(count int) string {
+	return Catalog.Format(msgs.locale, "menuMarkRead", map[string]any{"count": count})
+}
+
+// MenuMarkUnread says "{count, plural, one {Mark # conversation as unread} other {Mark # conversations as unread}}"
+// in the language the app shows.
+func MenuMarkUnread(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuMarkUnread(count) })
+}
+
+// MenuMarkUnread says "{count, plural, one {Mark # conversation as unread} other {Mark # conversations as unread}}"
+// in the language of msgs.
+func (msgs Messages) MenuMarkUnread(count int) string {
+	return Catalog.Format(msgs.locale, "menuMarkUnread", map[string]any{"count": count})
+}
+
+// MenuStar says "{count, plural, one {Star # conversation} other {Star # conversations}}"
+// in the language the app shows.
+func MenuStar(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuStar(count) })
+}
+
+// MenuStar says "{count, plural, one {Star # conversation} other {Star # conversations}}"
+// in the language of msgs.
+func (msgs Messages) MenuStar(count int) string {
+	return Catalog.Format(msgs.locale, "menuStar", map[string]any{"count": count})
+}
+
+// MenuUnstar says "{count, plural, one {Remove the star from # conversation} other {Remove the star from # conversations}}"
+// in the language the app shows.
+func MenuUnstar(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuUnstar(count) })
+}
+
+// MenuUnstar says "{count, plural, one {Remove the star from # conversation} other {Remove the star from # conversations}}"
+// in the language of msgs.
+func (msgs Messages) MenuUnstar(count int) string {
+	return Catalog.Format(msgs.locale, "menuUnstar", map[string]any{"count": count})
+}
+
+// MenuMute says "{count, plural, one {Mute # conversation} other {Mute # conversations}}"
+// in the language the app shows.
+func MenuMute(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MenuMute(count) })
+}
+
+// MenuMute says "{count, plural, one {Mute # conversation} other {Mute # conversations}}"
+// in the language of msgs.
+func (msgs Messages) MenuMute(count int) string {
+	return Catalog.Format(msgs.locale, "menuMute", map[string]any{"count": count})
+}
+
 // Reply says "Reply"
 // in the language the app shows.
 func Reply() string {

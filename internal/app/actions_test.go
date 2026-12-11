@@ -344,6 +344,25 @@ func TestShiftCheck(t *testing.T) {
 	}
 }
 
+// A row menu over several threads chosen says how many each item acts
+// on, and threads a filter hides leave the choice.
+func TestSeveralChosen(t *testing.T) {
+	h := newHarness(t, false)
+	h.tt.Click("选择 [Bush2021/fumi] Add the reader (#12)")
+	h.tt.Click("选择 Your November invoice")
+	h.settle()
+	h.tt.RightClick("GitHub")
+	h.tt.Frame()
+	if menu := h.tt.Menu(); !slices.Contains(menu, "归档 2 个会话") || !slices.Contains(menu, "将 2 个会话标为已读") || slices.Contains(menu, "回复") {
+		t.Fatalf("menu %q", menu)
+	}
+	h.setFilter(store.FilterUnread)
+	h.settle()
+	if got := h.list.picks.PeekKeys(); len(got) != 1 || h.list.rowOf(got[0]).Subject != "[Bush2021/fumi] Add the reader (#12)" {
+		t.Fatalf("picks %v", got)
+	}
+}
+
 // TestRightClick acts on the row clicked without opening it.
 func TestRightClick(t *testing.T) {
 	h := newHarness(t, false)

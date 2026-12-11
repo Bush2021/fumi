@@ -642,7 +642,7 @@ func (a *App) setFilter(f store.ListFilter) {
 	}
 	a.filters[a.nav.Peek()] = f
 	src.filter = f
-	l.show(src)
+	l.refine(src)
 	l.keep = a.reader.thread.Peek()
 	a.reload()
 }
@@ -658,7 +658,7 @@ func (a *App) applySearch() {
 	src := l.src.Peek()
 	if typed := a.typed.Peek(); typed != src.query {
 		src.query, src.server = typed, false
-		l.show(src)
+		l.refine(src)
 		l.keep = a.reader.thread.Peek()
 		a.reload()
 	}

@@ -26,6 +26,18 @@
   "actionsMuted": "{count, plural, one {Conversation muted.} other {# conversations muted.}}",
   "snooze": "Snooze",
   "moveTo": "Move to",
+  "menuArchive": "{count, plural, one {Archive # conversation} other {Archive # conversations}}",
+  "menuDelete": "{count, plural, one {Delete # conversation} other {Delete # conversations}}",
+  "menuReportSpam": "{count, plural, one {Report # conversation as spam} other {Report # conversations as spam}}",
+  "menuNotSpam": "{count, plural, one {Move # conversation to Inbox} other {Move # conversations to Inbox}}",
+  "menuMarkRead": "{count, plural, one {Mark # conversation as read} other {Mark # conversations as read}}",
+  "menuMarkUnread": "{count, plural, one {Mark # conversation as unread} other {Mark # conversations as unread}}",
+  "menuStar": "{count, plural, one {Star # conversation} other {Star # conversations}}",
+  "menuUnstar": "{count, plural, one {Remove the star from # conversation} other {Remove the star from # conversations}}",
+  "menuMute": "{count, plural, one {Mute # conversation} other {Mute # conversations}}",
+  "@menuArchive": {
+    "description": "A row menu's items name how many conversations they act on when several are selected; so do menuDelete to menuMute."
+  },
   "reply": "Reply",
   "replyAll": "Reply all",
   "forward": "Forward",

@@ -886,6 +886,15 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 	groups := a.groups(threads)
 	can := func(v verb) bool { return a.canAll(v, groups) }
 	do := func(v verb) func() { return func() { a.act(v, threads, 0) } }
+	// Each item says how many conversations it acts on, when several are
+	// chosen, as Explorer's do.
+	n := len(threads)
+	label := func(one string, several func(int) string) string {
+		if n > 1 {
+			return several(n)
+		}
+		return one
+	}
 	if len(threads) == 1 {
 		id := threads[0]
 		for _, r := range []struct {
@@ -902,26 +911,26 @@ func (a *App) rowMenu(m *ui.Menu, threads []int64) {
 		}
 		m.Separator()
 	}
-	m.Item(locales.Archive()).Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).OnClick(do(verbArchive))
-	m.Item(locales.Delete()).Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).OnClick(do(verbDelete))
+	m.Item(label(locales.Archive(), locales.MenuArchive)).Shortcut(0, ui.KeyE).Disabled(!can(verbArchive)).OnClick(do(verbArchive))
+	m.Item(label(locales.Delete(), locales.MenuDelete)).Shortcut(0, ui.KeyDelete).Disabled(!can(verbDelete)).OnClick(do(verbDelete))
 	if can(verbNotJunk) {
-		m.Item(locales.NotSpam()).Shortcut(ui.Shift, ui.Key1).OnClick(do(verbNotJunk))
+		m.Item(label(locales.NotSpam(), locales.MenuNotSpam)).Shortcut(ui.Shift, ui.Key1).OnClick(do(verbNotJunk))
 	} else {
-		m.Item(locales.ReportSpam()).Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).OnClick(do(verbJunk))
+		m.Item(label(locales.ReportSpam(), locales.MenuReportSpam)).Shortcut(ui.Shift, ui.Key1).Disabled(!can(verbJunk)).OnClick(do(verbJunk))
 	}
 	m.Separator()
 	unread, starred := a.marks(threads)
 	if unread {
-		m.Item(locales.MarkRead()).Shortcut(ui.Shift, ui.KeyI).OnClick(do(verbRead))
+		m.Item(label(locales.MarkRead(), locales.MenuMarkRead)).Shortcut(ui.Shift, ui.KeyI).OnClick(do(verbRead))
 	} else {
-		m.Item(locales.MarkUnread()).Shortcut(ui.Shift, ui.KeyU).OnClick(do(verbUnread))
+		m.Item(label(locales.MarkUnread(), locales.MenuMarkUnread)).Shortcut(ui.Shift, ui.KeyU).OnClick(do(verbUnread))
 	}
-	star := locales.Star()
+	star := label(locales.Star(), locales.MenuStar)
 	if starred {
-		star = locales.Unstar()
+		star = label(locales.Unstar(), locales.MenuUnstar)
 	}
 	m.Item(star).Shortcut(0, ui.KeyS).OnClick(do(verbStar))
-	m.Item(locales.Mute()).Shortcut(0, ui.KeyM).Disabled(!can(verbMute)).OnClick(do(verbMute))
+	m.Item(label(locales.Mute(), locales.MenuMute)).Shortcut(0, ui.KeyM).Disabled(!can(verbMute)).OnClick(do(verbMute))
 	account, mailbox, one := "", int64(0), len(groups) == 1
 	if one {
 		account, mailbox = groups[0].account, groups[0].mailbox
