@@ -7263,18 +7263,6 @@ func (msgs Messages) AboutVersion() string {
 	return Catalog.Format(msgs.locale, "aboutVersion", nil)
 }
 
-// AboutCheckUpdates says "Check for updates"
-// in the language the app shows.
-func AboutCheckUpdates() string {
-	return i18n.Say(func(l string) string { return In(l).AboutCheckUpdates() })
-}
-
-// AboutCheckUpdates says "Check for updates"
-// in the language of msgs.
-func (msgs Messages) AboutCheckUpdates() string {
-	return Catalog.Format(msgs.locale, "aboutCheckUpdates", nil)
-}
-
 // AboutLicenses says "Third-party licenses"
 // in the language the app shows.
 func AboutLicenses() string {
@@ -7369,4 +7357,112 @@ func SettingsDefaultMailDescription() string {
 // in the language of msgs.
 func (msgs Messages) SettingsDefaultMailDescription() string {
 	return Catalog.Format(msgs.locale, "settingsDefaultMailDescription", nil)
+}
+
+// AccountRemoveTitle says "Remove {name}?"
+// in the language the app shows.
+func AccountRemoveTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).AccountRemoveTitle(name) })
+}
+
+// AccountRemoveTitle says "Remove {name}?"
+// in the language of msgs.
+func (msgs Messages) AccountRemoveTitle(name string) string {
+	return Catalog.Format(msgs.locale, "accountRemoveTitle", map[string]any{"name": name})
+}
+
+// AccountRemoveBody says "Fumi deletes the account's password and the mail it keeps of it. The mail on the server stays."
+// in the language the app shows.
+func AccountRemoveBody() string {
+	return i18n.Say(func(l string) string { return In(l).AccountRemoveBody() })
+}
+
+// AccountRemoveBody says "Fumi deletes the account's password and the mail it keeps of it. The mail on the server stays."
+// in the language of msgs.
+func (msgs Messages) AccountRemoveBody() string {
+	return Catalog.Format(msgs.locale, "accountRemoveBody", nil)
+}
+
+// TrayUnread says "{count, plural, one {Fumi: # unread} other {Fumi: # unread}}"
+// in the language the app shows.
+func TrayUnread(count int) string {
+	return i18n.Say(func(l string) string { return In(l).TrayUnread(count) })
+}
+
+// TrayUnread says "{count, plural, one {Fumi: # unread} other {Fumi: # unread}}"
+// in the language of msgs.
+func (msgs Messages) TrayUnread(count int) string {
+	return Catalog.Format(msgs.locale, "trayUnread", map[string]any{"count": count})
+}
+
+// AboutDiagnostics says "Diagnostic information"
+// in the language the app shows.
+func AboutDiagnostics() string {
+	return i18n.Say(func(l string) string { return In(l).AboutDiagnostics() })
+}
+
+// AboutDiagnostics says "Diagnostic information"
+// in the language of msgs.
+func (msgs Messages) AboutDiagnostics() string {
+	return Catalog.Format(msgs.locale, "aboutDiagnostics", nil)
+}
+
+// AboutCopy says "Copy"
+// in the language the app shows.
+func AboutCopy() string {
+	return i18n.Say(func(l string) string { return In(l).AboutCopy() })
+}
+
+// AboutCopy says "Copy"
+// in the language of msgs.
+func (msgs Messages) AboutCopy() string {
+	return Catalog.Format(msgs.locale, "aboutCopy", nil)
+}
+
+// AboutDiagnosticsCopied says "Diagnostic information copied."
+// in the language the app shows.
+func AboutDiagnosticsCopied() string {
+	return i18n.Say(func(l string) string { return In(l).AboutDiagnosticsCopied() })
+}
+
+// AboutDiagnosticsCopied says "Diagnostic information copied."
+// in the language of msgs.
+func (msgs Messages) AboutDiagnosticsCopied() string {
+	return Catalog.Format(msgs.locale, "aboutDiagnosticsCopied", nil)
+}
+
+// AboutOpenLogs says "Open log folder"
+// in the language the app shows.
+func AboutOpenLogs() string {
+	return i18n.Say(func(l string) string { return In(l).AboutOpenLogs() })
+}
+
+// AboutOpenLogs says "Open log folder"
+// in the language of msgs.
+func (msgs Messages) AboutOpenLogs() string {
+	return Catalog.Format(msgs.locale, "aboutOpenLogs", nil)
+}
+
+// SettingsUnread says "Couldn't read the settings file. This run uses the default settings and keeps no changes. Close the program that is u…"
+// in the language the app shows.
+func SettingsUnread() string {
+	return i18n.Say(func(l string) string { return In(l).SettingsUnread() })
+}
+
+// SettingsUnread says "Couldn't read the settings file. This run uses the default settings and keeps no changes. Close the program that is u…"
+// in the language of msgs.
+func (msgs Messages) SettingsUnread() string {
+	return Catalog.Format(msgs.locale, "settingsUnread", nil)
+}
+
+// TrayStays says "Closing the window keeps Fumi running in the tray, to tell of new mail."
+// in the language the app shows.
+func TrayStays() string {
+	return i18n.Say(func(l string) string { return In(l).TrayStays() })
+}
+
+// TrayStays says "Closing the window keeps Fumi running in the tray, to tell of new mail."
+// in the language of msgs.
+func (msgs Messages) TrayStays() string {
+	return Catalog.Format(msgs.locale, "trayStays", nil)
 }

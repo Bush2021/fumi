@@ -44,7 +44,7 @@ func TestSendAsksAboutAttachment(t *testing.T) {
 	if items, _ := h.outbox.List(); len(items) != 0 {
 		t.Fatalf("sent without asking: %+v", items)
 	}
-	if !h.tt.HasText("没有附件") || !h.tt.HasText("邮件里写了“附件”，但没有附加文件。") {
+	if !h.tt.HasText("没有附件") || !h.tt.HasText("邮件中提到“附件”，但未添加附件。") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.shot(t, "check-attachment")

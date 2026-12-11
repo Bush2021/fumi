@@ -23,12 +23,12 @@ func TestRule(t *testing.T) {
 
 	h.search("from:golangweekly")
 	h.settle()
-	if err := h.tt.Click("用这个搜索建规则…"); err != nil {
+	if err := h.tt.Click("用此搜索创建规则…"); err != nil {
 		t.Fatalf("%v: %q", err, h.tt.Texts())
 	}
 	h.tt.Advance(time.Second)
 	h.settle()
-	if !h.tt.HasText("收件箱里现在有 1 封符合") {
+	if !h.tt.HasText("收件箱中有 1 封符合的邮件") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.ruleQ.read.Set(true)

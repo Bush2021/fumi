@@ -224,22 +224,25 @@ func TestSettings(t *testing.T) {
 
 func TestAbout(t *testing.T) {
 	h := newHarness(t, false)
-	checked := 0
-	h.About = About{Version: "0.1.0", Licenses: "licenses.txt", CheckUpdates: func() { checked++ }}
+	shown := 0
+	h.About = About{Version: "0.1.0", Licenses: "licenses.txt", Updates: func() { shown++ }, Logs: t.TempDir()}
 	h.nav.Set(navSettings)
 	h.settle()
 	for range 5 {
 		h.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 2000)
 	}
 	h.settle()
-	if !h.tt.HasText("0.1.0") || !h.tt.HasText("第三方许可") {
+	if !h.tt.HasText("0.1.0") || !h.tt.HasText("第三方许可") || !h.tt.HasText("打开日志文件夹") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
-	if err := h.tt.Click("检查更新"); err != nil {
+	if shown != 1 {
+		t.Errorf("the updates shown %d times", shown)
+	}
+	if err := h.tt.Click("复制"); err != nil {
 		t.Fatal(err)
 	}
-	if checked != 1 {
-		t.Errorf("checked %d times", checked)
+	if got := h.diagnostics(); !strings.Contains(got, "- App: Fumi 0.1.0") || strings.Contains(got, "@") {
+		t.Errorf("diagnostics %q", got)
 	}
 	h.shot(t, "about")
 }

@@ -154,6 +154,8 @@ type App struct {
 	trayIcons     [2][]byte
 	trayDot       bool
 	setTrayIcon   func([]byte)
+	setTrayTip    func(string)
+	trayTip       string
 	badge         int
 	setBadgeCount func(int)
 	// showNotification shows a desktop notification; tests keep them.

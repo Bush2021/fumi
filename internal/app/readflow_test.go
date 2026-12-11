@@ -45,7 +45,7 @@ func TestListFilter(t *testing.T) {
 	h.choose("m" + itoa(h.box("Sent").ID))
 	h.settle()
 	h.filter(t, "未读")
-	if !h.tt.HasText("没有符合筛选的邮件") {
+	if !h.tt.HasText("没有符合筛选条件的邮件") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.shot(t, "filter-empty")

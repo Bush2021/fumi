@@ -27,12 +27,28 @@ func (a *App) settingsPage() {
 	kit.NarrowPage(func() {
 		back := a.back
 		kit.PageTitle(locales.SettingsTitle(), &kit.Back{Parent: a.navName(back), Label: locales.SettingsBack(), Go: func() { a.nav.Set(back) }})
+		if a.settings.Unread() {
+			ui.Text(locales.SettingsUnread()).Style(s.TextColor(s.Palette.Danger), s.Padding(0, 0, 12)).Selectable()
+		}
 		a.lookSettings()
 		a.mailSettings()
 		kit.Heading(locales.SettingsAccounts())
+		// Removing an account deletes its password and its mail kept here,
+		// which the user can't take back.
+		removing, asking := ui.NewSignal(""), ui.NewSignal(false)
+		ui.AlertDialog(asking, func() string {
+			acc, _ := a.account(removing.Get())
+			return locales.AccountRemoveTitle(acc.Label())
+		}, locales.AccountRemoveBody(),
+			ui.AlertButton{Label: locales.Cancel()},
+			ui.AlertButton{Label: locales.Remove(), Destructive: true, OnClick: func() { a.removeAccount(removing.Peek()) }})
+		ask := func(id string) {
+			removing.Set(id)
+			asking.Set(true)
+		}
 		kit.Panel(func() {
 			ui.For(func() []config.Account { return a.shownAccounts.Get().List }, func(acc config.Account) string { return acc.ID }, func(acc config.Account) {
-				a.accountRow(acc.ID)
+				a.accountRow(acc.ID, ask)
 			})
 			kit.SettingRow(locales.AccountAdd(), "", func() {
 				kit.Button(locales.SettingsAddAccountButton()).OnClick(a.form.start)
@@ -175,7 +191,7 @@ func (a *App) accountLine(id string) accountLine {
 		signIn: acc.Kind != config.KindIMAP && (failed || a.signing.Get() == id)}
 }
 
-func (a *App) accountRow(id string) {
+func (a *App) accountRow(id string, remove func(id string)) {
 	ui.DynamicOn(func() accountLine { return a.accountLine(id) }, func(line accountLine) {
 		if line.label == "" {
 			return
@@ -212,7 +228,7 @@ func (a *App) accountRow(id string) {
 					a.signIn(line.kind, id)
 				})
 			}
-			kit.Button(locales.Remove()).Key("remove").OnClick(func() { a.removeAccount(id) })
+			kit.Button(locales.Remove()).Key("remove").OnClick(func() { remove(id) })
 		}).Key(id)
 	})
 }

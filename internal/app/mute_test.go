@@ -76,7 +76,7 @@ func TestMute(t *testing.T) {
 	h.settle()
 	h.tt.Click("我, 林晓")
 	h.settle()
-	if !h.tt.HasText("已静音。这个会话的新邮件会直接归档，只发给你的除外。") {
+	if !h.tt.HasText("已静音。此会话的新邮件将直接归档，仅发送给本人的除外。") {
 		t.Fatalf("%q", h.tt.Texts())
 	}
 	h.shot(t, "muted")

@@ -55,7 +55,7 @@ func TestAnswerInvite(t *testing.T) {
 	}
 	h.loadOutbox()
 	h.settle()
-	if !h.tt.HasText("你已接受，回复还在发件箱里") {
+	if !h.tt.HasText("已接受，回复仍在发件箱中") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	items, _ := h.outbox.List()

@@ -214,7 +214,7 @@ func TestSendFails(t *testing.T) {
 		items, _ := h.outbox.List()
 		it = items[0]
 	}
-	if !h.tt.HasText("邮件没能发出") || !h.tt.HasText("connection reset 稍后会自动重试。") {
+	if !h.tt.HasText("邮件发送失败") || !h.tt.HasText("connection reset 稍后将自动重试。") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	h.shot(t, "send-failed")

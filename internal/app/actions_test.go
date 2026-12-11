@@ -118,7 +118,7 @@ func TestStarAndMoveFromTheMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.tt.HasText("GitHub") || !h.tt.HasText("已将会话移到“Fumi”") {
+	if h.tt.HasText("GitHub") || !h.tt.HasText("已将会话移至“Fumi”") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 }
@@ -158,7 +158,7 @@ func TestPalette(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyDelete)
 	h.settle()
-	if !h.tt.HasText("永久删除这个会话？") {
+	if !h.tt.HasText("永久删除此会话？") {
 		t.Fatalf("no question: %q", h.tt.Texts())
 	}
 	h.tt.Click("永久删除")

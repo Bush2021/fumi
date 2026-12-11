@@ -14,8 +14,10 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Bush2021/mygo-kit/desk"
+	"github.com/Bush2021/mygo-kit/diag"
+	kitset "github.com/Bush2021/mygo-kit/settings"
+	"github.com/Bush2021/mygo-kit/update"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater"
 
 	"github.com/Bush2021/fumi/internal/app"
 	"github.com/Bush2021/fumi/internal/cli"
@@ -62,7 +64,6 @@ func main() {
 		attachConsole()
 		os.Exit(cli.Run(flag.Args(), *profile, os.Stdout, os.Stderr))
 	}
-	mygo.Use(updater.Plugin)
 	if *profile != "" {
 		mygo.App.SetPath(mygo.PathUserData, *profile)
 		mygo.App.SetPath(mygo.PathCache, filepath.Join(*profile, "cache"))
@@ -75,6 +76,9 @@ func main() {
 	if dir, err := mygo.App.Path(mygo.PathLogs); err == nil {
 		startLog(dir)
 	}
+	if mygo.App.WasOpenedAtLogin() {
+		config.SettingsWait = kitset.Wait(true)
+	}
 	a, err := app.New(*profile != "")
 	if err != nil {
 		log.Print(err)
@@ -85,7 +89,8 @@ func main() {
 		mygo.App.Run()
 		os.Exit(1)
 	}
-	a.About = app.About{Version: mygo.App.Version(), CheckUpdates: updater.CheckForUpdates}
+	logs, _ := mygo.App.Path(mygo.PathLogs)
+	a.About = app.About{Version: mygo.App.Version(), Logs: logs, Portable: *profile != ""}
 	if dir, err := mygo.App.Path(mygo.PathResources); err == nil {
 		a.About.Licenses = filepath.Join(dir, "licenses.txt")
 	}
@@ -93,11 +98,12 @@ func main() {
 		log.Fatal(err)
 	}
 	win := desk.NewMain(a.OpenWindow, nil)
+	var updates *update.Updater
 	// A mailto link opens a composer alone, as the system starts Fumi
 	// with it or passes it to the Fumi running.
 	mygo.App.OnOpenURL(a.OpenMailTo)
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		if !slices.ContainsFunc(args, app.IsMailTo) {
+		if !slices.ContainsFunc(args, app.IsMailTo) && desk.WantsWindow(args) {
 			win.Show()
 		}
 	})
@@ -108,7 +114,22 @@ func main() {
 	mygo.App.OnQuit(a.Close)
 	mygo.App.WhenReady(func() {
 		a.Start()
-		if err := a.AddTray(trayIcon, trayUnread, win.Show); err != nil {
+		updates = update.Start(func(version string) {
+			title, body := updates.Message("Fumi", version)
+			desk.Tell(win.Window(), "update", title, body)
+		})
+		a.About.Updates = func() { update.Control(updates) }
+		updateItem := &mygo.MenuItem{Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+			if _, click := updates.TrayItem("Fumi", updates.Status()); click != nil {
+				click()
+			}
+		}}
+		updates.Watch(func(st update.Status) {
+			label, _ := updates.TrayItem("Fumi", st)
+			updateItem.SetLabel(label)
+			updateItem.SetVisible(label != "")
+		})
+		if err := a.AddTray(trayIcon, trayUnread, win.Toggle, win.Show, updateItem); err != nil {
 			log.Printf("tray: %v", err)
 		}
 		// At login it starts in the tray, to tell of new mail.
@@ -144,5 +165,7 @@ func startLog(dir string) {
 	if err != nil {
 		return
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	// Addresses and the profile folder name the user: a log shared in a
+	// bug report names nobody.
+	log.SetOutput(diag.Scrub(io.MultiWriter(os.Stderr, f)))
 }

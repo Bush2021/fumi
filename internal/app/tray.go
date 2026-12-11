@@ -14,7 +14,7 @@ import (
 // running, and telling of new mail, with its window closed. show shows the
 // window. icon and unread are PNG templates, black shapes the system
 // tints: unread is the icon while Primary has unread mail.
-func (a *App) AddTray(icon, unread []byte, show func()) error {
+func (a *App) AddTray(icon, unread []byte, toggle, show func(), update *mygo.MenuItem) error {
 	a.loginItem = &mygo.MenuItem{Label: locales.SettingsOpenAtLogin(), Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 			on := it.Checked
@@ -34,9 +34,10 @@ func (a *App) AddTray(icon, unread []byte, show func()) error {
 			a.loginItem,
 			mygo.Separator(),
 			open,
+			update,
 			quit,
 		}),
-	}, show)
+	}, toggle)
 	if err != nil {
 		return err
 	}
@@ -47,6 +48,7 @@ func (a *App) AddTray(icon, unread []byte, show func()) error {
 		quit.SetLabel(locales.TrayQuit())
 	})
 	a.trayIcons = [2][]byte{icon, unread}
+	a.setTrayTip = tray.SetToolTip
 	a.setBadgeCount = mygo.App.SetBadgeCount
 	a.setTrayIcon = func(png []byte) {
 		if err := tray.SetIcon(png, true); err != nil {
@@ -64,6 +66,10 @@ func (a *App) showUnread() {
 	if a.setBadgeCount != nil && n != a.badge {
 		a.badge = n
 		a.setBadgeCount(n)
+	}
+	if tip := trayTip(n); a.setTrayTip != nil && tip != a.trayTip {
+		a.trayTip = tip
+		a.setTrayTip(tip)
 	}
 	dot := n > 0
 	if a.setTrayIcon == nil || dot == a.trayDot {
@@ -103,4 +109,12 @@ func (a *App) setOpenAtLogin(on bool) {
 	if a.loginItem != nil {
 		a.loginItem.SetChecked(on)
 	}
+}
+
+// trayTip is the tray icon's tooltip, which says how much is unread.
+func trayTip(unread int) string {
+	if unread == 0 {
+		return "Fumi"
+	}
+	return locales.TrayUnread(unread)
 }

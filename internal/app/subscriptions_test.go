@@ -252,7 +252,7 @@ func TestCalendarSubscribeErrors(t *testing.T) {
 	h.settle()
 	for address, want := range map[string]string{
 		"http://calendar.example.com/a.ics":  "日历地址要填完整，以 https:// 或 webcal:// 开头。",
-		srv.URL + "/feeds/calendars/old.ics": "这个地址上没有日历。",
+		srv.URL + "/feeds/calendars/old.ics": "此地址上没有日历。",
 	} {
 		h.subForm.address.Set(address)
 		h.settle()
@@ -277,13 +277,13 @@ func TestCalendarSubscriptionStatus(t *testing.T) {
 	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusNotFound}})
 	h.settle()
 	// What was read stays, and the error says why no more comes.
-	if !h.tt.HasText("这个地址上没有日历。") || !h.tt.HasText("Essay 3 [WRIT110]") {
+	if !h.tt.HasText("此地址上没有日历。") || !h.tt.HasText("Essay 3 [WRIT110]") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	h.shot(t, "calendar-subscription-error")
 	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Ready, Err: &webcal.StatusError{Code: http.StatusServiceUnavailable}})
 	h.settle()
-	if !h.tt.HasText("日历没能同步：HTTP 503") {
+	if !h.tt.HasText("无法同步日历：HTTP 503") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	h.feeds[sub.ID].status.Set(backend.Status{State: backend.Offline})

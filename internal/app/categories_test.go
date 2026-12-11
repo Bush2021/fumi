@@ -60,7 +60,7 @@ func TestCategories(t *testing.T) {
 		t.Errorf("the badge counts %d, not the unread of 重要", n)
 	}
 	h.shot(t, "tabs")
-	for _, c := range []struct{ tab, shows string }{{"通知 1", "GitHub"}, {"订阅", "Golang Weekly"}, {"其他", "这里没有邮件"}} {
+	for _, c := range []struct{ tab, shows string }{{"通知 1", "GitHub"}, {"订阅", "Golang Weekly"}, {"其他", "暂无邮件"}} {
 		if err := h.tt.Click(c.tab); err != nil {
 			t.Fatal(err)
 		}

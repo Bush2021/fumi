@@ -1382,7 +1382,6 @@
   "viewOpenApart": "Open in new window",
   "settingsAbout": "About",
   "aboutVersion": "Version",
-  "aboutCheckUpdates": "Check for updates",
   "aboutLicenses": "Third-party licenses",
   "aboutShow": "Show",
   "settingsDefaultMail": "Default email app",
@@ -1390,5 +1389,30 @@
   "settingsDefaultMailIs": "Fumi is the default",
   "settingsDefaultMailNoteWindows": "Opens Windows Settings, where you choose Fumi.",
   "settingsDefaultMailFailed": "Couldn't make Fumi the default: {err}",
-  "settingsDefaultMailDescription": "Email client"
+  "settingsDefaultMailDescription": "Email client",
+  "accountRemoveTitle": "Remove {name}?",
+  "accountRemoveBody": "Fumi deletes the account's password and the mail it keeps of it. The mail on the server stays.",
+  "trayUnread": "{count, plural, one {Fumi: # unread} other {Fumi: # unread}}",
+  "aboutDiagnostics": "Diagnostic information",
+  "aboutCopy": "Copy",
+  "aboutDiagnosticsCopied": "Diagnostic information copied.",
+  "aboutOpenLogs": "Open log folder",
+  "settingsUnread": "Couldn't read the settings file. This run uses the default settings and keeps no changes. Close the program that is using the file, then start Fumi again.",
+  "trayStays": "Closing the window keeps Fumi running in the tray, to tell of new mail.",
+  "@accountRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "work@example.com"
+      }
+    }
+  },
+  "@trayUnread": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  }
 }

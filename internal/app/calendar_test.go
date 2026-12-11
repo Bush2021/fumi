@@ -173,7 +173,7 @@ func TestCalendarNoServer(t *testing.T) {
 	h.calendars["a"].cals.Set(nil)
 	h.calendars["a"].status.Set(backend.Status{State: backend.Failed, Err: caldav.ErrNoServer})
 	h.settle()
-	if !h.tt.HasText("没有找到这个账户的日历服务器。") || h.tt.HasText("设计评审") {
+	if !h.tt.HasText("未找到此账户的日历服务器。") || h.tt.HasText("设计评审") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 	h.shot(t, "calendar-no-server")

@@ -1,9 +1,7 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
+	kitset "github.com/Bush2021/mygo-kit/settings"
 	"path/filepath"
 	"time"
 )
@@ -11,9 +9,12 @@ import (
 // Settings are the user's choices that are not of an account, in
 // settings.json.
 type Settings struct {
-	path string
+	store *kitset.Store[Settings]
 	// Theme is "system", "light" or "dark".
 	Theme string
+	// TrayTold says the user was told that closing the window leaves Fumi
+	// in the tray.
+	TrayTold bool `json:",omitempty"`
 	// ListWidth is the width of the list of threads beside the reader.
 	ListWidth float32
 	// AskRemote asks before a message loads its remote images, which tells
@@ -137,17 +138,28 @@ type Answer struct {
 	Sequence int
 }
 
+// SettingsWait is how long LoadSettings waits for a file another program
+// holds: longer at login (settings.Wait).
+var SettingsWait = kitset.Wait(false)
+
 // LoadSettings reads the settings in dir, the defaults when there are none.
+// When the file could not be read, they are the defaults, Unread says so,
+// and the error is kitset.ErrUnread.
 func LoadSettings(dir string) (*Settings, error) {
-	s := &Settings{path: filepath.Join(dir, "settings.json"), Theme: "system", ListWidth: 380}
-	b, err := ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return s, err
-	}
-	return s, json.Unmarshal(b, s)
+	st, s, err := kitset.Open(filepath.Join(dir, "settings.json"), Settings{Theme: "system", ListWidth: 380}, SettingsWait)
+	s.store = st
+	return &s, err
 }
 
-func (s *Settings) Save() error { return writeJSON(s.path, s) }
+// Unread tells that the file could not be read: changes are not kept
+// until Fumi starts again, so that the defaults never replace the user's
+// settings.
+func (s *Settings) Unread() bool { return s.store != nil && s.store.Unread() }
+
+// Save keeps what differs from the defaults. It does nothing while Unread.
+func (s *Settings) Save() error {
+	if s.store == nil || s.store.Unread() {
+		return nil
+	}
+	return s.store.Save(*s)
+}

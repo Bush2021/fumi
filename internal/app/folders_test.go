@@ -36,7 +36,7 @@ func TestFolders(t *testing.T) {
 	h.folder.name.Set("Fumi")
 	h.tt.Click("新建")
 	h.settle()
-	if h.folder.err.Peek() != "这里已经有“Fumi”了。" {
+	if h.folder.err.Peek() != "此处已有“Fumi”。" {
 		t.Fatalf("%q", h.folder.err.Peek())
 	}
 	h.folder.name.Set("Design")
@@ -98,7 +98,7 @@ func TestDragToFolder(t *testing.T) {
 	if len(moves) != 1 || moves[0].Dest != h.box("Projects").ID {
 		t.Fatalf("moves %+v, %q", moves, h.tt.Texts())
 	}
-	if h.tt.HasText("GitHub") || !h.tt.HasText("已将会话移到“Projects”") {
+	if h.tt.HasText("GitHub") || !h.tt.HasText("已将会话移至“Projects”") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 }
