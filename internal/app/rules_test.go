@@ -76,7 +76,16 @@ func TestRule(t *testing.T) {
 	h.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 600)
 	h.tt.Advance(time.Second)
 	h.settle()
-	if err := h.tt.Click("编辑…"); err != nil {
+	// Below the rules, the page goes on: scroll back up until the row shows.
+	var err error
+	for range 20 {
+		if err = h.tt.Click("编辑…"); err == nil {
+			break
+		}
+		h.tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -100)
+		h.tt.Frame()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	h.settle()

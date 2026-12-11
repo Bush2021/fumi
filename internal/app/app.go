@@ -42,8 +42,13 @@ type App struct {
 	settings  *config.Settings
 	templates *config.Templates
 	cacheDir  string
-	secrets   config.Secrets
-	http      *http.Client
+	// defaultCache is the cache's folder unless the user chose another.
+	defaultCache string
+	dataDir      string
+	trimKick     chan trimPolicy
+	usage        *ui.Signal[cacheUse]
+	secrets      config.Secrets
+	http         *http.Client
 
 	// shownSettings and shownAccounts follow settings and accounts for the
 	// views: saveSettings and saveAccounts tell them of a change.
@@ -203,6 +208,12 @@ func New(profile bool) (*App, error) {
 	if err != nil {
 		log.Printf("settings: %v", err)
 	}
+	defaultCache := cache
+	var moveErr error
+	var moveTo string
+	if !profile {
+		cache, moveTo, moveErr = placeCache(settings, defaultCache)
+	}
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		return nil, err
 	}
@@ -216,6 +227,11 @@ func New(profile bool) (*App, error) {
 	}
 	desk.ShowTheme(settings.Theme)
 	a := newApp(st, outbox, accounts, settings, cache)
+	a.defaultCache = defaultCache
+	a.dataDir = data
+	if moveErr != nil {
+		a.fail(func() string { return locales.CacheMoveFailed(moveTo, errorText(moveErr)) })
+	}
 	a.draftsDir = filepath.Join(data, "drafts")
 	if a.templates, err = config.LoadTemplates(data); err != nil {
 		log.Printf("templates: %v", err)
@@ -230,7 +246,7 @@ func New(profile bool) (*App, error) {
 
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
-		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
+		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), trimKick: make(chan trimPolicy, 1), usage: ui.NewSignal(cacheUse{}), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
 		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{}, filters: map[string]store.ListFilter{},
@@ -339,6 +355,7 @@ func (a *App) Start() {
 	a.scheduleWake()
 	a.loadOutbox()
 	go a.runSender(context.Background())
+	go a.runTrimmer(trimPolicy{a.settings.KeepDays, a.settings.CacheLimit})
 	a.pushDrafts()
 }
 

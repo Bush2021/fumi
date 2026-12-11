@@ -67,6 +67,15 @@ type Settings struct {
 	HiddenCalendars []string `json:",omitempty"`
 	// Subscriptions are the calendars read from an address, of no account.
 	Subscriptions []Subscription `json:",omitempty"`
+	// CacheDir is the folder the user chose for the cache of mail, "" for
+	// the default; CacheFrom is the one to move the cache from as Fumi next
+	// starts.
+	CacheDir  string `json:",omitempty"`
+	CacheFrom string `json:",omitempty"`
+	// KeepDays is how many days of mail keep their bodies in the cache, 0
+	// all; CacheLimit is the bytes the cache may take, 0 any.
+	KeepDays   int   `json:",omitempty"`
+	CacheLimit int64 `json:",omitempty"`
 }
 
 // Subscription is a calendar read from an address. The address holds a

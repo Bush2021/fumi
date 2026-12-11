@@ -513,6 +513,258 @@ func (msgs Messages) CopyGone() string {
 	return Catalog.Format(msgs.locale, "copyGone", nil)
 }
 
+// CacheTitle says "Mail cache"
+// in the language the app shows.
+func CacheTitle() string {
+	return i18n.Say(func(l string) string { return In(l).CacheTitle() })
+}
+
+// CacheTitle says "Mail cache"
+// in the language of msgs.
+func (msgs Messages) CacheTitle() string {
+	return Catalog.Format(msgs.locale, "cacheTitle", nil)
+}
+
+// CacheLocation says "Location"
+// in the language the app shows.
+func CacheLocation() string {
+	return i18n.Say(func(l string) string { return In(l).CacheLocation() })
+}
+
+// CacheLocation says "Location"
+// in the language of msgs.
+func (msgs Messages) CacheLocation() string {
+	return Catalog.Format(msgs.locale, "cacheLocation", nil)
+}
+
+// CacheOpen says "Open"
+// in the language the app shows.
+func CacheOpen() string {
+	return i18n.Say(func(l string) string { return In(l).CacheOpen() })
+}
+
+// CacheOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) CacheOpen() string {
+	return Catalog.Format(msgs.locale, "cacheOpen", nil)
+}
+
+// CacheChange says "Change…"
+// in the language the app shows.
+func CacheChange() string {
+	return i18n.Say(func(l string) string { return In(l).CacheChange() })
+}
+
+// CacheChange says "Change…"
+// in the language of msgs.
+func (msgs Messages) CacheChange() string {
+	return Catalog.Format(msgs.locale, "cacheChange", nil)
+}
+
+// CacheDefault says "Restore default"
+// in the language the app shows.
+func CacheDefault() string {
+	return i18n.Say(func(l string) string { return In(l).CacheDefault() })
+}
+
+// CacheDefault says "Restore default"
+// in the language of msgs.
+func (msgs Messages) CacheDefault() string {
+	return Catalog.Format(msgs.locale, "cacheDefault", nil)
+}
+
+// CacheChooseTitle says "Choose a folder for the mail cache"
+// in the language the app shows.
+func CacheChooseTitle() string {
+	return i18n.Say(func(l string) string { return In(l).CacheChooseTitle() })
+}
+
+// CacheChooseTitle says "Choose a folder for the mail cache"
+// in the language of msgs.
+func (msgs Messages) CacheChooseTitle() string {
+	return Catalog.Format(msgs.locale, "cacheChooseTitle", nil)
+}
+
+// CacheMoving says "Moves to {path} when Fumi restarts."
+// in the language the app shows.
+func CacheMoving(path string) string {
+	return i18n.Say(func(l string) string { return In(l).CacheMoving(path) })
+}
+
+// CacheMoving says "Moves to {path} when Fumi restarts."
+// in the language of msgs.
+func (msgs Messages) CacheMoving(path string) string {
+	return Catalog.Format(msgs.locale, "cacheMoving", map[string]any{"path": path})
+}
+
+// CacheRestart says "Restart now"
+// in the language the app shows.
+func CacheRestart() string {
+	return i18n.Say(func(l string) string { return In(l).CacheRestart() })
+}
+
+// CacheRestart says "Restart now"
+// in the language of msgs.
+func (msgs Messages) CacheRestart() string {
+	return Catalog.Format(msgs.locale, "cacheRestart", nil)
+}
+
+// CacheMoveFailed says "Couldn't move the mail cache to {path}: {err}"
+// in the language the app shows.
+func CacheMoveFailed(path string, err string) string {
+	return i18n.Say(func(l string) string { return In(l).CacheMoveFailed(path, err) })
+}
+
+// CacheMoveFailed says "Couldn't move the mail cache to {path}: {err}"
+// in the language of msgs.
+func (msgs Messages) CacheMoveFailed(path string, err string) string {
+	return Catalog.Format(msgs.locale, "cacheMoveFailed", map[string]any{"path": path, "err": err})
+}
+
+// CacheTargetOwn says "This folder holds Fumi's settings or mail cache. Choose another folder."
+// in the language the app shows.
+func CacheTargetOwn() string {
+	return i18n.Say(func(l string) string { return In(l).CacheTargetOwn() })
+}
+
+// CacheTargetOwn says "This folder holds Fumi's settings or mail cache. Choose another folder."
+// in the language of msgs.
+func (msgs Messages) CacheTargetOwn() string {
+	return Catalog.Format(msgs.locale, "cacheTargetOwn", nil)
+}
+
+// CacheTargetTaken says "{path} already has a mail cache. Choose another folder."
+// in the language the app shows.
+func CacheTargetTaken(path string) string {
+	return i18n.Say(func(l string) string { return In(l).CacheTargetTaken(path) })
+}
+
+// CacheTargetTaken says "{path} already has a mail cache. Choose another folder."
+// in the language of msgs.
+func (msgs Messages) CacheTargetTaken(path string) string {
+	return Catalog.Format(msgs.locale, "cacheTargetTaken", map[string]any{"path": path})
+}
+
+// CacheUsage says "Space used"
+// in the language the app shows.
+func CacheUsage() string {
+	return i18n.Say(func(l string) string { return In(l).CacheUsage() })
+}
+
+// CacheUsage says "Space used"
+// in the language of msgs.
+func (msgs Messages) CacheUsage() string {
+	return Catalog.Format(msgs.locale, "cacheUsage", nil)
+}
+
+// CacheOldest says "Earliest mail: {date}"
+// in the language the app shows.
+func CacheOldest(date string) string {
+	return i18n.Say(func(l string) string { return In(l).CacheOldest(date) })
+}
+
+// CacheOldest says "Earliest mail: {date}"
+// in the language of msgs.
+func (msgs Messages) CacheOldest(date string) string {
+	return Catalog.Format(msgs.locale, "cacheOldest", map[string]any{"date": date})
+}
+
+// CacheKeep says "Keep message bodies"
+// in the language the app shows.
+func CacheKeep() string {
+	return i18n.Say(func(l string) string { return In(l).CacheKeep() })
+}
+
+// CacheKeep says "Keep message bodies"
+// in the language of msgs.
+func (msgs Messages) CacheKeep() string {
+	return Catalog.Format(msgs.locale, "cacheKeep", nil)
+}
+
+// CacheKeepNote says "Bodies, images and attachments of older mail are removed from this computer and downloaded again when opened."
+// in the language the app shows.
+func CacheKeepNote() string {
+	return i18n.Say(func(l string) string { return In(l).CacheKeepNote() })
+}
+
+// CacheKeepNote says "Bodies, images and attachments of older mail are removed from this computer and downloaded again when opened."
+// in the language of msgs.
+func (msgs Messages) CacheKeepNote() string {
+	return Catalog.Format(msgs.locale, "cacheKeepNote", nil)
+}
+
+// CacheKeepAll says "All"
+// in the language the app shows.
+func CacheKeepAll() string {
+	return i18n.Say(func(l string) string { return In(l).CacheKeepAll() })
+}
+
+// CacheKeepAll says "All"
+// in the language of msgs.
+func (msgs Messages) CacheKeepAll() string {
+	return Catalog.Format(msgs.locale, "cacheKeepAll", nil)
+}
+
+// CacheKeepYear says "1 year"
+// in the language the app shows.
+func CacheKeepYear() string {
+	return i18n.Say(func(l string) string { return In(l).CacheKeepYear() })
+}
+
+// CacheKeepYear says "1 year"
+// in the language of msgs.
+func (msgs Messages) CacheKeepYear() string {
+	return Catalog.Format(msgs.locale, "cacheKeepYear", nil)
+}
+
+// CacheKeepMonths says "{count, plural, one {# month} other {# months}}"
+// in the language the app shows.
+func CacheKeepMonths(count int) string {
+	return i18n.Say(func(l string) string { return In(l).CacheKeepMonths(count) })
+}
+
+// CacheKeepMonths says "{count, plural, one {# month} other {# months}}"
+// in the language of msgs.
+func (msgs Messages) CacheKeepMonths(count int) string {
+	return Catalog.Format(msgs.locale, "cacheKeepMonths", map[string]any{"count": count})
+}
+
+// CacheLimit says "Space limit"
+// in the language the app shows.
+func CacheLimit() string {
+	return i18n.Say(func(l string) string { return In(l).CacheLimit() })
+}
+
+// CacheLimit says "Space limit"
+// in the language of msgs.
+func (msgs Messages) CacheLimit() string {
+	return Catalog.Format(msgs.locale, "cacheLimit", nil)
+}
+
+// CacheLimitNote says "Over the limit, the bodies, images and attachments of the earliest mail go first. Mail of the last 30 days stays."
+// in the language the app shows.
+func CacheLimitNote() string {
+	return i18n.Say(func(l string) string { return In(l).CacheLimitNote() })
+}
+
+// CacheLimitNote says "Over the limit, the bodies, images and attachments of the earliest mail go first. Mail of the last 30 days stays."
+// in the language of msgs.
+func (msgs Messages) CacheLimitNote() string {
+	return Catalog.Format(msgs.locale, "cacheLimitNote", nil)
+}
+
+// CacheLimitNone says "No limit"
+// in the language the app shows.
+func CacheLimitNone() string {
+	return i18n.Say(func(l string) string { return In(l).CacheLimitNone() })
+}
+
+// CacheLimitNone says "No limit"
+// in the language of msgs.
+func (msgs Messages) CacheLimitNone() string {
+	return Catalog.Format(msgs.locale, "cacheLimitNone", nil)
+}
+
 // Reply says "Reply"
 // in the language the app shows.
 func Reply() string {
