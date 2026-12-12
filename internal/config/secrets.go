@@ -174,7 +174,9 @@ func ForgetSecrets(dir string, s Secrets) error {
 	if err != nil {
 		return err
 	}
-	settings, err := LoadSettings(dir)
+	// LoadSettings sets a damaged file aside, and the cache folders it
+	// names would stay behind.
+	settings, err := ReadSettings(dir)
 	if err != nil {
 		return err
 	}

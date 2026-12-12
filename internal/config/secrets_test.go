@@ -176,4 +176,14 @@ func TestForgetSecrets(t *testing.T) {
 	if len(system) != 1 || system["other"] == nil {
 		t.Errorf("left %q", system)
 	}
+
+	// Damaged settings stay as they are, for the uninstaller to keep.
+	path := filepath.Join(dir, "settings.json")
+	os.WriteFile(path, []byte("{"), 0o600)
+	if err := ForgetSecrets(dir, system); err == nil {
+		t.Error("damaged settings read")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{" {
+		t.Errorf("settings now %q", b)
+	}
 }
