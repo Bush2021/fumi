@@ -81,6 +81,7 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 	}
 	args = append(args, anys(threads)...)
 	ids := map[int64]map[string]bool{}
+	latest := map[int64]time.Time{}
 	err := s.r.query(`SELECT m.thread, m.mailbox, m.message_id, m.date, m.subject, m.from_name, m.from_addr, m.flags,
 		m.attachments, m.snippet, x.role, m.id, m.recipients, m.structure
 		FROM messages m JOIN mailboxes x ON x.id = m.mailbox
@@ -158,8 +159,16 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 			r.Snippet = sn
 		}
 		r.Latest = st.ColumnInt64(11)
+		latest[t] = time.Unix(st.ColumnInt64(3), 0)
 		rows[t] = r
 	})
+	// A thread of only mail sent, as a search finds, dates from it.
+	for t, r := range rows {
+		if r.Date.IsZero() {
+			r.Date = latest[t]
+			rows[t] = r
+		}
+	}
 	return rows, err
 }
 

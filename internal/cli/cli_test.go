@@ -660,4 +660,70 @@ func TestDirs(t *testing.T) {
 	if data, cache, _ := Dirs(filepath.Join("D:", "portable", "data")); data != filepath.Join("D:", "portable", "data") || cache != filepath.Join(data, "cache") {
 		t.Errorf("profile: %s, %s", data, cache)
 	}
+
+	// The cache where the user moved it, or before Fumi starts to move
+	// it, where it still is.
+	moved, pending := filepath.Join(home, "moved"), filepath.Join(home, "pending")
+	for _, c := range []struct{ settings, want string }{
+		{`{"CacheDir": "` + filepath.ToSlash(moved) + `"}`, moved},
+		{`{"CacheDir": "` + filepath.ToSlash(moved) + `", "CacheFrom": "` + filepath.ToSlash(pending) + `"}`, pending},
+		{`{`, wantCache},
+	} {
+		os.MkdirAll(wantData, 0o700)
+		os.WriteFile(filepath.Join(wantData, "settings.json"), []byte(c.settings), 0o600)
+		if _, cache, err := Dirs(""); err != nil || filepath.Clean(cache) != filepath.Clean(c.want) {
+			t.Errorf("%s: %s, %v", c.settings, cache, err)
+		}
+	}
+}
+
+// A damaged settings file is an error of the commands that read it, which
+// leave it as it is: Fumi keeps it aside itself.
+func TestDamagedSettings(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.dir, "settings.json")
+	if err := os.WriteFile(path, []byte("{\"Theme\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := f.run(t, "events", "-since", "2026-11-02"); code != exitFailed || !strings.Contains(errs, "settings") {
+		t.Errorf("events: %d %q", code, errs)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "{\"Theme\": " {
+		t.Errorf("settings.json: %q, %v", b, err)
+	}
+	if exists := func() bool { _, err := os.Stat(path + ".bad"); return err == nil }(); exists {
+		t.Error("kept aside as .bad")
+	}
+}
+
+// A thread of only mail sent dates from it, as in:sent finds it.
+func TestSearchSent(t *testing.T) {
+	f := newFixture(t)
+	st, err := store.Open(filepath.Join(f.cache, "mail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, _ := st.Mailboxes(f.imap.ID)
+	var sent int64
+	for _, b := range boxes {
+		if b.Role == store.RoleSent {
+			sent = b.ID
+		}
+	}
+	err = st.AddMessages([]store.Message{{Account: f.imap.ID, Mailbox: sent, UID: 2, MessageID: "ask@vale", Date: day0.Add(5 * time.Hour),
+		Subject: "Quick question", From: store.Address{Addr: "robin@vale.example"}}})
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, msg := runJSON[threadsOut](t, f, "search", "in:sent")
+	var got string
+	for _, th := range out.Threads {
+		if th.Subject == "Quick question" {
+			got = th.Date
+		}
+	}
+	if msg != "" || !strings.HasPrefix(got, "2026-11-02") {
+		t.Errorf("dated %q: %+v %s", got, out, msg)
+	}
 }

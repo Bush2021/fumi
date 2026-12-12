@@ -1,9 +1,14 @@
 package config
 
 import (
-	kitset "github.com/Bush2021/mygo-kit/settings"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
+
+	kitset "github.com/Bush2021/mygo-kit/settings"
 )
 
 // Settings are the user's choices that are not of an account, in
@@ -155,9 +160,34 @@ var SettingsWait = kitset.Wait(false)
 // When the file could not be read, they are the defaults, Unread says so,
 // and the error is kitset.ErrUnread.
 func LoadSettings(dir string) (*Settings, error) {
-	st, s, err := kitset.Open(filepath.Join(dir, "settings.json"), Settings{Theme: "system", ListWidth: 380}, SettingsWait)
+	st, s, err := kitset.Open(filepath.Join(dir, "settings.json"), defaultSettings, SettingsWait)
 	s.store = st
 	return &s, err
+}
+
+// defaultSettings are the settings of a user who changed none.
+var defaultSettings = Settings{Theme: "system", ListWidth: 380}
+
+// ReadSettings reads the settings in dir as LoadSettings does, for a
+// command that only reads them beside Fumi: it changes no file, and a
+// damaged one is an error. The settings it returns save nothing.
+func ReadSettings(dir string) (*Settings, error) {
+	s := defaultSettings
+	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return &s, nil
+	case err != nil:
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		// As LoadSettings, a value of the wrong type leaves only its field
+		// at the default.
+		if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+			return nil, err
+		}
+	}
+	return &s, nil
 }
 
 // Unread tells that the file could not be read: changes are not kept

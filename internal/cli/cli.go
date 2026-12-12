@@ -154,8 +154,9 @@ func (e *env) note(format string, a ...any) {
 }
 
 // Dirs returns where Fumi keeps the files of a profile folder, or with
-// none, the user's: those MyGo names for an app named Fumi. Unlike MyGo's,
-// it makes none of them.
+// none, the user's: those MyGo names for an app named Fumi, and the cache
+// where the user moved it, or where it stays until Fumi next starts to
+// move it. Unlike MyGo's, it makes none of them.
 func Dirs(profile string) (data, cache string, err error) {
 	if profile != "" {
 		return profile, filepath.Join(profile, "cache"), nil
@@ -166,7 +167,16 @@ func Dirs(profile string) (data, cache string, err error) {
 	if cache, err = os.UserCacheDir(); err != nil {
 		return "", "", err
 	}
-	return filepath.Join(data, "Fumi"), filepath.Join(cache, "Fumi"), nil
+	data, cache = filepath.Join(data, "Fumi"), filepath.Join(cache, "Fumi")
+	if s, err := config.ReadSettings(data); err == nil {
+		switch {
+		case s.CacheFrom != "":
+			cache = s.CacheFrom
+		case s.CacheDir != "":
+			cache = s.CacheDir
+		}
+	}
+	return data, cache, nil
 }
 
 // profile is the folders of a Fumi profile.
@@ -215,7 +225,7 @@ func (p profile) calendars(id string) ([]caldav.Calendar, error) {
 // settings returns Fumi's settings, which name the calendars subscribed
 // to and those the 日历 page leaves out.
 func (p profile) settings() (*config.Settings, error) {
-	s, err := config.LoadSettings(p.data)
+	s, err := config.ReadSettings(p.data)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read Fumi's settings in %s: %w", p.data, err)
 	}
