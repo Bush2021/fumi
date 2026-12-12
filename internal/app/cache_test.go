@@ -229,8 +229,11 @@ func TestCacheSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
+	// On macOS the choices are a menu.
 	if err := h.tt.Click("3 个月"); err != nil {
-		t.Fatalf("%v: %q", err, h.tt.Texts())
+		if err := h.tt.ChooseMenuItem("3 个月"); err != nil {
+			t.Fatalf("%v: %q", err, h.tt.Texts())
+		}
 	}
 	h.settle()
 	if h.settings.KeepDays != 91 {
