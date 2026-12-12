@@ -7661,32 +7661,32 @@ func (msgs Messages) ViewCodeCopied() string {
 	return Catalog.Format(msgs.locale, "viewCodeCopied", nil)
 }
 
-// ViewFile says "Attachment: {name}"
+// ViewMoreFiles says "{more} more files: open or save"
 // in the language the app shows.
 //
-// Accessible label of the attachment chip of a row.
-func ViewFile(name string) string {
-	return i18n.Say(func(l string) string { return In(l).ViewFile(name) })
+// Accessible label of the chip that lists a row's other attachments.
+func ViewMoreFiles(more int) string {
+	return i18n.Say(func(l string) string { return In(l).ViewMoreFiles(more) })
 }
 
-// ViewFile says "Attachment: {name}"
+// ViewMoreFiles says "{more} more files: open or save"
 // in the language of msgs.
 //
-// Accessible label of the attachment chip of a row.
-func (msgs Messages) ViewFile(name string) string {
-	return Catalog.Format(msgs.locale, "viewFile", map[string]any{"name": name})
+// Accessible label of the chip that lists a row's other attachments.
+func (msgs Messages) ViewMoreFiles(more int) string {
+	return Catalog.Format(msgs.locale, "viewMoreFiles", map[string]any{"more": more})
 }
 
-// ViewFilesMore says "Attachments: {name} and {more} more"
+// ViewFileGone says "The message with {name} is no longer here."
 // in the language the app shows.
-func ViewFilesMore(name string, more int) string {
-	return i18n.Say(func(l string) string { return In(l).ViewFilesMore(name, more) })
+func ViewFileGone(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ViewFileGone(name) })
 }
 
-// ViewFilesMore says "Attachments: {name} and {more} more"
+// ViewFileGone says "The message with {name} is no longer here."
 // in the language of msgs.
-func (msgs Messages) ViewFilesMore(name string, more int) string {
-	return Catalog.Format(msgs.locale, "viewFilesMore", map[string]any{"name": name, "more": more})
+func (msgs Messages) ViewFileGone(name string) string {
+	return Catalog.Format(msgs.locale, "viewFileGone", map[string]any{"name": name})
 }
 
 // SettingsShortName says "Short name"

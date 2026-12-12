@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
 )
@@ -906,7 +908,7 @@ type filesChip struct {
 
 // rowChips shows below a row's text the sign-in code its latest message
 // gives, which a click copies, and the files the thread carries, as
-// Gmail's chips.
+// Gmail's chips: a click opens the first, and the count lists them all.
 func (a *App) rowChips(r *ui.Signal[store.ThreadRow]) {
 	code := ui.NewMemo(func() string { row := r.Get(); return signInCode(row.Subject, row.Snippet) })
 	files := ui.NewMemo(func() filesChip {
@@ -914,14 +916,14 @@ func (a *App) rowChips(r *ui.Signal[store.ThreadRow]) {
 		if len(row.Files) == 0 {
 			return filesChip{}
 		}
-		return filesChip{row.Files[0], len(row.Files) - 1}
+		return filesChip{row.Files[0].Name, len(row.Files) - 1}
 	})
+	chip := s.Of(chipLook, s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	ui.Show(func() bool { return code.Get() != "" || files.Get().first != "" }, func() {
 		ui.Row().Key("chips").Style(s.Gap(6), s.Align(s.Center), s.Margin(4, 0, 0, 0), s.MinWidth(0)).Children(func() {
 			ui.Show(func() bool { return code.Get() != "" }, func() {
 				label := func() string { return locales.ViewCopyCode(code.Get()) }
-				kit.Button("").Key("code").Label(label).Tooltip(label).Style(chipLook, s.NoShrink(true),
-					s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+				kit.Button("").Key("code").Label(label).Tooltip(label).Style(chip, s.NoShrink(true)).Children(func() {
 					ui.Icon(iconKey).Style(chipIcon)
 					ui.Text(code).Style(s.FontWeight(600))
 				}).OnClick(func() {
@@ -930,21 +932,57 @@ func (a *App) rowChips(r *ui.Signal[store.ThreadRow]) {
 				})
 			})
 			ui.Show(func() bool { return files.Get().first != "" }, func() {
-				ui.Row().Style(chipLook).Label(func() string {
-					if f := files.Get(); f.more > 0 {
-						return locales.ViewFilesMore(f.first, f.more)
-					}
-					return locales.ViewFile(files.Get().first)
-				}).Children(func() {
-					ui.Icon(iconPaperclip).Style(chipIcon)
+				label := func() string { return locales.ReaderOpenAttachment(files.Get().first) }
+				first := func() store.File { return r.Peek().Files[0] }
+				getting := func() bool {
+					fs := r.Get().Files
+					return len(fs) > 0 && a.reader.getting.Has(fileKey(fs[0]))
+				}
+				kit.Button("").Key("file").Label(label).Tooltip(label).Disabled(getting).Style(chip).Children(func() {
+					ui.Show(getting, func() { ui.Spinner().Style(chipIcon) }, func() { ui.Icon(iconPaperclip).Style(chipIcon) })
 					ui.Text(func() string { return files.Get().first }).Style(s.SingleLine(true), s.MinWidth(0), s.MaxWidth(200))
-					ui.Show(func() bool { return files.Get().more > 0 }, func() {
-						ui.Text(func() string { return "+" + strconv.Itoa(files.Get().more) }).Style(s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				}).OnClick(func() { a.rowFile(first(), false) }).
+					ContextMenu(func(m *ui.Menu) { a.fileMenu(m, first()) })
+				ui.Show(func() bool { return files.Get().more > 0 }, func() {
+					more := func() string { return locales.ViewMoreFiles(files.Get().more) }
+					kit.Button("").Key("files").Label(more).Tooltip(more).Style(chip, s.NoShrink(true)).Children(func() {
+						ui.Text(func() string { return "+" + strconv.Itoa(files.Get().more) }).Style(s.TextColor(s.Palette.TextMuted))
+					}).Menu(func(m *ui.Menu) {
+						for _, f := range r.Peek().Files {
+							m.Submenu(f.Name, func(m *ui.Menu) { a.fileMenu(m, f) })
+						}
 					})
 				})
 			})
 		})
 	})
+}
+
+// fileMenu is what can be done with a file a row shows.
+func (a *App) fileMenu(m *ui.Menu, f store.File) {
+	m.Item(locales.ReaderOpen()).OnClick(func() { a.rowFile(f, false) })
+	m.Item(locales.ReaderSaveAs()).OnClick(func() { a.rowFile(f, true) })
+}
+
+// fileKey names a file as the reader's attachments do, so that a file
+// being fetched shows so in both.
+func fileKey(f store.File) string { return fmt.Sprintf("%d/%v", f.Message, f.Path) }
+
+// rowFile opens a file a row shows, or saves it, from the message it came
+// with.
+func (a *App) rowFile(f store.File, save bool) {
+	m, ok, err := a.store.Message(f.Message)
+	i := slices.IndexFunc(m.Structure.Attachments, func(p mailmime.Part) bool { return slices.Equal(p.Path, f.Path) })
+	if err != nil || !ok || i < 0 {
+		a.fail(func() string { return locales.ViewFileGone(f.Name) })
+		return
+	}
+	p := m.Structure.Attachments[i]
+	if save {
+		a.saveAttachment(m, p, fileKey(f), f.Name)
+	} else {
+		a.openAttachment(m, p, fileKey(f), f.Name)
+	}
 }
 
 // accountChoice is an account looked up, if it is there.

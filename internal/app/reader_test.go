@@ -61,6 +61,35 @@ func TestSaveAttachment(t *testing.T) {
 	}
 }
 
+// A file a row of the list shows is saved from there, the conversation
+// left closed.
+func TestSaveFileFromRow(t *testing.T) {
+	h := newHarness(t, false)
+	f := h.fake()
+	f.parts["receipt-2026-11.pdf"] = []byte("%PDF-1.4")
+	path := filepath.Join(t.TempDir(), "saved.pdf")
+	var asked string
+	h.askSavePath = func(o mygo.SaveDialogOptions) (string, error) {
+		asked = o.DefaultPath
+		return path, nil
+	}
+	if err := h.tt.Click("另外 1 个附件：打开或另存为"); err != nil {
+		t.Fatalf("%v: %q", err, h.tt.Texts())
+	}
+	h.settle()
+	if err := h.tt.ChooseMenuItem("receipt-2026-11.pdf", "另存为…"); err != nil {
+		t.Fatalf("%v: %q", err, h.tt.Menu())
+	}
+	h.settle()
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "%PDF-1.4" || asked != "receipt-2026-11.pdf" {
+		t.Errorf("saved %q, %v, asked %q", b, err, asked)
+	}
+	if !h.tt.HasText("选一封邮件来读") {
+		t.Errorf("the conversation opened: %q", h.tt.Texts())
+	}
+}
+
 // TestQuoteTrimmed hides the quotation a reply ends with until asked.
 func TestQuoteTrimmed(t *testing.T) {
 	h := newHarness(t, false)

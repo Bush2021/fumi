@@ -1394,23 +1394,20 @@
     }
   },
   "viewCodeCopied": "Code copied",
-  "viewFile": "Attachment: {name}",
-  "@viewFile": {
-    "description": "Accessible label of the attachment chip of a row.",
+  "viewMoreFiles": "{more} more files: open or save",
+  "@viewMoreFiles": {
+    "description": "Accessible label of the chip that lists a row's other attachments.",
     "placeholders": {
-      "name": {
-        "type": "String"
+      "more": {
+        "type": "int"
       }
     }
   },
-  "viewFilesMore": "Attachments: {name} and {more} more",
-  "@viewFilesMore": {
+  "viewFileGone": "The message with {name} is no longer here.",
+  "@viewFileGone": {
     "placeholders": {
       "name": {
         "type": "String"
-      },
-      "more": {
-        "type": "int"
       }
     }
   },

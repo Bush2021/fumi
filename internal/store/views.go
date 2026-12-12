@@ -42,9 +42,10 @@ type ThreadRow struct {
 	Unread      bool
 	Flagged     bool
 	Attachments bool
-	// Files are the names of the files its messages carry, the earliest
-	// first, each once.
-	Files  []string
+	// Files are the files its messages carry, in the order they first
+	// came, each name once: a file sent again, as a revised draft, is
+	// the latest message's copy.
+	Files  []File
 	Latest int64 // the latest message's ID
 	Draft  bool  // a reply to it waits in the Drafts mailbox
 	// From and FromName are the address and the name of its latest
@@ -53,6 +54,14 @@ type ThreadRow struct {
 	// To names those the latest message of the account's Sent or Drafts
 	// mailbox went to.
 	To []string
+}
+
+// File is a file a message carries, by the message's ID and the path of
+// its part.
+type File struct {
+	Name    string
+	Message int64
+	Path    []int
 }
 
 // ThreadRows returns what a list of a mailbox shows of threads: their
@@ -125,11 +134,23 @@ func (s *Store) ThreadRows(account string, mailbox int64, threads []int64) (map[
 		r.Flagged = r.Flagged || flags&Flagged != 0
 		if st.ColumnBool(8) {
 			r.Attachments = true
-			var parts struct{ Attachments []struct{ Name string } }
+			var parts struct {
+				Attachments []struct {
+					Name string
+					Path []int
+				}
+			}
 			json.Unmarshal(st.ColumnRawText(13), &parts)
 			for _, p := range parts.Attachments {
-				if p.Name != "" && !slices.Contains(r.Files, p.Name) {
-					r.Files = append(r.Files, p.Name)
+				if p.Name == "" {
+					continue
+				}
+				f := File{Name: p.Name, Message: st.ColumnInt64(11), Path: p.Path}
+				if i := slices.IndexFunc(r.Files, func(x File) bool { return x.Name == p.Name }); i >= 0 {
+					r.Files = slices.Clone(r.Files)
+					r.Files[i] = f
+				} else {
+					r.Files = append(r.Files, f)
 				}
 			}
 		}
