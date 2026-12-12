@@ -1,7 +1,7 @@
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb h1:/c34pav2LJcE/FP+IKduviN4Uw+9kF3ME3ibhjZNG10=
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb/go.mod h1:dhoFe2Q0PwLrMD7oZw8ODuaD0vLYPe5uj2wcOMnvh48=
-github.com/Bush2021/mygo-kit v0.4.0 h1:rGVQ4W386CmfP/0Hb9Nnh5wbPY2x/5OcCoJ7qGEx1PQ=
-github.com/Bush2021/mygo-kit v0.4.0/go.mod h1:mXilSALvFaCd54/pSWeicmHAlBX8LcKlxvtNDKhpZ24=
+github.com/Bush2021/mygo-kit v0.4.1-0.20261212015710-e4f7d4de8b1c h1:K/+M0Q6Wgxb5OCx9/qilXDy3FPwOilbMSxPe+8MMYQ0=
+github.com/Bush2021/mygo-kit v0.4.1-0.20261212015710-e4f7d4de8b1c/go.mod h1:DqJ4fHwgBrmuatr73QbaDuHNVrz9aBHoj8/g3yhVXTM=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=
@@ -10,8 +10,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/egoist/mygo v1.0.0-beta.10 h1:8pRU9L5Q4Vw6vrURZjohd0jFBXI3JQVIhg5Bhx6b0sA=
-github.com/egoist/mygo v1.0.0-beta.10/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/egoist/mygo v1.0.0-beta.11.0.20261212014528-bf9c0d77cf49 h1:1AyWqPyzdgpEEHl36wPXOEz1jBef0rVGb7+FLfMWSjU=
+github.com/egoist/mygo v1.0.0-beta.11.0.20261212014528-bf9c0d77cf49/go.mod h1:xIrlvPTDMJlLpAMElvGtuaW0ydC3QAdMwYHOPQn6BQU=
 github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
 github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723 h1:p8cDduDfznI5LDWxHDRD2B7b6y2TlFRVV4i5xzKq4xk=
 github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
