@@ -305,6 +305,11 @@ func (l *threadList) show(s listSource) {
 // keeping chosen the threads it still shows (setThreads).
 func (l *threadList) refine(s listSource) {
 	picks, checking, anchor := l.picks.PeekKeys(), l.checking.Peek(), l.anchor
+	if l.refined != nil {
+		// Refined again before the threads came: those chosen are still
+		// the ones from before.
+		picks, checking = l.refined, l.refinedChecking
+	}
 	l.show(s)
 	l.refined, l.refinedChecking, l.anchor = picks, checking, anchor
 }
@@ -396,6 +401,38 @@ func (a *App) needRow(id int64) {
 	}
 }
 
+// ownersOf groups threads listed by the account and mailbox whose rows
+// show them.
+func (l *threadList) ownersOf(ids []int64) map[owner][]int64 {
+	src := l.src.Peek()
+	owners := map[owner][]int64{}
+	for _, id := range ids {
+		o, ok := l.owners[id]
+		if !ok {
+			o = owner{src.account, src.mailbox}
+			if src.query != "" {
+				o.mailbox = 0
+			}
+		}
+		owners[o] = append(owners[o], id)
+	}
+	return owners
+}
+
+// readThreadRows reads the rows of threads grouped by ownersOf, off the
+// main thread.
+func (a *App) readThreadRows(owners map[owner][]int64) map[int64]store.ThreadRow {
+	rows := map[int64]store.ThreadRow{}
+	for o, ids := range owners {
+		got, err := a.store.ThreadRows(o.account, o.mailbox, ids)
+		if err != nil {
+			log.Printf("rows: %v", err)
+		}
+		maps.Copy(rows, got)
+	}
+	return rows
+}
+
 // readRows reads the rows the list made without a fresh row for, and
 // those around them, which scrolling shows next.
 func (a *App) readRows() {
@@ -426,26 +463,9 @@ func (a *App) readRows() {
 	}
 	l.loading = true
 	src := l.src.Peek()
-	owners := map[owner][]int64{}
-	for _, id := range ids {
-		o, ok := l.owners[id]
-		if !ok {
-			o = owner{src.account, src.mailbox}
-			if src.query != "" {
-				o.mailbox = 0
-			}
-		}
-		owners[o] = append(owners[o], id)
-	}
+	owners := l.ownersOf(ids)
 	go func() {
-		rows := map[int64]store.ThreadRow{}
-		for o, ids := range owners {
-			got, err := a.store.ThreadRows(o.account, o.mailbox, ids)
-			if err != nil {
-				log.Printf("rows: %v", err)
-			}
-			maps.Copy(rows, got)
-		}
+		rows := a.readThreadRows(owners)
 		a.post(func() {
 			l.loading = false
 			if l.src.Peek() == src {

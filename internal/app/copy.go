@@ -1,24 +1,49 @@
 package app
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/Bush2021/fumi/internal/store"
 	"github.com/Bush2021/fumi/locales"
 )
 
 // copyThreads puts on the clipboard what the list shows of threads: their
 // subjects, a line each, or with details every field the row has, as
-// "主题：…", a paragraph each.
+// "主题：…", a paragraph each. Rows the list has not read yet, as those
+// out of view after Select All, are read first.
 func (a *App) copyThreads(threads []int64, details bool) {
 	if len(threads) == 0 {
 		return
 	}
+	c := ui.Current()
+	rows := map[int64]store.ThreadRow{}
+	var missing []int64
+	for _, id := range threads {
+		if r := a.list.rowOf(id); r.Thread != 0 {
+			rows[id] = r
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		c.WriteClipboard(threadsText(threads, rows, details))
+		return
+	}
+	owners := a.list.ownersOf(missing)
+	go func() {
+		maps.Copy(rows, a.readThreadRows(owners))
+		a.post(func() { c.WriteClipboard(threadsText(threads, rows, details)) })
+	}()
+}
+
+func threadsText(threads []int64, rows map[int64]store.ThreadRow, details bool) string {
 	var parts []string
 	for _, id := range threads {
-		r := a.list.rowOf(id)
+		r := rows[id]
 		if !details {
 			parts = append(parts, subjectOf(r))
 			continue
@@ -45,7 +70,7 @@ func (a *App) copyThreads(threads []int64, details bool) {
 	if details {
 		sep = "\n\n"
 	}
-	ui.Current().WriteClipboard(strings.Join(parts, sep))
+	return strings.Join(parts, sep)
 }
 
 // copyMenu adds to a row's menu the items that copy what it shows. A thread
