@@ -315,17 +315,29 @@ func openConn(path string, readOnly bool) (*conn, error) {
 	return &conn{db: db, stmts: map[string]*sqlite3.Stmt{}}, nil
 }
 
+// ErrClosed is what the store answers after Close: work started in the
+// background may still reach it as Fumi quits.
+var ErrClosed = errors.New("store: closed")
+
 func (c *conn) close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.db == nil {
+		return nil
+	}
 	for _, s := range c.stmts {
 		s.Close()
 	}
-	return c.db.Close()
+	err := c.db.Close()
+	c.db = nil
+	return err
 }
 
 // stmt returns q prepared, with its bindings cleared. The caller holds mu.
 func (c *conn) stmt(q string, args []any) (*sqlite3.Stmt, error) {
+	if c.db == nil {
+		return nil, ErrClosed
+	}
 	s, ok := c.stmts[q]
 	if ok {
 		s.Reset()
@@ -399,6 +411,9 @@ func (s *Store) tx(fn func(c *conn) error) error {
 	c := s.w
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.db == nil {
+		return ErrClosed
+	}
 	if err := c.db.Exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}

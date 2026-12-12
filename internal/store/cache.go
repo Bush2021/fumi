@@ -72,6 +72,9 @@ func (s *Store) Compact() error {
 	c := s.w
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.db == nil {
+		return ErrClosed
+	}
 	if err := c.db.Exec("VACUUM"); err != nil {
 		return err
 	}

@@ -410,3 +410,19 @@ func TestOpenAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// What reaches a closed store, as a search finishing while Fumi quits,
+// fails without touching SQLite.
+func TestClosedStore(t *testing.T) {
+	s := open(t)
+	s.Close()
+	if _, err := s.Oldest(); !errors.Is(err, ErrClosed) {
+		t.Errorf("Oldest: %v", err)
+	}
+	if err := s.DropBodies([]int64{1}); !errors.Is(err, ErrClosed) {
+		t.Errorf("DropBodies: %v", err)
+	}
+	if err := s.Compact(); !errors.Is(err, ErrClosed) {
+		t.Errorf("Compact: %v", err)
+	}
+}
