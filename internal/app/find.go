@@ -95,10 +95,25 @@ func (a *App) findOpens() {
 		}
 		open := slices.Clone(before)
 		bodies := r.bodies.Peek()
-		for _, m := range ui.Untrack(func() []store.Message { return a.shownMessages(r) }) {
-			if messageHas(m, bodies[m.ID], q) {
-				open = append(open, m.ID)
+		// An HTML message shows in one of the window's few web views: one
+		// past them would wait for a view as long as the others stay open.
+		views := 0
+		for _, id := range before {
+			if bodies[id].HTML != "" {
+				views++
 			}
+		}
+		for _, m := range ui.Untrack(func() []store.Message { return a.shownMessages(r) }) {
+			if slices.Contains(open, m.ID) || !messageHas(m, bodies[m.ID], q) {
+				continue
+			}
+			if bodies[m.ID].HTML != "" {
+				if views >= maxWebViews {
+					continue
+				}
+				views++
+			}
+			open = append(open, m.ID)
 		}
 		r.open.Replace(open...)
 	})
