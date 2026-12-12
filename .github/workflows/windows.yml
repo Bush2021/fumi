@@ -93,7 +93,7 @@ jobs:
             GOOS=windows GOARCH=$arch go build -trimpath -ldflags="-s -w" -o resources/windows-$arch/fumi.com ./cmd/fumicom
           done
       # Fumi.exe is a portable copy: a data folder beside it keeps the
-      # accounts and the cache.
+      # accounts and the cache. licenses.txt beside it is what About shows.
       - name: Build Fumi.exe
         run: |
           go tool mygo build -platform windows/amd64,windows/arm64 -skip-installer
@@ -104,6 +104,7 @@ jobs:
           path: |
             build/windows-amd64/Fumi.exe
             build/windows-amd64/fumi.com
+            build/windows-amd64/licenses.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
@@ -111,4 +112,5 @@ jobs:
           path: |
             build/windows-arm64/Fumi.exe
             build/windows-arm64/fumi.com
+            build/windows-arm64/licenses.txt
           if-no-files-found: error
