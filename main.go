@@ -36,18 +36,22 @@ var (
 
 func main() {
 	profile := flag.String("profile", "", "keep the accounts, their passwords, the cache and the logs in this folder")
-	// The uninstaller's, when it removes the data folder too.
-	forget := flag.Bool("forget-secrets", false, "delete the accounts' passwords and tokens from the system's store")
+	// The uninstaller's, when it removes the data folder too: what it
+	// cannot reach by the folders it deletes.
+	removeData := flag.Bool("remove-data", false, "delete the accounts' passwords and tokens from the system's store, and the mail kept in a folder the user chose")
 	// What the flags print, for a mistake or -help, shows in the console
 	// that started Fumi.
 	flag.CommandLine.SetOutput(consoleWriter{})
 	flag.Usage = func() { cli.Usage(flag.CommandLine.Output()) }
 	flag.Parse()
 	mygo.App.SetName("Fumi")
-	if *forget {
+	if *removeData {
 		dir, err := mygo.App.Path(mygo.PathUserData)
 		if err == nil {
 			err = config.ForgetSecrets(dir, mygo.Secrets)
+		}
+		if err == nil {
+			err = app.RemoveMovedCache(dir)
 		}
 		if err != nil {
 			log.Fatal(err)

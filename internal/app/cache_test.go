@@ -52,6 +52,38 @@ func TestTrimCache(t *testing.T) {
 	}
 }
 
+// RemoveMovedCache deletes the cache from the folders the user chose,
+// and leaves the files there that are not the cache's.
+func TestRemoveMovedCache(t *testing.T) {
+	data, to, from := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "Fumi")
+	newCache(t, to)
+	os.MkdirAll(from, 0o700)
+	os.WriteFile(filepath.Join(from, "mail.db"), []byte("db"), 0o600)
+	os.WriteFile(filepath.Join(from, moveMark), []byte(to), 0o600)
+	s, err := config.LoadSettings(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CacheDir, s.CacheFrom = to, from
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveMovedCache(data); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range cacheFiles {
+		if exists(filepath.Join(to, n)) {
+			t.Errorf("%s stayed", n)
+		}
+	}
+	if !exists(filepath.Join(to, "accounts.json")) {
+		t.Error("a file not the cache's went")
+	}
+	if exists(from) {
+		t.Error("the emptied folder stayed")
+	}
+}
+
 // newCache makes a cache of Fumi's in dir, with a file opened from a
 // message and one that is not the cache's.
 func newCache(t *testing.T, dir string) {

@@ -254,6 +254,28 @@ func placeCache(settings *config.Settings, defaultCache string) (cache, failedTo
 	return cache, failedTo, err
 }
 
+// RemoveMovedCache deletes the cache from a folder the user moved it to,
+// for the uninstaller, which deletes only Fumi's own folders: the cache's
+// files, a move's mark, and the folder once nothing else is in it.
+func RemoveMovedCache(data string) error {
+	s, err := config.ReadSettings(data)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{s.CacheDir, s.CacheFrom} {
+		if dir == "" {
+			continue
+		}
+		for _, n := range append(slices.Clone(cacheFiles), moveMark) {
+			if err := os.RemoveAll(filepath.Join(dir, n)); err != nil {
+				return err
+			}
+		}
+		os.Remove(dir)
+	}
+	return nil
+}
+
 // undoCopy deletes the files a move copied into a folder, and its mark.
 func undoCopy(dir string, names []string) {
 	for _, n := range names {
