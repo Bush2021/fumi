@@ -39,6 +39,8 @@ var (
 	ErrPermanent = errors.New("permanent failure")
 	// ErrNoSMTP is an IMAP account whose SMTP server is not known.
 	ErrNoSMTP = errors.New("the account has no SMTP server")
+	// ErrMailboxGone is a move to a mailbox deleted on the server since.
+	ErrMailboxGone = errors.New("the mailbox to move to is gone")
 )
 
 // Engine syncs one account. Run it on a goroutine of its own; the other

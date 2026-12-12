@@ -138,19 +138,34 @@ func (s *Store) NextOp(account string) (time.Time, bool) {
 
 // FinishOps forgets ops the engine made, or the server refused. A move or
 // an expunge made takes its message out of the cache; one refused shows it
-// again. A refused flag leaves the message's flags to the next sync, which
-// reads all of its mailbox's again.
+// again. A refused flag goes back as the server keeps it, unless the user
+// changed it again meanwhile, and the next sync of an IMAP mailbox reads
+// all of its flags again.
 func (s *Store) FinishOps(account string, ops []Op, made bool) error {
 	boxes := map[int64]bool{}
 	err := s.tx(func(c *conn) error {
 		for _, op := range ops {
 			boxes[op.Mailbox] = true
+			// An op replaced while it was made is the user's change since.
+			replaced := true
+			if err := c.queryLocked("SELECT 1 FROM ops WHERE id = ?", []any{op.ID}, func(*sqlite3.Stmt) { replaced = false }); err != nil {
+				return err
+			}
 			if err := c.exec("DELETE FROM ops WHERE id = ?", op.ID); err != nil {
 				return err
 			}
 			var err error
 			switch {
 			case op.Kind == OpFlag && !made:
+				if !replaced {
+					q := "UPDATE messages SET flags = flags & ~? WHERE id = ?"
+					if !op.Set {
+						q = "UPDATE messages SET flags = flags | ? WHERE id = ?"
+					}
+					if err := c.exec(q, int64(op.Flag), op.Message); err != nil {
+						return err
+					}
+				}
 				err = c.exec("UPDATE mailboxes SET modseq = 0 WHERE id = ?", op.Mailbox)
 			case op.Kind == OpFlag:
 			case made:

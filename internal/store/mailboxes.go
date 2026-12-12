@@ -66,6 +66,13 @@ func (s *Store) SetMailboxes(account string, list []Mailbox) ([]Mailbox, error) 
 		for i := range list {
 			m := &list[i]
 			keep[m.Name] = true
+			if m.Remote != "" {
+				// A mailbox renamed on the server keeps its ID, so its
+				// messages and the ops on them stay.
+				if err := c.exec("UPDATE OR IGNORE mailboxes SET name = ? WHERE account = ? AND remote = ? AND name != ?", m.Name, account, m.Remote, m.Name); err != nil {
+					return err
+				}
+			}
 			attrs := ""
 			if m.NoSelect {
 				attrs = "noselect"

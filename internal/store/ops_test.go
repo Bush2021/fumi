@@ -136,3 +136,31 @@ func TestOpReplacedWhileMade(t *testing.T) {
 		t.Errorf("ops left %+v", left)
 	}
 }
+
+// A flag the server refused goes back as the server keeps it, unless the
+// user changed it again while the op was made.
+func TestRefusedFlag(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	s.AddMessages([]Message{{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1"}})
+	threads, _ := s.Threads(boxes[0].ID)
+	targets, _ := s.Targets("a", boxes[0].ID, threads)
+	id, now := targets[0].ID, time.Now()
+	s.Enqueue("a", []Op{{Message: id, Kind: OpFlag, Flag: Flagged, Set: true, Due: now}})
+	due, _ := s.DueOps("a", now)
+	if err := s.FinishOps("a", due, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, _, _ := s.Message(id); m.Flags&Flagged != 0 {
+		t.Errorf("a refused star stayed: %b", m.Flags)
+	}
+
+	s.Enqueue("a", []Op{{Message: id, Kind: OpFlag, Flag: Flagged, Set: true, Due: now}})
+	due, _ = s.DueOps("a", now)
+	// Starred again while the first op was made.
+	s.Enqueue("a", []Op{{Message: id, Kind: OpFlag, Flag: Flagged, Set: true, Due: now}})
+	s.FinishOps("a", due, false)
+	if m, _, _ := s.Message(id); m.Flags&Flagged == 0 {
+		t.Errorf("the user's later star went: %b", m.Flags)
+	}
+}

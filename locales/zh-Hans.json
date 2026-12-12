@@ -321,6 +321,7 @@
   "appGmailNoExpunge": "Gmail 将在 30 天后自动删除“已删除”中的邮件，无法提前删除。",
   "appAuthRejected": "服务器拒绝了用户名或密码。",
   "appNoSMTP": "还不知道发信服务器：在设置里填写 SMTP 服务器。",
+  "appMailboxGone": "目标文件夹或标签已被删除，邮件留在原处。",
   "appNoResponse": "服务器未响应。",
   "snoozePastTime": "要选以后的时间。",
   "snoozeCreateFailed": "无法创建“{folder}”文件夹：{err}",

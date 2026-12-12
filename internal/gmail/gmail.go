@@ -665,7 +665,7 @@ func (e *Engine) runOps(ctx context.Context, boxes []store.Mailbox) error {
 		switch {
 		case err == nil || (status == http.StatusNotFound && op.Kind != store.OpFlag):
 			err = e.cfg.Store.FinishOps(e.account(), []store.Op{op}, true)
-		case errors.Is(err, ErrNoExpunge) || (status >= 400 && status < 500 && status != http.StatusTooManyRequests):
+		case errors.Is(err, ErrNoExpunge) || errors.Is(err, backend.ErrMailboxGone) || (status >= 400 && status < 500 && status != http.StatusTooManyRequests):
 			if e.cfg.Refused != nil {
 				e.cfg.Refused(err)
 			}
@@ -703,6 +703,11 @@ func (e *Engine) op(ctx context.Context, op store.Op, boxes map[int64]store.Mail
 		return ErrNoExpunge
 	}
 	src, dest := boxes[op.Mailbox], boxes[op.Dest]
+	if _, ok := boxes[op.Dest]; !ok {
+		// Its label deleted meanwhile: the message would lose the one it
+		// is in and gain none.
+		return backend.ErrMailboxGone
+	}
 	path := "/messages/" + op.Remote
 	switch {
 	case dest.Role == store.RoleTrash:

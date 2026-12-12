@@ -673,6 +673,7 @@
   "appGmailNoExpunge": "Gmail deletes messages in Trash after 30 days and can't delete them sooner.",
   "appAuthRejected": "The server rejected the username or password.",
   "appNoSMTP": "The outgoing mail server isn't known yet. Enter the SMTP server in Settings.",
+  "appMailboxGone": "The folder or label was deleted, so the message stays where it was.",
   "appNoResponse": "The server didn't respond.",
   "snoozePastTime": "Choose a time in the future.",
   "snoozeCreateFailed": "Couldn't create the “{folder}” folder: {err}",

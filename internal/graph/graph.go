@@ -507,6 +507,17 @@ func (e *Engine) runOps(ctx context.Context, boxes []store.Mailbox) (map[int64]b
 				req = backend.Request{Method: "PATCH", Path: path, Body: map[string]any{"flag": map[string]string{"flagStatus": status}}}
 			}
 		case store.OpMove:
+			if remote[op.Dest] == "" {
+				// Its folder deleted meanwhile, which Graph would answer
+				// as if the message were gone.
+				if e.cfg.Refused != nil {
+					e.cfg.Refused(backend.ErrMailboxGone)
+				}
+				if err := e.cfg.Store.FinishOps(e.account(), []store.Op{op}, false); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			req = backend.Request{Method: "POST", Path: path + "/move", Body: map[string]string{"destinationId": remote[op.Dest]}}
 			touched[op.Dest] = true
 		case store.OpExpunge:
@@ -522,6 +533,11 @@ func (e *Engine) runOps(ctx context.Context, boxes []store.Mailbox) (map[int64]b
 		}
 		err := e.api.Do(ctx, req, nil)
 		status := backend.StatusOf(err)
+		if status == http.StatusNotFound && op.Kind == store.OpMove && e.folderGone(ctx, remote[op.Dest]) {
+			// Graph answers a move to a folder deleted meanwhile as if the
+			// message were gone.
+			err, status = backend.ErrMailboxGone, http.StatusConflict
+		}
 		switch {
 		case err == nil || (status == http.StatusNotFound && op.Kind != store.OpFlag):
 			err = e.cfg.Store.FinishOps(e.account(), []store.Op{op}, true)
@@ -536,6 +552,12 @@ func (e *Engine) runOps(ctx context.Context, boxes []store.Mailbox) (map[int64]b
 		}
 	}
 	return touched, nil
+}
+
+// folderGone tells a folder the server no longer has.
+func (e *Engine) folderGone(ctx context.Context, id string) bool {
+	err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/mailFolders/" + id + "?$select=id"}, nil)
+	return backend.StatusOf(err) == http.StatusNotFound
 }
 
 // Send submits a message as MIME; Exchange keeps it in Sent Items.

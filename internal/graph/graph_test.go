@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -213,6 +214,10 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		m := f.msgs[parts[2]]
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
+		if !slices.ContainsFunc(f.folders, func(c folderRec) bool { return c.id == body["destinationId"] }) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		f.remove(m)
 		m.folder = body["destinationId"]
 		f.touch(m)
@@ -382,7 +387,7 @@ func TestSync(t *testing.T) {
 	f.mu.Lock()
 	f.msgs[a].read = true
 	f.touch(f.msgs[a])
-	f.add("F-in", "New", "zed@example.com", "c4", 0)
+	newID := f.add("F-in", "New", "zed@example.com", "c4", 0)
 	f.mu.Unlock()
 	if err := e.syncOnce(ctx, false); err != nil {
 		t.Fatal(err)
@@ -415,6 +420,39 @@ func TestSync(t *testing.T) {
 	}
 	if got := subjects(t, st, inbox); len(got) != 3 {
 		t.Errorf("inbox after the move %v", got)
+	}
+
+	// A folder renamed in Outlook keeps its mailbox; a move to one deleted
+	// meanwhile is refused, and the message shows where it was.
+	fumi := box(t, st, "Projects/Fumi")
+	f.mu.Lock()
+	for i := range f.folders {
+		if f.folders[i].id == "F-proj" {
+			f.folders[i].name = "Work"
+		}
+	}
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if renamed := box(t, st, "Work/Fumi"); renamed.ID != fumi.ID {
+		t.Errorf("renamed folder: mailbox %d, was %d", renamed.ID, fumi.ID)
+	}
+	var refused error
+	e.cfg.Refused = func(err error) { refused = err }
+	news, _ := st.ByRemote("o", newID)
+	st.Enqueue("o", []store.Op{{Message: news[0].ID, Kind: store.OpMove, Dest: fumi.ID, Due: time.Now()}})
+	f.mu.Lock()
+	f.folders = slices.DeleteFunc(f.folders, func(r folderRec) bool { return r.id == "F-fumi" })
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(refused, backend.ErrMailboxGone) {
+		t.Errorf("move to a deleted folder: %v", refused)
+	}
+	if got := subjects(t, st, inbox); !slices.Contains(got, "New") {
+		t.Errorf("inbox after a refused move %v", got)
 	}
 
 	// A body, as MIME.

@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/store"
 )
@@ -357,7 +358,7 @@ func TestSync(t *testing.T) {
 
 	// News: a new message, and one archived in Gmail.
 	f.mu.Lock()
-	f.add("t5", "Ada <ada@example.com>", "Lunch", 0, "INBOX", "UNREAD")
+	lunchID := f.add("t5", "Ada <ada@example.com>", "Lunch", 0, "INBOX", "UNREAD")
 	f.setLabels(sale, nil, []string{"INBOX"})
 	f.mu.Unlock()
 	sync1(t, e)
@@ -400,6 +401,39 @@ func TestSync(t *testing.T) {
 	}
 	if got := subjects(st, trash); !slices.Equal(got, []string{"Gone"}) {
 		t.Errorf("trash after a refused expunge %v", got)
+	}
+
+	// A label renamed in Gmail keeps its mailbox; a move to one deleted
+	// meanwhile is refused, and the message shows where it was.
+	proj := box(t, st, "", "Projects/Fumi")
+	f.mu.Lock()
+	f.labels["Label_7"] = "Projects/Fumi 2"
+	f.mu.Unlock()
+	sync1(t, e)
+	if renamed := box(t, st, "", "Projects/Fumi 2"); renamed.ID != proj.ID {
+		t.Errorf("renamed label: mailbox %d, was %d", renamed.ID, proj.ID)
+	}
+	lunch, _ := st.ByRemote("g", lunchID)
+	var lunchIn store.Message
+	for _, m := range lunch {
+		if m.Mailbox == inbox.ID {
+			lunchIn = m
+		}
+	}
+	if lunchIn.ID == 0 {
+		t.Fatalf("no Lunch in the inbox: %+v", lunch)
+	}
+	st.Enqueue("g", []store.Op{{Message: lunchIn.ID, Kind: store.OpMove, Dest: proj.ID, Due: time.Now()}})
+	f.mu.Lock()
+	delete(f.labels, "Label_7")
+	f.mu.Unlock()
+	refused = nil
+	sync1(t, e)
+	if !errors.Is(refused, backend.ErrMailboxGone) {
+		t.Errorf("move to a deleted label: %v", refused)
+	}
+	if got := subjects(st, inbox); !slices.Contains(got, "Lunch") {
+		t.Errorf("inbox after a refused move %v", got)
 	}
 
 	// A body.

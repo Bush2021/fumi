@@ -4153,6 +4153,18 @@ func (msgs Messages) AppNoSMTP() string {
 	return Catalog.Format(msgs.locale, "appNoSMTP", nil)
 }
 
+// AppMailboxGone says "The folder or label was deleted, so the message stays where it was."
+// in the language the app shows.
+func AppMailboxGone() string {
+	return i18n.Say(func(l string) string { return In(l).AppMailboxGone() })
+}
+
+// AppMailboxGone says "The folder or label was deleted, so the message stays where it was."
+// in the language of msgs.
+func (msgs Messages) AppMailboxGone() string {
+	return Catalog.Format(msgs.locale, "appMailboxGone", nil)
+}
+
 // AppNoResponse says "The server didn't respond."
 // in the language the app shows.
 func AppNoResponse() string {

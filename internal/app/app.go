@@ -632,6 +632,8 @@ func errorText(err error) string {
 		return locales.AppAuthRejected()
 	case errors.Is(err, backend.ErrNoSMTP):
 		return locales.AppNoSMTP()
+	case errors.Is(err, backend.ErrMailboxGone):
+		return locales.AppMailboxGone()
 	case errors.Is(err, context.DeadlineExceeded):
 		return locales.AppNoResponse()
 	}

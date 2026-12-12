@@ -426,3 +426,21 @@ func TestClosedStore(t *testing.T) {
 		t.Errorf("Compact: %v", err)
 	}
 }
+
+// A mailbox the server renamed, known by its remote ID, keeps its ID and
+// messages.
+func TestMailboxRenamedOnServer(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "Projects", Remote: "L1"}})
+	s.AddMessages([]Message{{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1"}})
+	got, err := s.SetMailboxes("a", []Mailbox{{Name: "Work", Remote: "L1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != boxes[0].ID || got[0].Name != "Work" {
+		t.Fatalf("mailboxes %+v, was %+v", got, boxes)
+	}
+	if uids, _ := s.UIDs(got[0].ID); len(uids) != 1 {
+		t.Errorf("messages %v", uids)
+	}
+}
