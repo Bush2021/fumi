@@ -58,13 +58,17 @@ func trimCache(st *store.Store, dir string, p trimPolicy, now time.Time) (int, e
 		}
 	}
 	if p.limit > 0 {
+		// A body dropped takes the files opened from it along.
+		freed := func(b store.KeptBody) int64 {
+			return b.Bytes + dirSize(filepath.Join(dir, "attachments", strconv.FormatInt(b.ID, 10)))
+		}
 		over := dirSize(dir) - p.limit
 		for _, b := range kept[:i] {
-			over -= b.Bytes
+			over -= freed(b)
 		}
 		for ; over > 0 && i < len(kept); i++ {
 			drop = append(drop, kept[i].ID)
-			over -= kept[i].Bytes
+			over -= freed(kept[i])
 		}
 	}
 	if len(drop) == 0 {
@@ -118,10 +122,13 @@ func (a *App) runTrimmer(p trimPolicy) {
 
 func (a *App) setTrim() {
 	a.saveSettings()
+	// The trimmer takes the latest policy: one it has not taken yet gives
+	// way.
 	select {
-	case a.trimKick <- trimPolicy{a.settings.KeepDays, a.settings.CacheLimit}:
+	case <-a.trimKick:
 	default:
 	}
+	a.trimKick <- trimPolicy{a.settings.KeepDays, a.settings.CacheLimit}
 }
 
 // cacheUse is what Settings says of the cache: the bytes it takes and its

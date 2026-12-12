@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,41 @@ func TestTrimCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "attachments", "1")); kept[0].ID == 1 && err == nil {
 		t.Error("the files opened from a message stayed")
+	}
+}
+
+// Over a limit, the files opened from a message count as freed with its
+// body, so no more bodies go than the limit asks.
+func TestTrimCountsFiles(t *testing.T) {
+	h := newHarness(t, false)
+	dir := t.TempDir()
+	later := time.Now().Add(60 * 24 * time.Hour)
+	kept, _ := h.store.BodiesBefore(later)
+	if len(kept) < 2 {
+		t.Fatalf("bodies %v", kept)
+	}
+	files := filepath.Join(dir, "attachments", strconv.FormatInt(kept[0].ID, 10))
+	os.MkdirAll(files, 0o700)
+	os.WriteFile(filepath.Join(files, "a.pdf"), make([]byte, 500), 0o600)
+	os.WriteFile(filepath.Join(dir, "mail.db"), make([]byte, 100), 0o600)
+	n, err := trimCache(h.store, dir, trimPolicy{limit: 100 - kept[0].Bytes}, later)
+	if err != nil || n != 1 {
+		t.Fatalf("dropped %d, %v", n, err)
+	}
+	if _, ok, _ := h.store.Body(kept[1].ID); !ok {
+		t.Error("a second body went though the first one's files made room")
+	}
+}
+
+// Policies changed while the trimmer is busy leave it the latest.
+func TestSetTrimKeepsLatest(t *testing.T) {
+	h := newHarness(t, false)
+	h.settings.KeepDays = 365
+	h.setTrim()
+	h.settings.KeepDays = 91
+	h.setTrim()
+	if p := <-h.trimKick; p.keepDays != 91 {
+		t.Errorf("the trimmer gets %+v", p)
 	}
 }
 
