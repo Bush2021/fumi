@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -53,8 +54,18 @@ func newHarness(t *testing.T, dark bool) *harness {
 	seed(t, st)
 	st.OnChange(func(store.Change) { h.changed() })
 	h.reload()
-	h.tt = ui.NewTesterWith(h.view, 1280, 800, ui.TesterOptions{Dark: dark})
+	// FUMI_SHOTS_SIZE (as "1120x640") renders the README's pictures:
+	// a smaller window at twice the pixels.
+	width, height := float32(1280), float32(800)
+	size := os.Getenv("FUMI_SHOTS_SIZE")
+	if size != "" {
+		fmt.Sscanf(size, "%fx%f", &width, &height)
+	}
+	h.tt = ui.NewTesterWith(h.view, width, height, ui.TesterOptions{Dark: dark})
 	h.tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+	if size != "" {
+		h.tt.SetScale(2)
+	}
 	t.Cleanup(func() {
 		if u := h.tt.Untracked(); len(u) > 0 {
 			t.Errorf("signals read once: %q", u)
