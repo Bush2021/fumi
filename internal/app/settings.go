@@ -69,16 +69,13 @@ func (a *App) lookSettings() {
 	for _, l := range langs {
 		names = append(names, i18n.Autonym(l))
 	}
-	if !slices.Contains(names, a.languageName.Peek()) {
-		// First shown, or the system's label changed with the language.
-		a.languageName.Set(names[slices.Index(langs, a.language)+1])
-	}
+	name := ui.NewSignal(names[slices.Index(langs, a.language)+1])
 	theme := ui.NewSignal(max(slices.Index(themes, a.settings.Theme), 0))
 	kit.Panel(func() {
 		kit.SettingRow(locales.SettingsLanguage(), "", func() {
-			kit.Select(a.languageName, names, func() {
+			kit.Select(name, names, func() {
 				a.language = ""
-				if i := slices.Index(names, a.languageName.Peek()); i > 0 {
+				if i := slices.Index(names, name.Peek()); i > 0 {
 					a.language = langs[i-1]
 				}
 				mygo.App.SetLocale(a.language)

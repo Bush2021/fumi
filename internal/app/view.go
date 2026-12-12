@@ -32,8 +32,12 @@ func (a *App) view() {
 		// Once, on the first run: closing the window leaves Fumi running in
 		// the tray, to tell of new mail.
 		a.settings.TrayTold = true
-		a.saveSettings()
-		c.AddToast(ui.Toast{Title: locales.TrayStays(), Timeout: 10 * time.Second})
+		// After the view is made: the toast and the settings shown are
+		// signals.
+		c.Post(func() {
+			a.saveSettings()
+			c.AddToast(ui.Toast{Title: locales.TrayStays(), Timeout: 10 * time.Second})
+		})
 	}
 	a.accountDialog()
 	a.confirmDialog()

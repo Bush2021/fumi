@@ -59,14 +59,21 @@ type serverFields struct {
 }
 
 func newServerFields(sv config.Server, p protocol) serverFields {
-	f := serverFields{host: ui.NewSignal(""), port: ui.NewSignal(""), security: ui.NewSignal("")}
-	f.set(sv, p)
-	return f
+	host, port, security := fieldsOf(sv, p)
+	return serverFields{host: ui.NewSignal(host), port: ui.NewSignal(port), security: ui.NewSignal(security)}
 }
 
 // set shows a server in the fields.
 func (f serverFields) set(sv config.Server, p protocol) {
-	host, port, security := sv.Host, p.port(securityNames[0]), securityNames[0]
+	host, port, security := fieldsOf(sv, p)
+	f.host.Set(host)
+	f.port.Set(port)
+	f.security.Set(security)
+}
+
+// fieldsOf is what the fields of a server show.
+func fieldsOf(sv config.Server, p protocol) (host, port, security string) {
+	host, port, security = sv.Host, p.port(securityNames[0]), securityNames[0]
 	if sv.Host != "" {
 		if sv.Port != 0 {
 			port = strconv.Itoa(sv.Port)
@@ -77,9 +84,7 @@ func (f serverFields) set(sv config.Server, p protocol) {
 			}
 		}
 	}
-	f.host.Set(host)
-	f.port.Set(port)
-	f.security.Set(security)
+	return host, port, security
 }
 
 func (f serverFields) blank() bool { return strings.TrimSpace(f.host.Peek()) == "" }

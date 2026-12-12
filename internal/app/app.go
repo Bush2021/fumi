@@ -84,10 +84,8 @@ type App struct {
 	toasts []func() ui.Toast
 	shown  map[string]func() ui.Toast
 	toastN int
-	// language is the one the user chose in Settings, "" for the system's;
-	// languageName is its name in the list.
-	language     string
-	languageName *ui.Signal[string]
+	// language is the one the user chose in Settings, "" for the system's.
+	language string
 	// replyNext is a reply asked for a thread not yet open.
 	replyNext pendingReply
 	starAt    time.Time // when * was typed, which A or N may follow
@@ -250,7 +248,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		savedOpen:  ui.NewSignal(true), savedUnread: ui.NewSignalFunc(map[string]int{}, maps.Equal[map[string]int]),
 		renaming:      searchRenaming{query: ui.NewSignal(""), name: ui.NewSignal("")},
 		shownSettings: ui.NewSignal(settings), shownAccounts: ui.NewSignal(accounts),
-		typed: ui.NewSignal(""), languageName: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false), mailDefault: ui.NewSignal(false),
+		typed: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false), mailDefault: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
 		found:            ui.NewSignalFunc(serverSearch{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
