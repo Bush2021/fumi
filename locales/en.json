@@ -97,16 +97,17 @@
   },
   "accountSignInGoogle": "Sign in with Google",
   "accountSignInMicrosoft": "Sign in with Microsoft",
-  "accountNoClientID": "First enter a {provider} client ID in Settings, under “Gmail and Microsoft sign-in”.",
-  "@accountNoClientID": {
-    "description": "Why the Sign in with Google or Microsoft button is disabled.",
-    "placeholders": {
-      "provider": {
-        "type": "String",
-        "example": "Google"
-      }
-    }
-  },
+  "accountBack": "Back",
+  "accountOtherMail": "Other email",
+  "accountAppPassword": "App password",
+  "accountAppPasswordNote": "Needs 2-Step Verification on the Google Account.",
+  "accountAppPasswordCreate": "Create an app password",
+  "accountOrAppPassword": "Or use an app password:",
+  "accountGoogleBrowser": "Sign in in the browser",
+  "accountGoogleClientSteps": "First, in Google Cloud, enable the Gmail API (and the CalDAV API for the calendar), add your address as a test user, and create an OAuth client of type “Desktop app”.",
+  "accountOpenGoogleCloud": "Open Google Cloud",
+  "accountMicrosoftClientSteps": "Microsoft accounts sign in in the browser, through an app registered in Microsoft Entra: choose “Accounts in any organizational directory and personal Microsoft accounts”, add the platform “Mobile and desktop applications”, and use the redirect URI http://localhost. Work or school accounts may need an administrator to approve it.",
+  "accountOpenEntra": "Open Microsoft Entra",
   "accountEmail": "Email address",
   "accountPassword": "Password",
   "accountYourName": "Your name",

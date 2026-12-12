@@ -68,8 +68,28 @@ func TestGmailAccount(t *testing.T) {
 	h.shot(t, "settings-gmail")
 	h.form.start()
 	h.settle()
-	if !h.tt.HasText("用 Google 登录") || !h.tt.HasText("用 Microsoft 登录") {
+	if !h.tt.HasText("Gmail") || !h.tt.HasText("Outlook / Microsoft 365") || !h.tt.HasText("其他邮箱") {
 		t.Errorf("%q", h.tt.Texts())
+	}
+	// Without a Google client, Gmail takes an app password, and the
+	// client's fields wait under a fold.
+	h.tt.Click("Gmail")
+	h.settle()
+	if !h.tt.HasText("应用专用密码") || !h.tt.HasText("用浏览器登录") || !h.tt.HasText("创建应用专用密码") {
+		t.Errorf("Gmail shows %q", h.tt.Texts())
+	}
+	h.shot(t, "add-account-gmail")
+	h.form.browser.Set(true)
+	h.settle()
+	h.shot(t, "add-account-gmail-browser")
+	// Going back keeps the address typed.
+	h.form.email.Set("me@gmail.com")
+	h.form.pick.Set("")
+	h.settle()
+	h.tt.Click("Outlook / Microsoft 365")
+	h.settle()
+	if !h.tt.HasText("打开 Microsoft Entra") || h.form.busy.Peek() || h.form.email.Peek() != "me@gmail.com" {
+		t.Errorf("Microsoft shows %q", h.tt.Texts())
 	}
 	h.shot(t, "add-account-oauth")
 

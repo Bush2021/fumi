@@ -1,6 +1,8 @@
 package app
 
 import (
+	"net"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,6 +51,10 @@ func TestServerDialog(t *testing.T) {
 func TestAddAccountWithSMTP(t *testing.T) {
 	h := newHarness(t, false)
 	h.form.start()
+	h.settle()
+	if err := h.tt.Click("其他邮箱"); err != nil {
+		t.Fatal(err)
+	}
 	h.form.server.Set(true)
 	h.settle()
 	h.form.email.Set("you@example.org")
@@ -61,4 +67,47 @@ func TestAddAccountWithSMTP(t *testing.T) {
 		t.Errorf("a wrong SMTP port gave %+v", h.form)
 	}
 	h.shot(t, "add-account-servers")
+}
+
+// A check of the servers canceled with the dialog adds nothing and leaves
+// the dialog opened next alone when it ends.
+func TestAddAccountCanceled(t *testing.T) {
+	h := newHarness(t, false)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	h.form.start()
+	h.settle()
+	h.tt.Click("其他邮箱")
+	h.form.server.Set(true)
+	h.settle()
+	h.form.email.Set("you@example.org")
+	h.form.password.Set("pw")
+	h.form.imap.host.Set("127.0.0.1")
+	h.form.imap.security.Set("none")
+	h.form.imap.port.Set(strconv.Itoa(addr.Port))
+	h.tt.Click("添加")
+	h.tt.Frame()
+	if !h.form.busy.Peek() {
+		t.Fatalf("the check did not start: %q", h.form.err.Peek())
+	}
+	h.tt.Click("取消")
+	h.tt.Frame()
+	h.form.start()
+	h.settle()
+	if h.form.busy.Peek() || h.form.err.Peek() != "" || h.form.pick.Peek() != "" || len(h.accounts.List) != 1 {
+		t.Errorf("the canceled check left busy %v, error %q, step %q, %d accounts", h.form.busy.Peek(), h.form.err.Peek(), h.form.pick.Peek(), len(h.accounts.List))
+	}
 }

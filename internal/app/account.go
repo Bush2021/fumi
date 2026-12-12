@@ -150,40 +150,81 @@ func testServers(ctx context.Context, imap, smtp config.Server, username, passwo
 	return nil
 }
 
-// accountForm is the dialog that adds an account.
+// accountForm is the dialog that adds an account. It asks for the
+// provider first, then for what that provider signs in with.
 type accountForm struct {
 	open                  *ui.Signal[bool]
+	pick                  *ui.Signal[string] // the provider chosen, "" while choosing
 	email, password, name *ui.Signal[string]
 	imap, smtp            serverFields
 	username              *ui.Signal[string]
 	server                *ui.Signal[bool] // the server's fields show
+	clientID, secret      *ui.Signal[string]
+	browser               *ui.Signal[bool] // Gmail's client fields show
 	busy                  *ui.Signal[bool]
 	step                  *ui.Signal[string] // what busy is doing
 	err                   *ui.Signal[string]
-	cancel                func() // stops a sign-in in the browser
+	cancel                func()
+	// gen changes whenever the dialog stops what it was doing, so that a
+	// sign-in or a check of the servers finishing late adds nothing.
+	gen int
 }
+
+// The providers the add-account dialog offers.
+const (
+	pickGoogle    = "google"
+	pickMicrosoft = "microsoft"
+	pickOther     = "other"
+)
+
+// Gmail's servers, for an account added with an app password.
+var (
+	gmailIMAP = config.Server{Host: "imap.gmail.com", Port: 993, Security: config.TLS}
+	gmailSMTP = config.Server{Host: "smtp.gmail.com", Port: 465, Security: config.TLS}
+)
 
 func (f *accountForm) init() {
 	if f.open != nil {
 		return
 	}
-	f.open, f.server, f.busy = ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
-	f.email, f.password, f.name, f.username = ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")
+	f.open, f.server, f.browser, f.busy = ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	f.pick, f.email, f.password, f.name, f.username = ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")
+	f.clientID, f.secret = ui.NewSignal(""), ui.NewSignal("")
 	f.step, f.err = ui.NewSignal(""), ui.NewSignal("")
 	f.imap, f.smtp = newServerFields(config.Server{}, imapProtocol), newServerFields(config.Server{}, smtpProtocol)
 }
 
 func (f *accountForm) start() {
 	f.init()
-	for _, sig := range []*ui.Signal[string]{f.email, f.password, f.name, f.username, f.step, f.err} {
+	f.stop()
+	for _, sig := range []*ui.Signal[string]{f.pick, f.email, f.password, f.name, f.username, f.clientID, f.secret, f.step, f.err} {
 		sig.Set("")
 	}
 	f.imap.set(config.Server{}, imapProtocol)
 	f.smtp.set(config.Server{}, smtpProtocol)
 	f.server.Set(false)
-	f.busy.Set(false)
-	f.cancel = nil
+	f.browser.Set(false)
 	f.open.Set(true)
+}
+
+// stop stops the sign-in or the check the dialog is waiting for.
+func (f *accountForm) stop() {
+	f.gen++
+	if f.cancel != nil {
+		f.cancel()
+		f.cancel = nil
+	}
+	f.busy.Set(false)
+}
+
+// begin starts work the dialog waits for, and gives its generation.
+func (f *accountForm) begin(step string, cancel func()) int {
+	f.stop()
+	f.cancel = cancel
+	f.busy.Set(true)
+	f.err.Set("")
+	f.step.Set(step)
+	return f.gen
 }
 
 var (
@@ -201,66 +242,227 @@ func formError(err *ui.Signal[string]) {
 func (a *App) accountDialog() {
 	f := &a.form
 	f.init()
+	ui.Watch(f.open.Get, func(open, _ bool) {
+		if !open {
+			f.stop()
+		}
+	})
 	ui.Dialog(f.open, func(ui.Element) {
 		ui.Column().Style(s.Width(440), s.Gap(16)).Children(func() {
-			ui.Text(locales.AccountAdd()).Style(dialogTitle)
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				for _, k := range []struct{ kind, label, missing string }{
-					{config.KindGmail, locales.AccountSignInGoogle(), locales.AccountNoClientID("Google")},
-					{config.KindGraph, locales.AccountSignInMicrosoft(), locales.AccountNoClientID("Microsoft")},
-				} {
-					btn := kit.Button(k.label).Key("signin-" + k.kind).Style(s.Grow(1)).
-						Disabled(func() bool { return f.busy.Get() || !a.provider(k.kind).Configured() })
-					// The dialog is made as it opens, and Settings cannot change while it shows.
-					if !a.provider(k.kind).Configured() {
-						btn.Tooltip(k.missing)
-					}
-					btn.OnClick(func() { a.signIn(k.kind, "") })
-				}
+			ui.Show(func() bool { return f.pick.Get() == "" }, a.pickProvider, func() {
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Margin(0, 0, 0, -8)).Children(func() {
+					kit.IconButton("back", iconChevronLeft, locales.AccountBack(), locales.AccountBack()).Disabled(f.busy).OnClick(func() {
+						f.err.Set("")
+						f.pick.Set("")
+					})
+					ui.Text(func() string { return providerTitle(f.pick.Get()) }).Style(dialogTitle)
+				})
+				ui.Show(func() bool { return f.pick.Get() == pickGoogle }, a.googleStep)
+				ui.Show(func() bool { return f.pick.Get() == pickMicrosoft }, a.microsoftStep)
+				ui.Show(func() bool { return f.pick.Get() == pickOther }, a.otherStep)
 			})
-			ui.Column().Style(s.Gap(12)).Children(func() {
-				ui.Field(locales.AccountEmail(), func() {
-					ui.TextInput(f.email).Placeholder("you@example.com").Key("email").AutoFocus().Disabled(f.busy)
-				})
-				ui.Field(locales.AccountPassword(), func() {
-					ui.TextInput(f.password).Password(true).Key("password").Disabled(f.busy)
-				})
-				ui.Field(locales.AccountYourName(), func() {
-					ui.TextInput(f.name).Placeholder(locales.AccountYourNameHint()).Key("name").Disabled(f.busy)
-				})
-				ui.Collapsible(locales.AccountServerSettings(), f.server, func() {
-					ui.Column().Style(s.Gap(12), s.Padding(8, 0, 0)).Children(func() {
-						serverInputs(imapProtocol, f.imap, locales.AccountAutomatic(), f.busy)
-						serverInputs(smtpProtocol, f.smtp, locales.AccountAutomatic(), f.busy)
-						ui.Field(locales.AccountUsername(), func() {
-							ui.TextInput(f.username).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
-						})
+		})
+	})
+}
+
+func providerTitle(pick string) string {
+	switch pick {
+	case pickGoogle:
+		return "Gmail"
+	case pickMicrosoft:
+		return "Outlook / Microsoft 365"
+	}
+	return locales.AccountOtherMail()
+}
+
+// pickProvider lists the providers, as Apple Mail and Outlook do before
+// they ask for anything.
+func (a *App) pickProvider() {
+	f := &a.form
+	ui.Text(locales.AccountAdd()).Style(dialogTitle)
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		for _, p := range []string{pickGoogle, pickMicrosoft, pickOther} {
+			label := providerTitle(p)
+			kit.Button("").Key("pick-"+p).Label(label).Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(label).Style(s.Grow(1))
+				ui.Icon(iconChevronRight).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+			}).OnClick(func() { a.openProvider(p) })
+		}
+	})
+	ui.Row().Style(s.Justify(s.End)).Children(func() {
+		kit.Button(locales.Cancel()).OnClick(func() { f.open.Set(false) })
+	})
+}
+
+// openProvider shows a provider's step. Microsoft has a single way in, which
+// starts at once when its client is set.
+func (a *App) openProvider(pick string) {
+	f := &a.form
+	f.err.Set("")
+	switch pick {
+	case pickGoogle:
+		f.clientID.Set(a.settings.GoogleClientID)
+		f.secret.Set(a.settings.GoogleClientSecret)
+	case pickMicrosoft:
+		f.clientID.Set(a.settings.MicrosoftClientID)
+	}
+	f.pick.Set(pick)
+	if pick == pickMicrosoft && a.provider(config.KindGraph).Configured() {
+		a.signIn(config.KindGraph, "")
+	}
+}
+
+// formButtons ends a step of the dialog: what it waits for, Cancel, and
+// the step's action, which Enter presses.
+func (a *App) formButtons(label string, primary bool, ready func() bool, do func()) {
+	f := &a.form
+	ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+		ui.Show(f.busy, func() {
+			ui.Spinner()
+			ui.Text(f.step).Style(mutedGrow)
+		})
+		kit.Button(locales.Cancel()).OnClick(func() { f.open.Set(false) })
+		off := func() bool { return f.busy.Get() || !ready() }
+		if primary {
+			ui.PrimaryButton(label).Key("submit").Disabled(off).OnClick(do)
+		} else {
+			kit.Button(label).Key("submit").Disabled(off).OnClick(do)
+		}
+		ui.Shortcut(0, ui.KeyEnter, func() {
+			if !ui.Untrack(off) {
+				do()
+			}
+		})
+	})
+}
+
+func (a *App) addressFields(password string) {
+	f := &a.form
+	ui.Field(locales.AccountEmail(), func() {
+		ui.TextInput(f.email).Placeholder("you@example.com").Key("email").AutoFocus().Disabled(f.busy)
+	})
+	ui.Field(password, func() {
+		ui.TextInput(f.password).Password(true).Key("password").Disabled(f.busy)
+	})
+}
+
+func (a *App) nameField() {
+	f := &a.form
+	ui.Field(locales.AccountYourName(), func() {
+		ui.TextInput(f.name).Placeholder(locales.AccountYourNameHint()).Key("name").Disabled(f.busy)
+	})
+}
+
+func (a *App) passwordReady() bool {
+	f := &a.form
+	return strings.Contains(f.email.Get(), "@") && f.password.Get() != ""
+}
+
+// googleStep signs in to Gmail in the browser when the user has a Google
+// client, and with an app password over IMAP otherwise.
+func (a *App) googleStep() {
+	f := &a.form
+	browser := a.provider(config.KindGmail).Configured()
+	if browser {
+		ui.PrimaryButton(locales.AccountSignInGoogle()).Key("signin-gmail").Disabled(f.busy).
+			OnClick(func() { a.signIn(config.KindGmail, "") })
+		kit.Muted(locales.AccountOrAppPassword())
+	}
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		a.addressFields(locales.AccountAppPassword())
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true), s.Margin(-8, 0, 0)).Children(func() {
+			kit.Muted(locales.AccountAppPasswordNote())
+			kit.Link(locales.AccountAppPasswordCreate(), "https://myaccount.google.com/apppasswords")
+		})
+		a.nameField()
+		if !browser {
+			ui.Collapsible(locales.AccountGoogleBrowser(), f.browser, func() {
+				ui.Column().Style(s.Gap(12), s.Padding(8, 0, 0)).Children(func() {
+					kit.Muted(locales.AccountGoogleClientSteps())
+					kit.Link(locales.AccountOpenGoogleCloud(), "https://console.cloud.google.com/auth/clients")
+					ui.Field(locales.ClientsGoogleID(), func() {
+						ui.TextInput(f.clientID).Key("client-id").Disabled(f.busy)
+					})
+					ui.Field(locales.ClientsGoogleSecret(), func() {
+						ui.TextInput(f.secret).Password(true).Key("client-secret").Disabled(f.busy)
+					})
+					ui.Row().Children(func() {
+						kit.Button(locales.AccountSignInGoogle()).Key("signin-gmail").
+							Disabled(func() bool { return f.busy.Get() || strings.TrimSpace(f.clientID.Get()) == "" }).
+							OnClick(func() {
+								a.keepClient(config.KindGmail)
+								a.signIn(config.KindGmail, "")
+							})
 					})
 				})
 			})
-			formError(f.err)
-			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-				ui.Show(f.busy, func() {
-					ui.Spinner()
-					ui.Text(f.step).Style(mutedGrow)
-				})
-				kit.Button(locales.Cancel()).OnClick(func() {
-					if f.cancel != nil {
-						f.cancel()
-					}
-					f.open.Set(false)
-				})
-				ui.PrimaryButton(locales.AccountAddButton()).
-					Disabled(func() bool { return f.busy.Get() || !strings.Contains(f.email.Get(), "@") || f.password.Get() == "" }).
-					OnClick(a.addAccount)
-				ui.Shortcut(0, ui.KeyEnter, func() {
-					if !f.busy.Peek() && f.password.Peek() != "" {
-						a.addAccount()
-					}
+		}
+	})
+	formError(f.err)
+	a.formButtons(locales.AccountAddButton(), !browser, a.passwordReady, a.addAccount)
+}
+
+// microsoftStep signs in in the browser, which needs the client of an app
+// the user registered with Microsoft.
+func (a *App) microsoftStep() {
+	f := &a.form
+	if !a.provider(config.KindGraph).Configured() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			kit.Muted(locales.AccountMicrosoftClientSteps())
+			kit.Link(locales.AccountOpenEntra(), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")
+			ui.Field(locales.ClientsMicrosoftID(), func() {
+				ui.TextInput(f.clientID).Key("client-id").AutoFocus().Disabled(f.busy)
+			})
+		})
+	}
+	formError(f.err)
+	a.formButtons(locales.AccountSignInMicrosoft(), true,
+		func() bool { return strings.TrimSpace(f.clientID.Get()) != "" },
+		func() {
+			a.keepClient(config.KindGraph)
+			a.signIn(config.KindGraph, "")
+		})
+}
+
+// otherStep adds an IMAP account, finding its servers unless the user
+// gives them.
+func (a *App) otherStep() {
+	f := &a.form
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		a.addressFields(locales.AccountPassword())
+		a.nameField()
+		ui.Collapsible(locales.AccountServerSettings(), f.server, func() {
+			ui.Column().Style(s.Gap(12), s.Padding(8, 0, 0)).Children(func() {
+				serverInputs(imapProtocol, f.imap, locales.AccountAutomatic(), f.busy)
+				serverInputs(smtpProtocol, f.smtp, locales.AccountAutomatic(), f.busy)
+				ui.Field(locales.AccountUsername(), func() {
+					ui.TextInput(f.username).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
 				})
 			})
 		})
 	})
+	formError(f.err)
+	a.formButtons(locales.AccountAddButton(), true, a.passwordReady, a.addAccount)
+}
+
+// keepClient keeps the client typed in the dialog in Settings, where
+// sign-ins look for it.
+func (a *App) keepClient(kind string) {
+	f := &a.form
+	id := strings.TrimSpace(f.clientID.Peek())
+	if kind == config.KindGmail {
+		secret := strings.TrimSpace(f.secret.Peek())
+		if a.settings.GoogleClientID == id && a.settings.GoogleClientSecret == secret {
+			return
+		}
+		a.settings.GoogleClientID, a.settings.GoogleClientSecret = id, secret
+	} else {
+		if a.settings.MicrosoftClientID == id {
+			return
+		}
+		a.settings.MicrosoftClientID = id
+	}
+	a.saveSettings()
 }
 
 // addAccount finds the IMAP server when the form leaves it blank, signs in
@@ -268,30 +470,37 @@ func (a *App) accountDialog() {
 // is looked for after.
 func (a *App) addAccount() {
 	f := &a.form
-	server, err := f.imap.server(imapProtocol)
-	var smtp config.Server
-	if err == nil && !f.smtp.blank() {
-		smtp, err = f.smtp.server(smtpProtocol)
+	var server, smtp config.Server
+	var err error
+	if f.pick.Peek() == pickGoogle {
+		server, smtp = gmailIMAP, gmailSMTP
+	} else {
+		server, err = f.imap.server(imapProtocol)
+		if err == nil && !f.smtp.blank() {
+			smtp, err = f.smtp.server(smtpProtocol)
+		}
 	}
 	if err != nil {
 		f.err.Set(err.Error())
 		return
 	}
-	f.busy.Set(true)
-	f.err.Set("")
-	f.step.Set(locales.AccountSigningIn())
+	step := locales.AccountSigningIn()
 	if server.Host == "" {
-		f.step.Set(locales.AccountFindingServer())
+		step = locales.AccountFindingServer()
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	gen := f.begin(step, cancel)
 	email, password, name, username := strings.TrimSpace(f.email.Peek()), f.password.Peek(), f.name.Peek(), strings.TrimSpace(f.username.Peek())
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		if server.Host == "" {
 			found, err := discover.IMAP(ctx, email, a.http)
 			if err != nil {
 				a.post(func() {
-					f.busy.Set(false)
+					if f.gen != gen {
+						return
+					}
+					f.stop()
 					f.server.Set(true)
 					f.err.Set(locales.AccountNoImapServer())
 				})
@@ -299,6 +508,9 @@ func (a *App) addAccount() {
 			}
 			server = found
 			a.post(func() {
+				if f.gen != gen {
+					return
+				}
 				f.imap.set(server, imapProtocol)
 				f.step.Set(locales.AccountSigningIn())
 			})
@@ -308,9 +520,14 @@ func (a *App) addAccount() {
 		}
 		err := testServers(ctx, server, smtp, username, password)
 		a.post(func() {
-			f.busy.Set(false)
+			if f.gen != gen {
+				return
+			}
+			f.stop()
 			if err != nil {
-				f.server.Set(true)
+				if f.pick.Peek() == pickOther {
+					f.server.Set(true)
+				}
 				f.err.Set(err.Error())
 				return
 			}

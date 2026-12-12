@@ -128,12 +128,10 @@ func (f failing) Token() (*oauth2.Token, error) { return nil, f.err }
 func (a *App) signIn(kind, id string) {
 	f := &a.form
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	gen := 0
 	if id == "" {
 		f.init()
-		f.busy.Set(true)
-		f.err.Set("")
-		f.step.Set(locales.SignInInBrowser())
-		f.cancel = cancel
+		gen = f.begin(locales.SignInInBrowser(), cancel)
 	} else {
 		a.signing.Set(id)
 	}
@@ -161,8 +159,10 @@ func (a *App) signIn(kind, id string) {
 				}
 				return
 			}
-			f.busy.Set(false)
-			f.cancel = nil
+			if f.gen != gen {
+				return
+			}
+			f.stop()
 			if err == nil {
 				err = a.addSignedIn(kind, prof, p, tok)
 			}

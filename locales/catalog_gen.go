@@ -1043,20 +1043,136 @@ func (msgs Messages) AccountSignInMicrosoft() string {
 	return Catalog.Format(msgs.locale, "accountSignInMicrosoft", nil)
 }
 
-// AccountNoClientID says "First enter a {provider} client ID in Settings, under “Gmail and Microsoft sign-in”."
+// AccountBack says "Back"
 // in the language the app shows.
-//
-// Why the Sign in with Google or Microsoft button is disabled.
-func AccountNoClientID(provider string) string {
-	return i18n.Say(func(l string) string { return In(l).AccountNoClientID(provider) })
+func AccountBack() string {
+	return i18n.Say(func(l string) string { return In(l).AccountBack() })
 }
 
-// AccountNoClientID says "First enter a {provider} client ID in Settings, under “Gmail and Microsoft sign-in”."
+// AccountBack says "Back"
 // in the language of msgs.
-//
-// Why the Sign in with Google or Microsoft button is disabled.
-func (msgs Messages) AccountNoClientID(provider string) string {
-	return Catalog.Format(msgs.locale, "accountNoClientID", map[string]any{"provider": provider})
+func (msgs Messages) AccountBack() string {
+	return Catalog.Format(msgs.locale, "accountBack", nil)
+}
+
+// AccountOtherMail says "Other email"
+// in the language the app shows.
+func AccountOtherMail() string {
+	return i18n.Say(func(l string) string { return In(l).AccountOtherMail() })
+}
+
+// AccountOtherMail says "Other email"
+// in the language of msgs.
+func (msgs Messages) AccountOtherMail() string {
+	return Catalog.Format(msgs.locale, "accountOtherMail", nil)
+}
+
+// AccountAppPassword says "App password"
+// in the language the app shows.
+func AccountAppPassword() string {
+	return i18n.Say(func(l string) string { return In(l).AccountAppPassword() })
+}
+
+// AccountAppPassword says "App password"
+// in the language of msgs.
+func (msgs Messages) AccountAppPassword() string {
+	return Catalog.Format(msgs.locale, "accountAppPassword", nil)
+}
+
+// AccountAppPasswordNote says "Needs 2-Step Verification on the Google Account."
+// in the language the app shows.
+func AccountAppPasswordNote() string {
+	return i18n.Say(func(l string) string { return In(l).AccountAppPasswordNote() })
+}
+
+// AccountAppPasswordNote says "Needs 2-Step Verification on the Google Account."
+// in the language of msgs.
+func (msgs Messages) AccountAppPasswordNote() string {
+	return Catalog.Format(msgs.locale, "accountAppPasswordNote", nil)
+}
+
+// AccountAppPasswordCreate says "Create an app password"
+// in the language the app shows.
+func AccountAppPasswordCreate() string {
+	return i18n.Say(func(l string) string { return In(l).AccountAppPasswordCreate() })
+}
+
+// AccountAppPasswordCreate says "Create an app password"
+// in the language of msgs.
+func (msgs Messages) AccountAppPasswordCreate() string {
+	return Catalog.Format(msgs.locale, "accountAppPasswordCreate", nil)
+}
+
+// AccountOrAppPassword says "Or use an app password:"
+// in the language the app shows.
+func AccountOrAppPassword() string {
+	return i18n.Say(func(l string) string { return In(l).AccountOrAppPassword() })
+}
+
+// AccountOrAppPassword says "Or use an app password:"
+// in the language of msgs.
+func (msgs Messages) AccountOrAppPassword() string {
+	return Catalog.Format(msgs.locale, "accountOrAppPassword", nil)
+}
+
+// AccountGoogleBrowser says "Sign in in the browser"
+// in the language the app shows.
+func AccountGoogleBrowser() string {
+	return i18n.Say(func(l string) string { return In(l).AccountGoogleBrowser() })
+}
+
+// AccountGoogleBrowser says "Sign in in the browser"
+// in the language of msgs.
+func (msgs Messages) AccountGoogleBrowser() string {
+	return Catalog.Format(msgs.locale, "accountGoogleBrowser", nil)
+}
+
+// AccountGoogleClientSteps says "First, in Google Cloud, enable the Gmail API (and the CalDAV API for the calendar), add your address as a test user, …"
+// in the language the app shows.
+func AccountGoogleClientSteps() string {
+	return i18n.Say(func(l string) string { return In(l).AccountGoogleClientSteps() })
+}
+
+// AccountGoogleClientSteps says "First, in Google Cloud, enable the Gmail API (and the CalDAV API for the calendar), add your address as a test user, …"
+// in the language of msgs.
+func (msgs Messages) AccountGoogleClientSteps() string {
+	return Catalog.Format(msgs.locale, "accountGoogleClientSteps", nil)
+}
+
+// AccountOpenGoogleCloud says "Open Google Cloud"
+// in the language the app shows.
+func AccountOpenGoogleCloud() string {
+	return i18n.Say(func(l string) string { return In(l).AccountOpenGoogleCloud() })
+}
+
+// AccountOpenGoogleCloud says "Open Google Cloud"
+// in the language of msgs.
+func (msgs Messages) AccountOpenGoogleCloud() string {
+	return Catalog.Format(msgs.locale, "accountOpenGoogleCloud", nil)
+}
+
+// AccountMicrosoftClientSteps says "Microsoft accounts sign in in the browser, through an app registered in Microsoft Entra: choose “Accounts in any or…"
+// in the language the app shows.
+func AccountMicrosoftClientSteps() string {
+	return i18n.Say(func(l string) string { return In(l).AccountMicrosoftClientSteps() })
+}
+
+// AccountMicrosoftClientSteps says "Microsoft accounts sign in in the browser, through an app registered in Microsoft Entra: choose “Accounts in any or…"
+// in the language of msgs.
+func (msgs Messages) AccountMicrosoftClientSteps() string {
+	return Catalog.Format(msgs.locale, "accountMicrosoftClientSteps", nil)
+}
+
+// AccountOpenEntra says "Open Microsoft Entra"
+// in the language the app shows.
+func AccountOpenEntra() string {
+	return i18n.Say(func(l string) string { return In(l).AccountOpenEntra() })
+}
+
+// AccountOpenEntra says "Open Microsoft Entra"
+// in the language of msgs.
+func (msgs Messages) AccountOpenEntra() string {
+	return Catalog.Format(msgs.locale, "accountOpenEntra", nil)
 }
 
 // AccountEmail says "Email address"
