@@ -938,7 +938,7 @@ Apache License
    limitations under the License.
 
 
-==== github.com/egoist/mygo v1.0.0-beta.11.0.20261212014528-bf9c0d77cf49 ====
+==== github.com/egoist/mygo v1.0.0-beta.13 ====
 
 MIT License
 
