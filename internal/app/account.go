@@ -114,10 +114,10 @@ func serverInputs(p protocol, f serverFields, placeholder string, busy *ui.Signa
 	}
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		ui.Field(locales.AccountServer(p.name), func() {
-			ui.TextInput(f.host).Placeholder(placeholder).Key(key + "host").Disabled(busy)
+			ui.TextInput(f.host).Keyboard(ui.KeyboardURL).Placeholder(placeholder).Key(key + "host").Disabled(busy)
 		}).Style(s.Grow(1))
 		ui.Field(locales.AccountPort(), func() {
-			ui.TextInput(f.port).Key(key + "port").Style(s.Width(64)).Disabled(busy)
+			ui.TextInput(f.port).Keyboard(ui.KeyboardNumber).Key(key + "port").Style(s.Width(64)).Disabled(busy)
 		})
 		ui.Field(locales.AccountSecurity(), func() {
 			labels := make([]string, len(securityNames))
@@ -344,7 +344,7 @@ func (a *App) formButtons(label string, primary bool, ready func() bool, do func
 func (a *App) addressFields(password string) {
 	f := &a.form
 	ui.Field(locales.AccountEmail(), func() {
-		ui.TextInput(f.email).Placeholder("you@example.com").Key("email").AutoFocus().Disabled(f.busy)
+		ui.TextInput(f.email).Keyboard(ui.KeyboardEmail).Placeholder("you@example.com").Key("email").AutoFocus().Disabled(f.busy)
 	})
 	ui.Field(password, func() {
 		ui.TextInput(f.password).Password(true).Key("password").Disabled(f.busy)
@@ -386,7 +386,7 @@ func (a *App) googleStep() {
 					kit.Muted(locales.AccountGoogleClientSteps())
 					kit.Link(locales.AccountOpenGoogleCloud(), "https://console.cloud.google.com/auth/clients")
 					ui.Field(locales.ClientsGoogleID(), func() {
-						ui.TextInput(f.clientID).Key("client-id").Disabled(f.busy)
+						ui.TextInput(f.clientID).Keyboard(ui.KeyboardASCII).Key("client-id").Disabled(f.busy)
 					})
 					ui.Field(locales.ClientsGoogleSecret(), func() {
 						ui.TextInput(f.secret).Password(true).Key("client-secret").Disabled(f.busy)
@@ -416,7 +416,7 @@ func (a *App) microsoftStep() {
 			kit.Muted(locales.AccountMicrosoftClientSteps())
 			kit.Link(locales.AccountOpenEntra(), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")
 			ui.Field(locales.ClientsMicrosoftID(), func() {
-				ui.TextInput(f.clientID).Key("client-id").AutoFocus().Disabled(f.busy)
+				ui.TextInput(f.clientID).Keyboard(ui.KeyboardASCII).Key("client-id").AutoFocus().Disabled(f.busy)
 			})
 		})
 	}
@@ -441,7 +441,7 @@ func (a *App) otherStep() {
 				serverInputs(imapProtocol, f.imap, locales.AccountAutomatic(), f.busy)
 				serverInputs(smtpProtocol, f.smtp, locales.AccountAutomatic(), f.busy)
 				ui.Field(locales.AccountUsername(), func() {
-					ui.TextInput(f.username).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
+					ui.TextInput(f.username).Keyboard(ui.KeyboardASCII).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
 				})
 			})
 		})
@@ -607,10 +607,10 @@ func (a *App) serverDialog() {
 				serverInputs(imapProtocol, f.imap, "imap.example.com", f.busy)
 				serverInputs(smtpProtocol, f.smtp, locales.AccountAutomatic(), f.busy)
 				ui.Field(locales.AccountCalendarServer(), func() {
-					ui.TextInput(f.caldav).Placeholder(locales.AccountAutomatic()).Key("caldav").Disabled(f.busy)
+					ui.TextInput(f.caldav).Keyboard(ui.KeyboardURL).Placeholder(locales.AccountAutomatic()).Key("caldav").Disabled(f.busy)
 				})
 				ui.Field(locales.AccountUsername(), func() {
-					ui.TextInput(f.username).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
+					ui.TextInput(f.username).Keyboard(ui.KeyboardASCII).Placeholder(locales.AccountUsernameHint()).Key("username").Disabled(f.busy)
 				})
 				ui.Field(locales.AccountPassword(), func() {
 					ui.TextInput(f.password).Password(true).Placeholder(locales.AccountPasswordUnchanged()).Key("password").Disabled(f.busy)

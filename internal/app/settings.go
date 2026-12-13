@@ -315,7 +315,7 @@ func (a *App) identityDialog() {
 			ui.For(f.aliases, func(r aliasRow) int { return r.id }, func(r aliasRow) {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.TextInput(r.name).Placeholder(locales.SettingsAliasName()).Key("alias-name").Label(locales.SettingsAliasNameLabel()).Style(s.Width(150))
-					ui.TextInput(r.email).Placeholder(locales.SettingsAliasAddress()).Key("alias-email").Label(locales.SettingsAliasAddressLabel()).Style(s.Grow(1))
+					ui.TextInput(r.email).Keyboard(ui.KeyboardEmail).Placeholder(locales.SettingsAliasAddress()).Key("alias-email").Label(locales.SettingsAliasAddressLabel()).Style(s.Grow(1))
 					kit.IconButton("remove", iconClose, locales.SettingsRemoveAlias(), "").OnClick(func() {
 						f.aliases.Set(slices.DeleteFunc(slices.Clone(f.aliases.Peek()), func(x aliasRow) bool { return x.id == r.id }))
 					})

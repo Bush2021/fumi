@@ -157,7 +157,7 @@ func (a *App) subscriptionDialog() {
 			ui.Text(locales.SubscribeTitle()).Style(style.FontSize(20), style.FontWeight(600))
 			ui.Column().Style(style.Gap(12)).Children(func() {
 				ui.Field(locales.SubscribeAddress(), func() {
-					ui.TextInput(f.address).Placeholder("https://example.com/calendar.ics").OnSubmit(enter).Key("subscribe-address").AutoFocus().Disabled(f.busy)
+					ui.TextInput(f.address).Keyboard(ui.KeyboardURL).Placeholder("https://example.com/calendar.ics").OnSubmit(enter).Key("subscribe-address").AutoFocus().Disabled(f.busy)
 				})
 				ui.Field(locales.SubscribeName(), func() {
 					ui.TextInput(f.name).Placeholder(locales.SubscribeNameHint()).OnSubmit(enter).Key("subscribe-name").Disabled(f.busy)

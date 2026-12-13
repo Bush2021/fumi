@@ -138,7 +138,7 @@ func (fb *formatBar) linkPopover(doc *richtext.Document, editor *ui.Element) {
 			ui.TextInput(fb.linkText).Placeholder(locales.EditorLinkTextPlaceholder()).OnSubmit(apply).
 				Key("link-text").Label(locales.EditorLinkText()).Style(s.Width(s.Fill)).AutoFocus()
 		}
-		url := ui.TextInput(fb.linkURL).Placeholder("https://").OnSubmit(apply).
+		url := ui.TextInput(fb.linkURL).Keyboard(ui.KeyboardURL).Placeholder("https://").OnSubmit(apply).
 			Key("link-url").Label(locales.EditorLinkAddress()).Style(s.Width(s.Fill))
 		if !withText {
 			url.AutoFocus()

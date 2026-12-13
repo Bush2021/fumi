@@ -25,7 +25,7 @@ func (a *App) clientSettings() {
 		} {
 			kit.SettingRow(f.label, f.detail, func() {
 				value := ui.NewSignal(*f.value)
-				ui.TextInput(value).Password(f.secret).Key("input").Label(f.label).Style(s.Width(300)).OnChange(func() {
+				ui.TextInput(value).Keyboard(ui.KeyboardASCII).Password(f.secret).Key("input").Label(f.label).Style(s.Width(300)).OnChange(func() {
 					*f.value = value.Peek()
 					a.saveSettings()
 				})
