@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"maps"
 	"net/url"
 	"slices"
@@ -569,6 +570,9 @@ type serverForm struct {
 	caldav             *ui.Signal[string]
 	busy               *ui.Signal[bool]
 	err                *ui.Signal[string]
+	// gen changes as the dialog opens, so that a check of the servers
+	// finishing after it was opened again keeps nothing.
+	gen int
 }
 
 func (f *serverForm) init() {
@@ -591,6 +595,7 @@ func (a *App) editServers(acc config.Account) {
 	f.caldav.Set(acc.CalDAV)
 	f.busy.Set(false)
 	f.err.Set("")
+	f.gen++
 	f.open.Set(true)
 }
 
@@ -655,7 +660,7 @@ func (a *App) saveServers() {
 	if username == "" {
 		username = acc.Email
 	}
-	password := f.password.Peek()
+	password, gen := f.password.Peek(), f.gen
 	f.busy.Set(true)
 	f.err.Set("")
 	go func() {
@@ -674,6 +679,9 @@ func (a *App) saveServers() {
 			err = testServers(ctx, imap, smtp, username, pw)
 		}
 		a.post(func() {
+			if f.gen != gen || !f.open.Peek() {
+				return
+			}
 			f.busy.Set(false)
 			if err != nil {
 				f.err.Set(err.Error())
@@ -694,6 +702,11 @@ func (a *App) saveServers() {
 			}
 			if password != "" {
 				if err := a.secrets.Set(acc.SecretKey(), []byte(password)); err != nil {
+					// The servers go back to the ones the kept password is for.
+					a.accounts.List[i] = old
+					if err := a.saveAccounts(); err != nil {
+						log.Printf("accounts: %v", err)
+					}
 					f.err.Set(locales.AccountPasswordNotSaved(err.Error()))
 					return
 				}

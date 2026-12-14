@@ -48,6 +48,44 @@ func TestServerDialog(t *testing.T) {
 	}
 }
 
+// A check of the servers that ends after the dialog was closed and
+// opened again keeps nothing and leaves the new dialog alone.
+func TestServerDialogReopened(t *testing.T) {
+	h := newHarness(t, false)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	f := &h.servers
+	h.editServers(h.accounts.List[0])
+	h.settle()
+	f.imap.host.Set("127.0.0.1")
+	f.imap.security.Set("none")
+	f.imap.port.Set(strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+	h.tt.Click("保存")
+	h.tt.Frame()
+	if !f.busy.Peek() {
+		t.Fatalf("the check did not start: %q", f.err.Peek())
+	}
+	h.tt.Click("取消")
+	h.tt.Frame()
+	h.editServers(h.accounts.List[0])
+	h.settle()
+	if !f.open.Peek() || f.err.Peek() != "" || f.imap.host.Peek() != "mail.example.org" || h.accounts.List[0].IMAP.Host != "mail.example.org" {
+		t.Errorf("open %v, error %q, field %q, account %+v", f.open.Peek(), f.err.Peek(), f.imap.host.Peek(), h.accounts.List[0].IMAP)
+	}
+}
+
 func TestAddAccountWithSMTP(t *testing.T) {
 	h := newHarness(t, false)
 	h.form.start()
