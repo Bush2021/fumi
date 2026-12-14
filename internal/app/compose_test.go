@@ -20,6 +20,7 @@ import (
 	"github.com/Bush2021/fumi/internal/mailmime"
 	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
+	"github.com/Bush2021/fumi/locales"
 )
 
 func TestReply(t *testing.T) {
@@ -197,7 +198,7 @@ func TestSendFails(t *testing.T) {
 	f.refuse = errors.New("connection reset")
 	var shown []mygo.NotificationOptions
 	h.showNotification = func(o mygo.NotificationOptions) { shown = append(shown, o) }
-	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@example.org", Rcpt: []string{"lin@example.com"}, Subject: "周报"}, []byte("raw"), []byte("raw"))
+	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@example.org", Rcpt: []string{"lin@example.com"}, Subject: "周报"}, []byte("raw"), []byte("raw"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +268,53 @@ func TestUndoSend(t *testing.T) {
 	// The draft goes back to the server after its copy there was deleted.
 	if want := []string{"discard draft " + id, "save draft " + id}; !slices.Equal(f.boxes, want) {
 		t.Errorf("drafts on the server %q, want %q", f.boxes, want)
+	}
+}
+
+// After a restart a message leaves the outbox only once its draft opens.
+func TestUndoSendWithoutDraft(t *testing.T) {
+	h := newHarness(t, false)
+	it, err := h.outbox.Add(mailout.Item{Account: "a", From: "me@example.org", Rcpt: []string{"lin@example.com"}, Subject: "周报",
+		MessageID: "<gone@example.org>", Due: time.Now().Add(time.Hour)}, []byte("raw"), []byte("raw"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.unsend(it.ID)
+	h.settle()
+	if items, _ := h.outbox.List(); len(items) != 1 {
+		t.Errorf("outbox %+v", items)
+	}
+	if h.inline.Peek() != nil {
+		t.Error("a composer opened")
+	}
+}
+
+// The time to take a message back starts once it is in the outbox.
+func TestUndoSendCountsFromOutbox(t *testing.T) {
+	h := newHarness(t, false)
+	cm := newComposer("a", richtext.NewText("收到"))
+	cm.to.Set([]string{"lin@example.com"})
+	cm.subject.Set("周报")
+	h.inline.Set(cm)
+	h.settle()
+	h.send(cm, time.Time{})
+	h.settle()
+	items, _ := h.outbox.List()
+	if len(items) != 1 || items[0].Due.Sub(items[0].Created) < h.undoSend() {
+		t.Fatalf("outbox %+v", items)
+	}
+}
+
+// A message already due when its toast shows offers no undo.
+func TestSentWhenDue(t *testing.T) {
+	h := newHarness(t, false)
+	cm := newComposer("a", richtext.NewText("收到"))
+	h.inline.Set(cm)
+	h.settle()
+	h.sent(cm, false, false)(mailout.Item{ID: "late", Account: "a", Subject: "周报", Due: time.Now().Add(-time.Second)}, nil)
+	h.settle()
+	if h.tt.HasText(locales.Undo()) || h.undoing.Has("late") {
+		t.Errorf("undo offered: %q", h.tt.Texts())
 	}
 }
 

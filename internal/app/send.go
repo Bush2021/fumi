@@ -201,8 +201,15 @@ func (a *App) sendFailed(it mailout.Item, err error, stuck bool) {
 // it again in a composer, as a draft.
 func (a *App) unsend(id string) {
 	go func() {
-		it, ok, err := a.outbox.Cancel(id)
 		cm := onMain(a, func() *composer { return a.unsent[id] })
+		ok, err := true, error(nil)
+		if cm == nil {
+			cm, ok, err = a.outboxDraft(id)
+		}
+		var it mailout.Item
+		if ok && err == nil {
+			it, ok, err = a.outbox.Cancel(id)
+		}
 		if cm != nil && cm.discarding != nil {
 			<-cm.discarding
 		}
@@ -211,9 +218,6 @@ func (a *App) unsend(id string) {
 			// The archive of the thread waited for the message.
 			_, err = a.store.Undo(cm.archived.account, cm.archived.ops)
 			cm.archived, unarchived = undoPart{}, err == nil
-		}
-		if ok && err == nil && cm == nil && it.MessageID != "" {
-			cm, err = a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
 		}
 		a.post(func() {
 			delete(a.unsent, id)
@@ -246,6 +250,21 @@ func (a *App) unsend(id string) {
 			}
 		})
 	}()
+}
+
+// outboxDraft opens again the draft of a message in the outbox, before the
+// outbox lets the message go: after a restart it is all that is left of
+// the composer. False when the message is gone.
+func (a *App) outboxDraft(id string) (*composer, bool, error) {
+	it, err := a.outbox.Item(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil || it.MessageID == "" {
+		return nil, err == nil, err
+	}
+	cm, err := a.loadDraft(store.Message{Account: it.Account, MessageID: it.MessageID})
+	return cm, true, err
 }
 
 // loadOutbox reads the outbox again for the sidebar and its page.

@@ -166,7 +166,7 @@ func TestOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it, err := o.Add(Item{Account: "a", Subject: "hi"}, []byte("raw"), []byte("copy"))
+	it, err := o.Add(Item{Account: "a", Subject: "hi"}, []byte("raw"), []byte("copy"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,8 +281,8 @@ func TestOutboxCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := o.Add(Item{Subject: "a"}, []byte("raw"), []byte("copy"))
-	b, _ := o.Add(Item{Subject: "b"}, []byte("raw"), []byte("copy"))
+	a, _ := o.Add(Item{Subject: "a"}, []byte("raw"), []byte("copy"), 0)
+	b, _ := o.Add(Item{Subject: "b"}, []byte("raw"), []byte("copy"), 0)
 	if !o.Claim(b.ID) {
 		t.Fatal("no claim")
 	}

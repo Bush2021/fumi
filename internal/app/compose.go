@@ -1061,25 +1061,26 @@ func (a *App) sendAs(cm *composer, p sending) {
 		return
 	}
 	scheduled := !at.IsZero()
+	var undo time.Duration
 	if !scheduled {
-		at = time.Now().Add(a.undoSend())
+		undo = a.undoSend()
 	}
 	item := mailout.Item{Account: acc.ID, From: id.Email, Rcpt: m.Recipients(), Subject: m.Subject, Answers: cm.answers,
 		Due: at, MessageID: cm.messageID}
 	cm.queuing.Set(true)
 	cm.err.Set("")
-	queued := a.sent(cm, at, scheduled, p.archive)
+	queued := a.sent(cm, scheduled, p.archive)
 	saved := make(chan struct{})
 	a.saveLocal(cm, false, saved)
 	go func() {
 		<-saved
-		a.post(func() { a.queue(item, m, queued) })
+		a.post(func() { a.queue(item, m, undo, queued) })
 	}()
 }
 
 // sent ends a send of a composer, once its message is in the outbox or
 // failed to get there.
-func (a *App) sent(cm *composer, at time.Time, scheduled, archive bool) func(mailout.Item, error) {
+func (a *App) sent(cm *composer, scheduled, archive bool) func(mailout.Item, error) {
 	return func(it mailout.Item, err error) {
 		cm.queuing.Set(false)
 		if err != nil {
@@ -1091,17 +1092,21 @@ func (a *App) sent(cm *composer, at time.Time, scheduled, archive bool) func(mai
 		}
 		cm.sent = true
 		a.unsent[it.ID] = cm
-		a.remindLater(cm, it.Account, it.Subject, at)
+		a.remindLater(cm, it.Account, it.Subject, it.Due)
 		a.dropServerDraft(cm)
 		a.closeComposer(cm)
 		if archive {
 			a.archiveReplied(cm, it.Due)
 		}
-		timeout, now := a.undoSend(), time.Now()
-		if scheduled {
+		timeout, now, undo := time.Until(it.Due), time.Now(), true
+		switch {
+		case scheduled:
 			timeout = 8 * time.Second
-		} else {
+		case timeout > 0:
 			a.undoing.Add(it.ID)
+		default:
+			// Due already: the message may be on its way.
+			timeout, undo = 0, false
 		}
 		a.toast(func() ui.Toast {
 			title := locales.ComposeSent()
@@ -1109,17 +1114,23 @@ func (a *App) sent(cm *composer, at time.Time, scheduled, archive bool) func(mai
 				title = locales.ComposeSentArchived()
 			}
 			if scheduled {
-				title = locales.ComposeScheduled(scheduleText(at, now))
+				title = locales.ComposeScheduled(scheduleText(it.Due, now))
 			}
-			return ui.Toast{ID: "sending", Title: title, Timeout: timeout, Action: locales.Undo(),
-				OnAction: func() { a.unsend(it.ID) }, OnClose: func() { a.undoing.Delete(it.ID) }}
+			t := ui.Toast{ID: "sending", Title: title, Timeout: timeout}
+			if undo {
+				t.Action, t.OnAction, t.OnClose = locales.Undo(), func() { a.unsend(it.ID) }, func() { a.undoing.Delete(it.ID) }
+			}
+			return t
 		})
 	}
 }
 
 // queue builds a message and puts it in the outbox for the sender, then
-// calls done on the main thread with the item it made.
-func (a *App) queue(item mailout.Item, m mailout.Message, done func(mailout.Item, error)) {
+// calls done on the main thread with the item it made. With undo above
+// zero the message waits that long in the outbox, counted from when it
+// is there, so building a large message takes nothing from the user's
+// time to take it back.
+func (a *App) queue(item mailout.Item, m mailout.Message, undo time.Duration, done func(mailout.Item, error)) {
 	go func() {
 		raw, id, err := mailout.Build(m, false)
 		var kept []byte
@@ -1128,7 +1139,7 @@ func (a *App) queue(item mailout.Item, m mailout.Message, done func(mailout.Item
 			kept, _, err = mailout.Build(m, true)
 		}
 		if err == nil {
-			item, err = a.outbox.Add(item, raw, kept)
+			item, err = a.outbox.Add(item, raw, kept, undo)
 		}
 		a.post(func() {
 			if err != nil {

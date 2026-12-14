@@ -58,7 +58,9 @@ func OpenOutbox(dir string) (*Outbox, error) {
 func (o *Outbox) path(id, ext string) string { return filepath.Join(o.dir, id+ext) }
 
 // Add keeps a message to send, raw as it is sent and copy as it is kept.
-func (o *Outbox) Add(it Item, raw, copy []byte) (Item, error) {
+// With hold above zero the message is due that long after it is kept,
+// however long writing it took.
+func (o *Outbox) Add(it Item, raw, copy []byte, hold time.Duration) (Item, error) {
 	var b [8]byte
 	rand.Read(b[:])
 	it.ID = hex.EncodeToString(b[:])
@@ -70,6 +72,9 @@ func (o *Outbox) Add(it Item, raw, copy []byte) (Item, error) {
 	}
 	if err := writeFile(o.path(it.ID, ".sent.eml"), copy); err != nil {
 		return it, err
+	}
+	if hold > 0 {
+		it.Due = time.Now().Add(hold)
 	}
 	return it, o.save(it)
 }
@@ -139,18 +144,30 @@ func (o *Outbox) Release(id string) {
 func (o *Outbox) Cancel(id string) (Item, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var it Item
-	b, err := os.ReadFile(o.path(id, ".json"))
+	it, err := o.item(id)
 	if errors.Is(err, os.ErrNotExist) {
 		return it, false, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &it)
 	}
 	if err != nil || o.busy[id] || it.Sent {
 		return it, false, err
 	}
 	return it, true, o.remove(id)
+}
+
+// Item reads an item.
+func (o *Outbox) Item(id string) (Item, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.item(id)
+}
+
+func (o *Outbox) item(id string) (Item, error) {
+	var it Item
+	b, err := os.ReadFile(o.path(id, ".json"))
+	if err == nil {
+		err = json.Unmarshal(b, &it)
+	}
+	return it, err
 }
 
 // Raw returns the message to send.

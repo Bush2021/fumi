@@ -131,7 +131,7 @@ func (a *App) unsubscribe(m store.Message, u mailmime.Unsubscribe) {
 		}
 		msg := mailout.Message{From: &mail.Address{Name: id.Name, Address: id.Email}, To: []*mail.Address{{Address: addr}},
 			Subject: cmpOr(subject, "unsubscribe"), Text: cmpOr(body, "unsubscribe"), Date: time.Now()}
-		a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject}, msg,
+		a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject}, msg, 0,
 			func(_ mailout.Item, err error) { done(err) })
 	default:
 		done(mygo.Shell.OpenExternal(u.Web))

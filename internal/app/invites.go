@@ -220,7 +220,7 @@ func (a *App) answer(m store.Message, inv *invite.Invite, acc config.Account, st
 	prev, had := a.settings.Answers[key]
 	a.settings.Answers[key] = config.Answer{Status: status, Sequence: inv.Sequence}
 	a.saveSettings()
-	a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, func(_ mailout.Item, err error) {
+	a.queue(mailout.Item{Account: acc.ID, From: id.Email, Rcpt: msg.Recipients(), Subject: msg.Subject, Answers: m.ID}, msg, 0, func(_ mailout.Item, err error) {
 		if err != nil {
 			// The answer did not go: it can be given again.
 			if had {
