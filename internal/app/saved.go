@@ -38,6 +38,7 @@ func (a *App) saveSearch() {
 		return
 	}
 	a.settings.Searches = append(slices.Clone(a.settings.Searches), config.SavedSearch{Name: q, Query: q})
+	a.settings.Last = navSaved + q
 	a.saveSettings()
 	a.nav.Set(navSaved + q)
 	a.reload()

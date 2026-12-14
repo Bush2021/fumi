@@ -520,27 +520,38 @@ func (a *App) reload() {
 	}()
 }
 
-// ensureNav chooses the first account's inbox when the sidebar's choice is
-// gone or was never made.
+// ensureNav chooses the list last chosen, or else the first inbox, when
+// the sidebar's choice is gone or was never made.
 func (a *App) ensureNav() {
 	nav := a.nav.Peek()
-	if nav == navSettings || nav == navCalendar || (nav == navOutbox && len(a.outgoing.Peek()) > 0) || (strings.HasPrefix(nav, navAll) && len(a.accounts.List) > 1) {
+	if nav == navSettings || nav == navCalendar || (nav == navOutbox && len(a.outgoing.Peek()) > 0) || a.listed(nav) {
 		return
 	}
-	if _, ok := a.mailbox(nav); ok {
+	if last := a.settings.Last; a.listed(last) {
+		a.choose(last)
+	} else if home := a.homeNav(); home != "" {
+		a.choose(home)
+	}
+}
+
+// listed says whether the sidebar lists a list of threads as nav.
+func (a *App) listed(nav string) bool {
+	if role, ok := strings.CutPrefix(nav, navAll); ok {
+		return len(a.accounts.List) > 1 && slices.Contains(a.unifiedShown(), role)
+	}
+	_, box := a.mailbox(nav)
+	_, saved := a.savedSearch(nav)
+	return box || saved
+}
+
+// remember keeps nav as the list to show at the next start.
+func (a *App) remember(nav string) {
+	if a.settings.Last == nav {
 		return
 	}
-	if _, ok := a.savedSearch(nav); ok {
-		return
-	}
-	boxes := a.boxes.Peek()
-	for _, acc := range a.accounts.List {
-		for _, b := range boxes[acc.ID] {
-			if b.Role == store.RoleInbox {
-				a.choose("m" + strconv.FormatInt(b.ID, 10))
-				return
-			}
-		}
+	a.settings.Last = nav
+	if err := a.settings.Save(); err != nil {
+		log.Printf("settings: %v", err)
 	}
 }
 
@@ -588,6 +599,7 @@ func (a *App) choose(nav string) {
 	a.nav.Set(nav)
 	var src listSource
 	if sv, ok := a.savedSearch(nav); ok {
+		a.remember(nav)
 		src = listSource{query: sv.Query, unified: true}
 		a.typed.Set(sv.Query)
 		if a.list.src.Peek() != src {
@@ -603,6 +615,7 @@ func (a *App) choose(nav string) {
 	} else {
 		return
 	}
+	a.remember(nav)
 	src.filter = a.filters[nav]
 	if cur := a.list.src.Peek(); cur.unified != src.unified || cur.role != src.role || cur.mailbox != src.mailbox || cur.query != "" {
 		a.list.show(src)

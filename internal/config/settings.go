@@ -63,6 +63,8 @@ type Settings struct {
 	Rules []Rule `json:",omitempty"`
 	// Searches are the searches the user saved, which the sidebar lists.
 	Searches []SavedSearch `json:",omitempty"`
+	// Last is the list of the sidebar last chosen, shown again at start.
+	Last string `json:",omitempty"`
 	// Folded are the sections of the sidebar the user folded, by account ID,
 	// "all:" for every account's.
 	Folded []string `json:",omitempty"`
