@@ -135,7 +135,11 @@ func (a *App) makeWebView(p *webPool, win *mygo.Window) {
 		s := &webSlot{view: v, height: ui.NewSignal[float32](0), ready: ui.NewSignal(0)}
 		page := v.Page()
 		keepPage(page)
-		page.OnDidFinishLoad(func() { a.measure(s) })
+		// Measured once the DOM is there, not once the page loaded: the
+		// load waits for every remote image and style sheet, which can take
+		// seconds, and the message would show cut to the view's least height
+		// meanwhile.
+		page.OnDOMReady(func() { a.measure(s) })
 		p.slots = append(p.slots, s)
 		p.handOn(s)
 	})
@@ -169,9 +173,12 @@ func openLink(raw string) {
 	}
 }
 
-// heightJS returns the height of the message's page, at once the first
-// time, then as soon as it changes: as its images load, or as the reader's
-// width changes. A message wider than the reader is scaled down to fit.
+// heightJS returns the height of the message, at once the first time,
+// then as soon as it changes: as its images load, or as the reader's width
+// changes. A message wider than the reader is scaled down to fit. It
+// measures the message's own box, not the body: a message's style may give
+// html and body the view's height (height:100%), which would measure the
+// view itself.
 const heightJS = `
 const el = document.getElementById('fumi-mail');
 if (!el) return 0;
@@ -179,7 +186,7 @@ const fit = () => {
 	el.style.zoom = '';
 	const w = document.documentElement.clientWidth;
 	if (el.scrollWidth > w + 2) el.style.zoom = String(w / el.scrollWidth);
-	return Math.ceil(document.body.getBoundingClientRect().height);
+	return Math.ceil(el.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(el).marginBottom) || 0));
 };
 if (window.fumiHeight === undefined) {
 	window.fumiHeight = fit();
@@ -195,7 +202,7 @@ return await new Promise(resolve => {
 		}
 	});
 	ro.observe(document.documentElement);
-	ro.observe(document.body);
+	ro.observe(el);
 });
 `
 
