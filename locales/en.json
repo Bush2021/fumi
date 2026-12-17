@@ -622,6 +622,7 @@
   "searchSyntax": "Search operators",
   "searchFrom": "From",
   "searchTo": "To",
+  "searchWith": "From or to",
   "searchSubject": "Subject",
   "searchFilename": "Attachment name",
   "searchIn": "In folder",

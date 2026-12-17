@@ -30,6 +30,12 @@ func criteria(query string) (*imap.SearchCriteria, bool) {
 			case "starred", "flagged":
 				c.Flag = append(c.Flag, imap.FlagFlagged)
 			}
+		case "with":
+			field := func(key string) imap.SearchCriteria {
+				return imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: key, Value: t.Value}}}
+			}
+			c.Or = append(c.Or, [2]imap.SearchCriteria{field("From"), {Or: [][2]imap.SearchCriteria{{field("To"), field("Cc")}}}})
+			words = true
 		case "has":
 		case "":
 			c.Text = append(c.Text, t.Value)

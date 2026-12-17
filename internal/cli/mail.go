@@ -190,7 +190,7 @@ Gmail: a message must have every word, whole or as its start. Use OR
 between two terms for either, a leading - to leave one out, parentheses to
 group, and double quotes for a phrase. Put -- before a query that starts
 with -. Terms:
-  from:ada  to:bo  cc:cy  subject:invoice  filename:pdf
+  from:ada  to:bo  cc:cy  with:ada  subject:invoice  filename:pdf
   is:unread  is:read  is:starred  has:attachment  in:sent
   after:2026-12-01  before:2026-12-08  newer_than:3d  older_than:1y
   larger:2M  smaller:500K

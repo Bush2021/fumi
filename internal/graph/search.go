@@ -11,7 +11,8 @@ import (
 
 // kql is the search Graph's $search takes of what the user typed: its
 // words, and its from:, to:, cc: and subject:, which Outlook's search
-// language has too. The flags of is: the cache knows already.
+// language has too, and with: as its participants:. The flags of is:
+// the cache knows already.
 func kql(query string) string {
 	var parts []string
 	quote := func(s string) string {
@@ -25,6 +26,8 @@ func kql(query string) string {
 		switch t.Key {
 		case "from", "to", "cc", "subject":
 			parts = append(parts, t.Key+":"+quote(t.Value))
+		case "with":
+			parts = append(parts, "participants:"+quote(t.Value))
 		case "is", "has":
 		case "":
 			parts = append(parts, quote(t.Value))

@@ -597,6 +597,7 @@ func TestSearch(t *testing.T) {
 		"from:ada report is:unread": "from:ada report",
 		`subject:"two words" x`:     `subject:\"two words\" x`,
 		"is:starred":                "",
+		"with:ada x":                "participants:ada x",
 	} {
 		if got := kql(q); got != want {
 			t.Errorf("%q: %q, want %q", q, got, want)

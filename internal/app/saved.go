@@ -132,6 +132,7 @@ var searchSyntax = []struct {
 }{
 	{"from:", locales.SearchFrom},
 	{"to:", locales.SearchTo},
+	{"with:", locales.SearchWith},
 	{"subject:", locales.SearchSubject},
 	{"filename:", locales.SearchFilename},
 	{"in:", locales.SearchIn},

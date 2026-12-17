@@ -31,8 +31,8 @@ const (
 // Parse reads a search as Gmail's: terms a message must all have, OR
 // between two for either, a leading - for its absence, parentheses to
 // group, double quotes around a phrase. Terms with a key are from:, to:,
-// cc:, subject:, filename:, has:attachment, is:unread, is:read,
-// is:starred, in: a mailbox but the trash and the junk, after: and before: a date, newer_than: and
+// cc:, with: (any of the three), subject:, filename:, has:attachment,
+// is:unread, is:read, is:starred, in: a mailbox but the trash and the junk, after: and before: a date, newer_than: and
 // older_than: an age as 3d, 2w, 1m or 1y, and larger: and smaller: a
 // size as 500K or 2M.
 func Parse(s string) Expr {
@@ -283,6 +283,8 @@ func (e Expr) term(c compiling) (string, []any, bool) {
 		return match("recipient", v)
 	case "cc":
 		return match("cc", v)
+	case "with":
+		return match("{sender recipient cc}", v)
 	case "subject":
 		return match("subject", v)
 	case "is":

@@ -143,6 +143,7 @@ func TestSearchFields(t *testing.T) {
 	}
 	for q, want := range map[string]int{
 		"from:ada": 1, "to:ada": 0, "to:bo": 1, "from:bo": 0, "cc:cy": 1, "cc:bo": 0, "ada": 1,
+		"with:ada": 1, "with:bo": 1, "with:cy": 1, "with:dan": 0, "-with:cy": 0, "with:zed": 0,
 		// A thread only in the trash is not shown among the results.
 		"trashed": 0, "from:zed": 0,
 	} {

@@ -598,3 +598,17 @@ func TestReplyStaysInThread(t *testing.T) {
 		t.Errorf("threads %q, want %q", f.threads, want)
 	}
 }
+
+func TestWithTerms(t *testing.T) {
+	for q, want := range map[string]string{
+		"with:ada report":                       "{from:ada to:ada cc:ada} report",
+		"-with:bo (x OR With:cy)":               "-{from:bo to:bo cc:bo} (x OR {from:cy to:cy cc:cy})",
+		`with:"Ada L" x`:                        `{from:"Ada L" to:"Ada L" cc:"Ada L"} x`,
+		`subject:"chat with:ada today" with:bo`: `subject:"chat with:ada today" {from:bo to:bo cc:bo}`,
+		"notwith:ada with: subject":             "notwith:ada with: subject",
+	} {
+		if got := withTerms(q); got != want {
+			t.Errorf("%q: %q, want %q", q, got, want)
+		}
+	}
+}

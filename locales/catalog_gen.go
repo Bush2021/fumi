@@ -3637,6 +3637,18 @@ func (msgs Messages) SearchTo() string {
 	return Catalog.Format(msgs.locale, "searchTo", nil)
 }
 
+// SearchWith says "From or to"
+// in the language the app shows.
+func SearchWith() string {
+	return Catalog.Say("searchWith", nil)
+}
+
+// SearchWith says "From or to"
+// in the language of msgs.
+func (msgs Messages) SearchWith() string {
+	return Catalog.Format(msgs.locale, "searchWith", nil)
+}
+
 // SearchSubject says "Subject"
 // in the language the app shows.
 func SearchSubject() string {
