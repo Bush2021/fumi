@@ -48,7 +48,7 @@ type fake struct {
 	history []record
 	hid     int
 	next    int
-	drafts  map[string]string // draft ID -> message ID
+	drafts  map[string]string // draft ID -> ID of its message
 	sent    []string
 	threads []string // the threadId of each message sent or draft saved
 	units   int
@@ -73,6 +73,12 @@ func (f *fake) add(thread, from, subject string, ago time.Duration, labels ...st
 	f.order = append([]string{id}, f.order...)
 	f.record("messagesAdded", id)
 	return id
+}
+
+func (f *fake) remove(id string) {
+	delete(f.msgs, id)
+	f.order = slices.DeleteFunc(f.order, func(o string) bool { return o == id })
+	f.record("messagesDeleted", id)
 }
 
 func (f *fake) record(kind, id string) {
@@ -241,30 +247,40 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		id := f.add("t-sent", "me@gmail.com", "sent", 0, "SENT")
 		f.json(w, map[string]string{"id": id})
 	case r.Method == "GET" && path == "/drafts":
-		want := strings.TrimPrefix(q.Get("q"), "rfc822msgid:")
+		want := "<" + strings.TrimPrefix(q.Get("q"), "rfc822msgid:") + ">"
 		var out []any
-		for d, mid := range f.drafts {
-			if mid == want {
+		for d, id := range f.drafts {
+			if f.msgs[id].headers["Message-ID"] == want {
 				out = append(out, map[string]string{"id": d})
 			}
 		}
 		f.json(w, map[string]any{"drafts": out})
 	case r.Method == "POST" && path == "/drafts", r.Method == "PUT" && len(parts) == 2 && parts[0] == "drafts":
-		raw, _ := base64.URLEncoding.DecodeString(body.Message.Raw)
-		mid := ""
-		for line := range strings.SplitSeq(string(raw), "\r\n") {
-			if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Message-ID") {
-				mid = strings.Trim(strings.TrimSpace(v), "<>")
-			}
-		}
-		id := "r" + strconv.Itoa(len(f.drafts)+1)
+		d := "r" + strconv.Itoa(f.next+1)
 		if r.Method == "PUT" {
-			id = parts[1]
+			d = parts[1]
+			if f.drafts[d] == "" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			f.remove(f.drafts[d])
 		}
-		f.drafts[id] = mid
+		// As Gmail does, each save makes a new message, with a Message-ID
+		// of Gmail's in place of the one given.
+		thread := body.Message.Thread
+		if thread == "" {
+			thread = "t-" + d
+		}
+		id := f.add(thread, "me@gmail.com", "draft", 0, "DRAFT")
+		f.drafts[d] = id
 		f.threads = append(f.threads, body.Message.Thread)
-		f.json(w, map[string]string{"id": id})
+		f.json(w, map[string]any{"id": d, "message": map[string]string{"id": id}})
 	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "drafts":
+		if f.drafts[parts[1]] == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		f.remove(f.drafts[parts[1]])
 		delete(f.drafts, parts[1])
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -609,6 +625,94 @@ func TestWithTerms(t *testing.T) {
 	} {
 		if got := withTerms(q); got != want {
 			t.Errorf("%q: %q, want %q", q, got, want)
+		}
+	}
+}
+
+func TestDraftSavedAgain(t *testing.T) {
+	f := newFake(t)
+	e, st := newEngine(t, f)
+	sync1(t, e)
+	ctx := context.Background()
+	raw := []byte("From: me@gmail.com\r\nSubject: d\r\nMessage-ID: <d1@x>\r\n\r\none\r\n")
+	save := func(messageID string) {
+		t.Helper()
+		if err := e.SaveDraft(ctx, messageID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// check wants one draft on the server and in the cache, by its Message-ID.
+	check := func(messageID string) {
+		t.Helper()
+		sync1(t, e)
+		if len(f.drafts) != 1 {
+			t.Fatalf("drafts on the server: %v", f.drafts)
+		}
+		ids, _ := st.Remotes(box(t, st, store.RoleDrafts, "").ID)
+		if len(ids) != 1 {
+			t.Fatalf("drafts in the cache: %v", ids)
+		}
+		for id := range ids {
+			ms, _ := st.ByRemote("g", id)
+			for _, m := range ms {
+				if m.MessageID != messageID {
+					t.Errorf("Message-ID %q, want %q", m.MessageID, messageID)
+				}
+			}
+		}
+	}
+	save("d1@x")
+	check("d1@x")
+	save("d1@x")
+	check("d1@x")
+
+	// After a restart.
+	e = New(e.cfg)
+	save("d1@x")
+	check("d1@x")
+
+	// Deleted in another client while it is written.
+	for d, id := range f.drafts {
+		f.remove(id)
+		delete(f.drafts, d)
+	}
+	save("d1@x")
+	check("d1@x")
+
+	if err := e.DiscardDraft(ctx, "d1@x"); err != nil {
+		t.Fatal(err)
+	}
+	sync1(t, e)
+	if ids, _ := st.Remotes(box(t, st, store.RoleDrafts, "").ID); len(f.drafts) != 0 || len(ids) != 0 {
+		t.Fatalf("after discarding: %v on the server, %v in the cache", f.drafts, ids)
+	}
+
+	// One another client saved goes by Gmail's Message-ID.
+	id := f.add("t-o", "me@gmail.com", "other", 0, "DRAFT")
+	f.drafts["other"] = id
+	mid := strings.Trim(f.msgs[id].headers["Message-ID"], "<>")
+	save(mid)
+	check(mid)
+	save(mid)
+	check(mid)
+}
+
+// The cache reads a draft before Fumi hears that it was saved.
+func TestDraftReadBeforeSaved(t *testing.T) {
+	f := newFake(t)
+	e, st := newEngine(t, f)
+	id := f.add("t-d", "me@gmail.com", "d", 0, "DRAFT")
+	sync1(t, e)
+	if err := st.SetRemoteDraft("g", "d1@x", "r1", id); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := st.ByRemote("g", id)
+	if len(ms) != 2 {
+		t.Fatalf("copies %+v", ms)
+	}
+	for _, m := range ms {
+		if m.MessageID != "d1@x" {
+			t.Errorf("Message-ID %q", m.MessageID)
 		}
 	}
 }

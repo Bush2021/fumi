@@ -89,6 +89,9 @@ type Engine struct {
 	wake  chan struct{}
 	kick  chan struct{}
 	mu    sync.Mutex
+	// draftMu lets a draft be saved or discarded at a time: one discarded
+	// while its first save is under way would stay on the server.
+	draftMu sync.Mutex
 	// ready tells a sync that came through since the last error: the
 	// polls after it say nothing, rather than flashing "syncing".
 	ready bool
@@ -774,15 +777,24 @@ func (e *Engine) message(raw []byte) map[string]string {
 	return out
 }
 
-// drafts returns the IDs of the drafts of a Message-ID.
+// drafts returns the IDs of the drafts of a Message-ID: the one Fumi
+// saved, or those another client did. Gmail gives a draft saved through
+// the API a Message-ID of its own, so a search does not find Fumi's.
 func (e *Engine) drafts(ctx context.Context, messageID string) ([]string, error) {
+	id, err := e.cfg.Store.RemoteDraft(e.account(), messageID)
+	if err != nil {
+		return nil, err
+	}
+	if id != "" {
+		return []string{id}, nil
+	}
 	var resp struct {
 		Drafts []struct {
 			ID string `json:"id"`
 		} `json:"drafts"`
 	}
 	q := url.Values{"q": {"rfc822msgid:" + messageID}}
-	err := e.call(ctx, costList, backend.Request{Method: "GET", Path: "/drafts?" + q.Encode()}, &resp)
+	err = e.call(ctx, costList, backend.Request{Method: "GET", Path: "/drafts?" + q.Encode()}, &resp)
 	var out []string
 	for _, d := range resp.Drafts {
 		out = append(out, d.ID)
@@ -791,25 +803,41 @@ func (e *Engine) drafts(ctx context.Context, messageID string) ([]string, error)
 }
 
 func (e *Engine) SaveDraft(ctx context.Context, messageID string, raw []byte) error {
+	e.draftMu.Lock()
+	defer e.draftMu.Unlock()
 	old, err := e.drafts(ctx, messageID)
 	if err != nil {
 		return err
 	}
 	body := map[string]any{"message": e.message(raw)}
-	if len(old) == 0 {
-		err = e.call(ctx, costDraft, backend.Request{Method: "POST", Path: "/drafts", Body: body}, nil)
-	} else {
-		err = e.call(ctx, costDraft, backend.Request{Method: "PUT", Path: "/drafts/" + old[0], Body: body}, nil)
-		for _, id := range old[1:] {
-			if err == nil {
-				err = e.deleteDraft(ctx, id)
-			}
+	var saved struct {
+		ID      string `json:"id"`
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+	create := len(old) == 0
+	if !create {
+		err = e.call(ctx, costDraft, backend.Request{Method: "PUT", Path: "/drafts/" + old[0], Body: body}, &saved)
+		// Sent or deleted in another client.
+		create = backend.StatusOf(err) == http.StatusNotFound
+	}
+	if create {
+		err = e.call(ctx, costDraft, backend.Request{Method: "POST", Path: "/drafts", Body: body}, &saved)
+	}
+	if err != nil {
+		return err
+	}
+	if err := e.cfg.Store.SetRemoteDraft(e.account(), messageID, saved.ID, saved.Message.ID); err != nil {
+		return err
+	}
+	for _, id := range old[min(1, len(old)):] {
+		if err := e.deleteDraft(ctx, id); err != nil {
+			return err
 		}
 	}
-	if err == nil {
-		e.Wake()
-	}
-	return err
+	e.Wake()
+	return nil
 }
 
 func (e *Engine) deleteDraft(ctx context.Context, id string) error {
@@ -821,6 +849,8 @@ func (e *Engine) deleteDraft(ctx context.Context, id string) error {
 }
 
 func (e *Engine) DiscardDraft(ctx context.Context, messageID string) error {
+	e.draftMu.Lock()
+	defer e.draftMu.Unlock()
 	ids, err := e.drafts(ctx, messageID)
 	if err != nil {
 		return err
@@ -829,6 +859,9 @@ func (e *Engine) DiscardDraft(ctx context.Context, messageID string) error {
 		if err := e.deleteDraft(ctx, id); err != nil {
 			return err
 		}
+	}
+	if err := e.cfg.Store.ForgetRemoteDraft(e.account(), messageID); err != nil {
+		return err
 	}
 	e.Wake()
 	return nil

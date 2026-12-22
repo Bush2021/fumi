@@ -30,7 +30,18 @@ var version = int64(base + len(upgrades))
 //
 // A column only the server can fill starts as unknown, and the sync reads
 // it again for the messages that need it, not for all.
-var upgrades []string
+var upgrades = []string{
+	// 10. The drafts Fumi put on servers that give messages IDs of their
+	// own: a draft by its Message-ID, its ID there, and that of the message
+	// it holds.
+	`CREATE TABLE remote_drafts (
+		account TEXT NOT NULL,
+		message_id TEXT NOT NULL,
+		draft TEXT NOT NULL,
+		remote TEXT NOT NULL,
+		PRIMARY KEY (account, message_id)
+	) WITHOUT ROWID;`,
+}
 
 var schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;

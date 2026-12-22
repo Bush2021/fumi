@@ -107,6 +107,13 @@ func mailboxesOf(msgs []Message) []int64 {
 }
 
 func addMessage(c *conn, m *Message) error {
+	if m.Remote != "" && m.Flags&Draft != 0 {
+		// A draft Fumi saved keeps the Message-ID Fumi knows it by.
+		if err := c.queryLocked("SELECT message_id FROM remote_drafts WHERE account = ? AND remote = ?", []any{m.Account, m.Remote},
+			func(st *sqlite3.Stmt) { m.MessageID = st.ColumnText(0) }); err != nil {
+			return err
+		}
+	}
 	ids := make([]string, 0, len(m.References)+2)
 	seen := map[string]bool{}
 	for _, id := range append([]string{m.MessageID, m.InReplyTo}, m.References...) {

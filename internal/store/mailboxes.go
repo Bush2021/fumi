@@ -202,6 +202,9 @@ func (s *Store) RemoveAccount(account string) error {
 		if err := c.exec("DELETE FROM thread_ids WHERE account = ?", account); err != nil {
 			return err
 		}
+		if err := c.exec("DELETE FROM remote_drafts WHERE account = ?", account); err != nil {
+			return err
+		}
 		return c.exec("DELETE FROM correspondents WHERE account = ?", account)
 	})
 	if err == nil {

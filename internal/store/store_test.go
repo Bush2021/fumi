@@ -372,7 +372,7 @@ func TestOpenReadOnly(t *testing.T) {
 	for _, c := range []struct {
 		version        int64
 		open, readOnly error
-	}{{base - 1, ErrOlder, ErrOlder}, {version + 1, ErrNewer, ErrNewer}} {
+	}{{base - 1, ErrOlder, ErrOlder}, {base, nil, ErrOlder}, {version + 1, ErrNewer, ErrNewer}} {
 		setVersion(c.version)
 		before, _ := os.ReadFile(path)
 		if _, err := OpenReadOnly(path); !errors.Is(err, c.readOnly) {
@@ -465,6 +465,12 @@ func TestUpgrade(t *testing.T) {
 		if ops, err := s.DueOps("a", time.Now()); err != nil || len(ops) != 1 {
 			t.Errorf("ops %+v %v", ops, err)
 		}
+		if err := s.SetRemoteDraft("a", "d1@x", "r1", "18c"); err != nil {
+			t.Error(err)
+		}
+		if id, err := s.RemoteDraft("a", "d1@x"); err != nil || id != "r1" {
+			t.Errorf("draft %q %v", id, err)
+		}
 		s.Close()
 	}
 }
@@ -474,6 +480,7 @@ func TestUpgrade(t *testing.T) {
 func TestSchemaStays(t *testing.T) {
 	want := []string{
 		"6eeb8c1d2f5c3cce",
+		"cfbc4896e1bf7020",
 	}
 	if len(want) != len(upgrades)+1 {
 		t.Fatalf("%d hashes for the schema and %d upgrades", len(want), len(upgrades))

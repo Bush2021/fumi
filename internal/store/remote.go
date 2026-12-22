@@ -103,3 +103,35 @@ func (s *Store) SetStructure(account, remote string, st mailmime.Structure) erro
 			string(b), len(st.Attachments) > 0, account, remote)
 	})
 }
+
+// RemoteDraft returns the server's ID of a draft Fumi saved there, by the
+// draft's Message-ID, or "" when it saved none.
+func (s *Store) RemoteDraft(account, messageID string) (string, error) {
+	var id string
+	err := s.r.query("SELECT draft FROM remote_drafts WHERE account = ? AND message_id = ?", []any{account, messageID},
+		func(st *sqlite3.Stmt) { id = st.ColumnText(0) })
+	return id, err
+}
+
+// SetRemoteDraft keeps the server's ID of a draft Fumi saved there, and
+// that of the message it holds now, whose copies in the cache get the
+// draft's Message-ID in place of the server's.
+func (s *Store) SetRemoteDraft(account, messageID, draft, remote string) error {
+	err := s.tx(func(c *conn) error {
+		if err := c.exec("INSERT OR REPLACE INTO remote_drafts VALUES (?, ?, ?, ?)", account, messageID, draft, remote); err != nil {
+			return err
+		}
+		return c.exec("UPDATE messages SET message_id = ? WHERE account = ? AND remote = ?", messageID, account, remote)
+	})
+	if err == nil {
+		s.changed(Change{Account: account})
+	}
+	return err
+}
+
+// ForgetRemoteDraft forgets a draft deleted from the server.
+func (s *Store) ForgetRemoteDraft(account, messageID string) error {
+	return s.tx(func(c *conn) error {
+		return c.exec("DELETE FROM remote_drafts WHERE account = ? AND message_id = ?", account, messageID)
+	})
+}
