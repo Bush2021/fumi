@@ -5,13 +5,16 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -355,16 +358,19 @@ func (e *Engine) convert(b store.Mailbox, m message) store.Message {
 }
 
 // syncFolder brings a folder's changes into the cache with its delta
-// query, from where the last one ended.
+// query, from where the last one ended. Where the server forgot that, it
+// lists the whole folder: the messages the cache has stay, with their
+// bodies and the ops on them, and those not listed go.
 func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
-	next := b.Cursor
-	if next == "" {
-		next = "/me/mailFolders/" + b.Remote + "/messages/delta?$select=" + url.QueryEscape(selected)
-	}
+	start := "/me/mailFolders/" + b.Remote + "/messages/delta?$select=" + url.QueryEscape(selected)
+	next := cmp.Or(b.Cursor, start)
 	known, err := e.cfg.Store.Remotes(b.ID)
 	if err != nil {
 		return err
 	}
+	// unlisted is set while the folder is listed again: what the cache had
+	// of it and the server has not listed yet.
+	var unlisted map[string]store.Flags
 	for {
 		var page struct {
 			Value     []message `json:"value"`
@@ -373,13 +379,10 @@ func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
 		}
 		err := e.api.Do(ctx, backend.Request{Method: "GET", Path: next,
 			Header: http.Header{"Prefer": {fmt.Sprintf(`IdType="ImmutableId", odata.maxpagesize=%d`, pageSize)}}}, &page)
-		if s := backend.StatusOf(err); s == http.StatusGone || (s == http.StatusBadRequest && b.Cursor != "") {
-			// The server forgot where the last delta ended: read it all again.
-			if err := e.cfg.Store.ResetMailbox(e.account(), b.ID); err != nil {
-				return err
-			}
-			b.Cursor = ""
-			return e.syncFolder(ctx, b)
+		if s := backend.StatusOf(err); unlisted == nil && (s == http.StatusGone || (s == http.StatusBadRequest && b.Cursor != "")) {
+			unlisted = maps.Clone(known)
+			next = start
+			continue
 		}
 		if err != nil {
 			return err
@@ -388,9 +391,12 @@ func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
 		flags := map[string]store.Flags{}
 		var gone, edited []string
 		for _, m := range page.Value {
+			delete(unlisted, m.ID)
 			switch _, ok := known[m.ID]; {
 			case m.Removed != nil:
 				gone = append(gone, m.ID)
+				// It may come back, on a later page or in the list again.
+				delete(known, m.ID)
 			case ok && m.IsDraft:
 				// A draft edited in another client keeps its ID: read it
 				// again, as its recipients and body may have changed.
@@ -414,6 +420,17 @@ func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
 		}
 		if err := e.cfg.Store.RemoveRemotes(e.account(), b.ID, gone); err != nil {
 			return err
+		}
+		if unlisted != nil {
+			if page.NextLink != "" {
+				// Not kept as the cursor: listing on after a restart would
+				// not know what was listed before it.
+				next = page.NextLink
+				continue
+			}
+			if err := e.cfg.Store.RemoveRemotes(e.account(), b.ID, slices.Collect(maps.Keys(unlisted))); err != nil {
+				return err
+			}
 		}
 		link := page.NextLink
 		if link == "" {

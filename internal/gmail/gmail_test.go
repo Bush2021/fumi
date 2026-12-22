@@ -52,6 +52,8 @@ type fake struct {
 	sent    []string
 	threads []string // the threadId of each message sent or draft saved
 	units   int
+	read    []string          // the messages whose metadata was read
+	forgot  int               // the history before this ID is gone
 	bare    bool              // history records without the messages' labels
 	labels  map[string]string // the user's, by ID
 }
@@ -188,14 +190,18 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		if q.Get("includeSpamTrash") != "true" {
 			f.t.Error("list without the trash")
 		}
+		order := f.order
+		if l := q.Get("labelIds"); l != "" {
+			order = slices.DeleteFunc(slices.Clone(order), func(id string) bool { return !slices.Contains(f.msgs[id].labels, l) })
+		}
 		start, _ := strconv.Atoi(q.Get("pageToken"))
-		end := min(start+2, len(f.order))
+		end := min(start+2, len(order))
 		var out []any
-		for _, id := range f.order[start:end] {
+		for _, id := range order[start:end] {
 			out = append(out, map[string]string{"id": id, "threadId": f.msgs[id].thread})
 		}
 		resp := map[string]any{"messages": out}
-		if end < len(f.order) {
+		if end < len(order) {
 			resp["nextPageToken"] = strconv.Itoa(end)
 		}
 		f.json(w, resp)
@@ -211,6 +217,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.json(w, map[string]string{"id": m.id, "raw": base64.RawURLEncoding.EncodeToString([]byte(m.raw))})
 		case "metadata":
 			f.units += 20
+			f.read = append(f.read, m.id)
 			var hs []any
 			for _, name := range q["metadataHeaders"] {
 				if v, ok := m.headers[name]; ok {
@@ -233,6 +240,10 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.json(w, map[string]string{"id": parts[1]})
 	case path == "/history":
 		since, _ := strconv.Atoi(q.Get("startHistoryId"))
+		if since < f.forgot {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		var out []any
 		for _, rec := range f.history {
 			if rec.id > since {
@@ -714,5 +725,99 @@ func TestDraftReadBeforeSaved(t *testing.T) {
 		if m.MessageID != "d1@x" {
 			t.Errorf("Message-ID %q", m.MessageID)
 		}
+	}
+}
+
+// Where the history no longer reaches back, the messages the cache has
+// stay, bodies, ops and all, and only those it lacks are read.
+func TestHistoryGone(t *testing.T) {
+	f := newFake(t)
+	keep := f.add("t1", "Lin <lin@example.com>", "Keep", 5*time.Hour, "INBOX", "UNREAD")
+	archived := f.add("t2", "Bo <bo@example.com>", "Archived", 4*time.Hour, "INBOX")
+	trashed := f.add("t3", "Ada <ada@example.com>", "Trashed", 3*time.Hour, "INBOX", "Label_7")
+	deleted := f.add("t4", "Zed <zed@example.com>", "Deleted", 2*time.Hour, "INBOX")
+	starred := f.add("t5", "Cy <cy@example.com>", "Starred", time.Hour, "INBOX", "UNREAD")
+	halfRead := f.add("t8", "Ivy <ivy@example.com>", "Half read", 30*time.Minute, "INBOX", "UNREAD")
+	e, st := newEngine(t, f)
+	sync1(t, e)
+	inbox := box(t, st, store.RoleInbox, "")
+	copyIn := func(id string) store.Message {
+		t.Helper()
+		ms, _ := st.ByRemote("g", id)
+		for _, m := range ms {
+			if m.Mailbox == inbox.ID {
+				return m
+			}
+		}
+		t.Fatalf("%s is not in the inbox: %+v", id, ms)
+		return store.Message{}
+	}
+	before := copyIn(keep)
+	if err := e.FetchBody(context.Background(), before); err != nil {
+		t.Fatal(err)
+	}
+	// An op whose time has not come, against what the server says.
+	if _, err := st.Enqueue("g", []store.Op{{Message: before.ID, Kind: store.OpFlag, Flag: store.Seen, Set: true, Due: time.Now().Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read in All Mail alone here, and on the server.
+	ms, _ := st.ByRemote("g", halfRead)
+	for _, m := range ms {
+		if m.Mailbox != inbox.ID {
+			if _, err := st.Enqueue("g", []store.Op{{Message: m.ID, Kind: store.OpFlag, Flag: store.Seen, Set: true, Due: time.Now()}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	f.setLabels(archived, nil, []string{"INBOX"})
+	f.setLabels(trashed, []string{"TRASH"}, []string{"INBOX"})
+	f.setLabels(starred, []string{"STARRED"}, []string{"UNREAD"})
+	f.remove(deleted)
+	fresh := f.add("t6", "Mio <mio@example.com>", "Fresh", 0, "INBOX", "UNREAD")
+	f.forgot, f.read = f.hid, nil
+	sync1(t, e)
+
+	if !slices.Equal(f.read, []string{fresh}) {
+		t.Errorf("read %v, want %s alone", f.read, fresh)
+	}
+	after := copyIn(keep)
+	if after.ID != before.ID || after.Flags&store.Seen == 0 {
+		t.Errorf("the message kept was %d, is %+v", before.ID, after)
+	}
+	if b, ok, _ := st.Body(after.ID); !ok || !strings.Contains(b.Text, "Keep") {
+		t.Errorf("its body %+v %v", b, ok)
+	}
+	if ops, _ := st.DueOps("g", time.Now().Add(2*time.Hour)); len(ops) != 1 {
+		t.Errorf("ops %+v", ops)
+	}
+	for name, c := range map[string]struct {
+		b    store.Mailbox
+		want []string
+	}{
+		"inbox": {inbox, []string{"Fresh", "Half read", "Keep", "Starred"}},
+		"all":   {box(t, st, store.RoleAll, ""), []string{"Archived", "Fresh", "Half read", "Keep", "Starred"}},
+		"trash": {box(t, st, store.RoleTrash, ""), []string{"Trashed"}},
+		"stars": {box(t, st, store.RoleFlagged, ""), []string{"Starred"}},
+		"label": {box(t, st, "", "Projects/Fumi"), []string{"Trashed"}},
+	} {
+		if got := subjects(st, c.b); !slices.Equal(got, c.want) {
+			t.Errorf("%s %v, want %v", name, got, c.want)
+		}
+	}
+	if m := copyIn(starred); m.Flags != store.Seen|store.Flagged {
+		t.Errorf("flags %v", m.Flags)
+	}
+
+	if m := copyIn(halfRead); m.Flags&store.Seen == 0 {
+		t.Error("read in All Mail, unread in the inbox")
+	}
+
+	// The history goes on from there.
+	f.add("t7", "Lin <lin@example.com>", "Later", 0, "INBOX")
+	sync1(t, e)
+	if got := subjects(st, inbox); !slices.Contains(got, "Later") {
+		t.Errorf("inbox after %v", got)
 	}
 }

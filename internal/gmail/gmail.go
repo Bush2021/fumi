@@ -218,23 +218,20 @@ func (e *Engine) syncOnce(ctx context.Context) (more bool, err error) {
 		e.status(backend.Syncing, nil)
 	}
 	if c.History == "" {
-		var p struct {
-			HistoryID string `json:"historyId"`
-		}
-		if err := e.call(ctx, costProfile, backend.Request{Method: "GET", Path: "/profile"}, &p); err != nil {
+		h, err := e.now(ctx)
+		if err != nil {
 			return false, err
 		}
-		c = cursor{History: p.HistoryID}
+		c = cursor{History: h}
 	} else {
 		h, err := e.history(ctx, boxes, c.History)
 		if backend.StatusOf(err) == http.StatusNotFound {
-			// The history is gone that far back: read everything again.
-			for _, b := range boxes {
-				if err := e.cfg.Store.ResetMailbox(e.account(), b.ID); err != nil {
-					return false, err
-				}
+			// The history is gone that far back. What came since, the
+			// backfill finds: it reads the messages the cache lacks.
+			if h, err = e.now(ctx); err == nil {
+				err = e.relist(ctx, boxes)
 			}
-			return true, nil
+			c = cursor{}
 		}
 		if err != nil {
 			return false, err
@@ -256,6 +253,116 @@ func (e *Engine) syncOnce(ctx context.Context) (more bool, err error) {
 		e.prefetch(ctx, boxes)
 	}
 	return !c.Done, nil
+}
+
+// now returns the history ID of the account as it is.
+func (e *Engine) now(ctx context.Context) (string, error) {
+	var p struct {
+		HistoryID string `json:"historyId"`
+	}
+	err := e.call(ctx, costProfile, backend.Request{Method: "GET", Path: "/profile"}, &p)
+	return p.HistoryID, err
+}
+
+// list returns the IDs of the messages of a label, or of every message.
+func (e *Engine) list(ctx context.Context, label string) ([]string, error) {
+	q := url.Values{"maxResults": {"500"}, "includeSpamTrash": {"true"}}
+	if label != "" {
+		q.Set("labelIds", label)
+	}
+	var out []string
+	for {
+		var resp struct {
+			Messages []struct {
+				ID string `json:"id"`
+			} `json:"messages"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := e.call(ctx, costList, backend.Request{Method: "GET", Path: "/messages?" + q.Encode()}, &resp); err != nil {
+			return nil, err
+		}
+		for _, m := range resp.Messages {
+			out = append(out, m.ID)
+		}
+		if resp.NextPageToken == "" {
+			return out, nil
+		}
+		q.Set("pageToken", resp.NextPageToken)
+	}
+}
+
+// relist brings the messages the cache has in step without the history,
+// from lists of IDs alone: 500 messages a call, where reading them again
+// takes a call each. They keep their bodies and the ops on them.
+func (e *Engine) relist(ctx context.Context, boxes []store.Mailbox) error {
+	type cached struct {
+		in    []int64       // its mailboxes, in the order of boxes
+		flags []store.Flags // in each: an op changes those of one copy
+	}
+	have := map[string]cached{}
+	for _, b := range boxes {
+		remotes, err := e.cfg.Store.Remotes(b.ID)
+		if err != nil {
+			return err
+		}
+		for id, f := range remotes {
+			have[id] = cached{append(have[id].in, b.ID), append(have[id].flags, f)}
+		}
+	}
+	every, err := e.list(ctx, "")
+	if err != nil {
+		return err
+	}
+	labels := map[string][]string{} // of each message on the server
+	for _, id := range every {
+		labels[id] = nil
+	}
+	names := []string{"UNREAD"}
+	for _, b := range boxes {
+		if b.Remote != "" {
+			names = append(names, b.Remote)
+		}
+	}
+	for _, name := range names {
+		ids, err := e.list(ctx, name)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			labels[id] = append(labels[id], name)
+		}
+	}
+	var gone []string
+	flags := map[string]store.Flags{}
+	for id, c := range have {
+		l, ok := labels[id]
+		if !ok {
+			gone = append(gone, id)
+			continue
+		}
+		var want []int64
+		for _, b := range mailboxesOf(boxes, l) {
+			want = append(want, b.ID)
+		}
+		if slices.Equal(want, c.in) {
+			f := flagsOf(l)
+			if slices.ContainsFunc(c.flags, func(old store.Flags) bool { return old != f }) {
+				flags[id] = f
+			}
+			continue
+		}
+		copies, err := e.cfg.Store.ByRemote(e.account(), id)
+		if err == nil && len(copies) > 0 {
+			err = e.place(boxes, copies[0], l)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := e.cfg.Store.RemoveRemotes(e.account(), 0, gone); err != nil {
+		return err
+	}
+	return e.cfg.Store.SetRemoteFlags(e.account(), flags)
 }
 
 func (e *Engine) saveCursor(id int64, c cursor) error {

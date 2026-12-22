@@ -48,6 +48,9 @@ type fake struct {
 	msgs    map[string]*fmsg
 	removed []removal
 	sent    []string
+	forgot  int    // delta tokens before this version are gone
+	between func() // runs before a second page, whose link is gone then
+	down    int    // delta pages answered before the server fails, 0 for never
 }
 
 type folderRec struct{ id, name, parent, wellKnown string }
@@ -273,6 +276,22 @@ func (f *fake) delta(w http.ResponseWriter, r *http.Request, folder string) {
 	q := r.URL.Query()
 	since, _ := strconv.Atoi(q.Get("token"))
 	skip, _ := strconv.Atoi(q.Get("skip"))
+	if q.Get("token") != "" && since < f.forgot && q.Get("skip") == "" {
+		w.WriteHeader(http.StatusGone)
+		return
+	}
+	if f.between != nil && q.Get("skip") != "" {
+		f.between()
+		f.between = nil
+		w.WriteHeader(http.StatusGone)
+		return
+	}
+	if f.down > 0 {
+		if f.down--; f.down == 0 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+	}
 	if !strings.Contains(r.Header.Get("Prefer"), "odata.maxpagesize=") {
 		f.t.Error("delta without a page size")
 	}
@@ -602,5 +621,117 @@ func TestSearch(t *testing.T) {
 		if got := kql(q); got != want {
 			t.Errorf("%q: %q, want %q", q, got, want)
 		}
+	}
+}
+
+// Where the server forgot how far the cache was, a folder is listed again
+// and the messages the cache has stay, bodies, ops and all.
+func TestDeltaGone(t *testing.T) {
+	f := newFake(t)
+	keep := f.add("F-in", "Keep", "lin@example.com", "c1", 5*time.Hour)
+	read := f.add("F-in", "Read", "bo@example.com", "c2", 4*time.Hour)
+	moved := f.add("F-in", "Moved", "ada@example.com", "c3", 3*time.Hour)
+	deleted := f.add("F-in", "Deleted", "zed@example.com", "c4", 2*time.Hour)
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	inbox := box(t, st, "Inbox")
+	before, _ := st.ByRemote("o", keep)
+	if err := e.FetchBody(ctx, before[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Enqueue("o", []store.Op{{Message: before[0].ID, Kind: store.OpFlag, Flag: store.Flagged, Set: true, Due: time.Now().Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mu.Lock()
+	f.msgs[read].read = true
+	f.touch(f.msgs[read])
+	f.msgs[moved].folder = "F-arc"
+	f.touch(f.msgs[moved])
+	delete(f.msgs, deleted)
+	f.add("F-in", "Fresh", "mio@example.com", "c5", 0)
+	f.version++
+	f.forgot = f.version
+	// The server fails partway through the list.
+	f.down = 2
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, false); err == nil {
+		t.Fatal("the failure went unseen")
+	}
+	if got := subjects(t, st, inbox); !slices.Contains(got, "Deleted") || !slices.Contains(got, "Keep") {
+		t.Errorf("inbox after half a list %v", got)
+	}
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	got := subjects(t, st, inbox)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"Fresh", "Keep", "Read"}) {
+		t.Errorf("inbox %v", got)
+	}
+	if got := subjects(t, st, box(t, st, "Archive")); !slices.Equal(got, []string{"Moved"}) {
+		t.Errorf("archive %v", got)
+	}
+	after, _ := st.ByRemote("o", keep)
+	if len(after) != 1 || after[0].ID != before[0].ID || after[0].Flags&store.Flagged == 0 {
+		t.Fatalf("the message kept was %d, is %+v", before[0].ID, after)
+	}
+	if b, ok, _ := st.Body(after[0].ID); !ok || !strings.Contains(b.Text, "Keep") {
+		t.Errorf("its body %+v %v", b, ok)
+	}
+	if ops, _ := st.DueOps("o", time.Now().Add(2*time.Hour)); len(ops) != 1 {
+		t.Errorf("ops %+v", ops)
+	}
+	if ms, _ := st.ByRemote("o", read); len(ms) != 1 || ms[0].Flags&store.Seen == 0 {
+		t.Errorf("read on the server %+v", ms)
+	}
+
+	// The next delta goes on from there.
+	f.mu.Lock()
+	f.add("F-in", "Later", "lin@example.com", "c6", 0)
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, st, inbox); len(got) != 4 {
+		t.Errorf("inbox after %v", got)
+	}
+}
+
+// A message gone on one page and back when the folder is listed again is
+// added again.
+func TestDeltaGoneBetweenPages(t *testing.T) {
+	f := newFake(t)
+	back := f.add("F-in", "Back", "lin@example.com", "c1", time.Hour)
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	m := f.msgs[back]
+	delete(f.msgs, back)
+	f.remove(m)
+	for i := range 3 {
+		f.remove(&fmsg{id: fmt.Sprint("other", i), folder: "F-in"})
+	}
+	f.between = func() {
+		f.touch(m)
+		f.msgs[back] = m
+		f.removed = nil
+	}
+	f.mu.Unlock()
+	if err := e.syncOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.between != nil {
+		t.Fatal("there was no second page")
+	}
+	if got := subjects(t, st, box(t, st, "Inbox")); !slices.Equal(got, []string{"Back"}) {
+		t.Errorf("inbox %v", got)
 	}
 }
