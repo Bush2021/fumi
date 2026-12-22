@@ -58,7 +58,13 @@ func TestMute(t *testing.T) {
 	})
 	h.reload()
 	h.settle()
-	ops, _ = h.store.DueOps("a", time.Now())
+	// On a busy machine the pass that archives can outlast settle.
+	for range 20 {
+		if ops, _ = h.store.DueOps("a", time.Now()); len(ops) > 0 {
+			break
+		}
+		h.settle()
+	}
 	if len(ops) != 1 || ops[0].Dest != archive {
 		t.Fatalf("ops %+v", ops)
 	}

@@ -30,12 +30,8 @@ func (a *App) runNotifier(last int64) {
 		if err != nil || top <= last {
 			continue
 		}
-		got, err := a.store.Arrivals(last, 50)
-		if err != nil {
-			log.Printf("notify: %v", err)
-			continue
-		}
-		// Muted threads stay quiet.
+		// Muted threads stay quiet. Found before the arrivals: a reload
+		// archives their mail meanwhile, and what it hid is found no more.
 		mutes := onMain(a, a.mutes)
 		rules := onMain(a, func() []config.Rule { return slices.Clone(a.settings.Rules) })
 		quiet := quietByRules(rules, a.ruleMatches(rules, last))
@@ -44,7 +40,13 @@ func (a *App) runNotifier(last int64) {
 				quiet[f.ID] = true
 			}
 		}
-		got = slices.DeleteFunc(got, func(m store.Arrival) bool { return quiet[m.ID] })
+		got, err := a.store.Arrivals(last, 50)
+		if err != nil {
+			log.Printf("notify: %v", err)
+			continue
+		}
+		// What came after top was not looked up: the next round tells of it.
+		got = slices.DeleteFunc(got, func(m store.Arrival) bool { return quiet[m.ID] || m.ID > top })
 		last = top
 		a.post(func() { a.notify(got) })
 	}
