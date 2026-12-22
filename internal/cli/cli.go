@@ -196,16 +196,17 @@ func (p profile) accounts() ([]config.Account, error) {
 }
 
 // open opens the cache for the length of one command: Windows keeps an
-// open file from being deleted, and Fumi deletes its cache when a new
-// version changes its layout.
+// open file from being deleted, as Fumi does when it moves its cache.
 func (p profile) open() (*store.Store, error) {
 	path := filepath.Join(p.cache, "mail.db")
 	s, err := store.OpenReadOnly(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("Fumi has no mail in %s yet: it keeps it once it runs with this profile", p.cache)
-	case errors.Is(err, store.ErrVersion):
-		return nil, fmt.Errorf("the mail in %s was kept by another version of Fumi (%w); run the Fumi.exe that keeps it", p.cache, err)
+	case errors.Is(err, store.ErrNewer):
+		return nil, fmt.Errorf("the mail in %s was kept by a newer version of Fumi (%w); run that version's command", p.cache, err)
+	case errors.Is(err, store.ErrOlder):
+		return nil, fmt.Errorf("the mail in %s was kept by an earlier version of Fumi (%w); start Fumi once to upgrade it", p.cache, err)
 	case err != nil:
 		return nil, fmt.Errorf("cannot read Fumi's mail in %s: %w", p.cache, err)
 	}

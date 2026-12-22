@@ -1,7 +1,8 @@
 // Package store keeps what Fumi knows of the mail on its servers, in
 // SQLite: the mailboxes, the messages' headers, the bodies fetched, and an
-// index to search them. It is a cache: a schema this version does not know
-// is dropped and synced again.
+// index to search them. It is a cache, yet never dropped by itself: all mail
+// would come from the servers again, and changes they have not heard of
+// would be lost.
 package store
 
 import (
@@ -15,12 +16,23 @@ import (
 	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
-// version is the schema's. A database of another one is a cache of another
-// layout: it is removed.
-const version = 9
+// base is the version of schema, which never changes: a new layout is one
+// more of upgrades, so that no user has to sync all mail again.
+const base = 9
+
+// version is the schema's with every upgrade made.
+var version = int64(base + len(upgrades))
+
+// upgrades make each version after base from the one before it, on new
+// caches as on those kept from an earlier Fumi. One that shipped is never
+// changed. Each runs in a transaction with foreign keys on: dropping a
+// table others refer to deletes their rows.
+//
+// A column only the server can fill starts as unknown, and the sync reads
+// it again for the messages that need it, not for all.
+var upgrades []string
 
 var schema = `
-PRAGMA journal_mode = WAL;
 CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 INSERT INTO meta VALUES ('thread', 0);
 CREATE TABLE mailboxes (
@@ -182,71 +194,128 @@ type Change struct {
 	Mailboxes []int64
 }
 
-// Open opens the cache at path, making it if needed.
+// What keeps a cache from opening. None of them changes it: whether to
+// give a cache up is the user's to say, as it holds what the server has
+// not heard of yet.
+var (
+	// ErrNewer is a cache a later Fumi upgraded.
+	ErrNewer = errors.New("store: the cache is of a newer version of Fumi")
+	// ErrOlder is a cache of an earlier schema: one OpenReadOnly finds
+	// before Fumi upgraded it, or one no upgrade starts from.
+	ErrOlder = errors.New("store: the cache is of an earlier version of Fumi")
+	// ErrDamaged is a cache SQLite cannot read.
+	ErrDamaged = errors.New("store: the cache is damaged")
+)
+
+// damaged adds ErrDamaged to SQLite's own word for it.
+func damaged(err error) error {
+	if errors.Is(err, sqlite3.CORRUPT) || errors.Is(err, sqlite3.NOTADB) {
+		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	return err
+}
+
+// Open opens the cache at path, making it if there is none and upgrading
+// one of an earlier schema.
 func Open(path string) (*Store, error) {
 	w, err := openConn(path, false)
 	if err != nil {
-		return nil, err
+		return nil, damaged(err)
 	}
-	var v int64
-	if err := w.query("PRAGMA user_version", nil, func(s *sqlite3.Stmt) { v = s.ColumnInt64(0) }); err != nil {
+	if err := w.prepare(); err != nil {
 		w.close()
-		return nil, err
-	}
-	if v != version {
-		if v != 0 {
-			w.close()
-			for _, suffix := range []string{"", "-wal", "-shm"} {
-				if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return nil, err
-				}
-			}
-			if w, err = openConn(path, false); err != nil {
-				return nil, err
-			}
-		}
-		if err := w.db.Exec(schema + fmt.Sprintf("PRAGMA user_version = %d;", version)); err != nil {
-			w.close()
-			return nil, fmt.Errorf("store: schema: %w", err)
-		}
+		return nil, damaged(err)
 	}
 	r, err := openConn(path, true)
 	if err != nil {
 		w.close()
-		return nil, err
+		return nil, damaged(err)
 	}
 	return &Store{w: w, r: r, listeners: map[int]func(Change){}}, nil
 }
 
-// ErrVersion is a cache of another schema version, which OpenReadOnly
-// leaves alone.
-var ErrVersion = errors.New("store: the cache is of another version of Fumi")
+func (c *conn) version() (v int64, err error) {
+	err = c.query("PRAGMA user_version", nil, func(s *sqlite3.Stmt) { v = s.ColumnInt64(0) })
+	return v, err
+}
+
+// prepare brings the cache to version: from nothing, or from the schema an
+// earlier Fumi left it with.
+func (c *conn) prepare() error {
+	v, err := c.version()
+	switch {
+	case err != nil:
+		return err
+	case v > version:
+		return fmt.Errorf("%w: schema %d, this one makes %d", ErrNewer, v, version)
+	case v == 0:
+		// The one setting of the file's own, which no transaction takes.
+		if err := c.db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+			return err
+		}
+		// The IDs of a cache begin past those of any before it, which
+		// drafts, the outbox and the files opened may still name.
+		ids := fmt.Sprintf("INSERT INTO sqlite_sequence (name, seq) VALUES ('messages', %d);", time.Now().UnixMilli())
+		if err := c.step(schema+ids, base); err != nil {
+			return fmt.Errorf("store: schema: %w", err)
+		}
+		v = base
+	case v < base:
+		return fmt.Errorf("%w: schema %d", ErrOlder, v)
+	}
+	for ; v < version; v++ {
+		if err := c.step(upgrades[v-base], v+1); err != nil {
+			return fmt.Errorf("store: upgrade to schema %d: %w", v+1, err)
+		}
+	}
+	return nil
+}
+
+// step makes the cache one of schema version to, or leaves it as it was
+// when that fails.
+func (c *conn) step(sql string, to int64) error {
+	if err := c.db.Exec("BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	err := c.db.Exec(sql + fmt.Sprintf("PRAGMA user_version = %d;", to))
+	if err == nil {
+		err = c.db.Exec("COMMIT")
+	}
+	if err != nil {
+		c.db.Exec("ROLLBACK")
+	}
+	return err
+}
 
 // OpenReadOnly opens the cache at path for reading alone, from another
 // process while Fumi may be writing it. It never makes, changes or
-// removes the cache, and refuses one of another schema version where Open
-// would drop it; as any connection does, SQLite makes the cache's -wal and
-// -shm files when they are not there. A Store it returns has no writing
-// connection: only its reading methods may be called.
+// upgrades the cache, and refuses one of any other schema version; as any
+// connection does, SQLite makes the cache's -wal and -shm files when they
+// are not there. A Store it returns has no writing connection: only its
+// reading methods may be called.
 func OpenReadOnly(path string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
 	r, err := openConn(path, true)
 	if err != nil {
-		return nil, err
+		return nil, damaged(err)
 	}
 	var v int64
 	err = r.db.Exec("PRAGMA query_only = ON")
 	if err == nil {
-		err = r.query("PRAGMA user_version", nil, func(s *sqlite3.Stmt) { v = s.ColumnInt64(0) })
+		v, err = r.version()
 	}
-	if err == nil && v != version {
-		err = fmt.Errorf("%w: schema %d, this one reads %d", ErrVersion, v, version)
+	switch {
+	case err != nil:
+	case v > version:
+		err = fmt.Errorf("%w: schema %d, this one reads %d", ErrNewer, v, version)
+	case v < version:
+		err = fmt.Errorf("%w: schema %d, this one reads %d", ErrOlder, v, version)
 	}
 	if err != nil {
 		r.close()
-		return nil, err
+		return nil, damaged(err)
 	}
 	return &Store{r: r, listeners: map[int]func(Change){}}, nil
 }

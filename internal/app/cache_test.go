@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -318,4 +319,29 @@ func TestCacheSettings(t *testing.T) {
 	if h.settings.CacheFrom != "" {
 		t.Errorf("a move back to the cache's folder stays asked: %q", h.settings.CacheFrom)
 	}
+}
+
+// Giving up a cache that cannot be read deletes the mail and the files
+// opened from it, and nothing else in the folder.
+func TestForgetMail(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "mail.db"), []byte("not a database"), 0o600)
+	os.WriteFile(filepath.Join(dir, "mail.db-wal"), nil, 0o600)
+	for _, d := range []string{"attachments", "calendars"} {
+		os.MkdirAll(filepath.Join(dir, d, "7"), 0o700)
+	}
+	if _, err := store.Open(filepath.Join(dir, "mail.db")); !errors.Is(err, store.ErrDamaged) {
+		t.Fatal(err)
+	}
+	if err := forgetMail(dir); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(dir, "attachments")) || !exists(filepath.Join(dir, "calendars")) {
+		t.Error("attachments stayed, or calendars went")
+	}
+	st, err := store.Open(filepath.Join(dir, "mail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 }

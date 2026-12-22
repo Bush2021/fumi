@@ -621,6 +621,66 @@ func (msgs Messages) CacheMoveFailed(path string, err string) string {
 	return Catalog.Format(msgs.locale, "cacheMoveFailed", map[string]any{"path": path, "err": err})
 }
 
+// CacheNewer says "The mail cache on this computer is from a newer version of Fumi. Install the latest version to open it. The cache was…"
+// in the language the app shows.
+func CacheNewer() string {
+	return Catalog.Say("cacheNewer", nil)
+}
+
+// CacheNewer says "The mail cache on this computer is from a newer version of Fumi. Install the latest version to open it. The cache was…"
+// in the language of msgs.
+func (msgs Messages) CacheNewer() string {
+	return Catalog.Format(msgs.locale, "cacheNewer", nil)
+}
+
+// CacheUnreadable says "Couldn't read the mail cache on this computer"
+// in the language the app shows.
+func CacheUnreadable() string {
+	return Catalog.Say("cacheUnreadable", nil)
+}
+
+// CacheUnreadable says "Couldn't read the mail cache on this computer"
+// in the language of msgs.
+func (msgs Messages) CacheUnreadable() string {
+	return Catalog.Format(msgs.locale, "cacheUnreadable", nil)
+}
+
+// CacheUnreadableDetail says "Syncing again deletes this cache and downloads your mail from the server. Archived, deleted and flagged messages not …"
+// in the language the app shows.
+func CacheUnreadableDetail() string {
+	return Catalog.Say("cacheUnreadableDetail", nil)
+}
+
+// CacheUnreadableDetail says "Syncing again deletes this cache and downloads your mail from the server. Archived, deleted and flagged messages not …"
+// in the language of msgs.
+func (msgs Messages) CacheUnreadableDetail() string {
+	return Catalog.Format(msgs.locale, "cacheUnreadableDetail", nil)
+}
+
+// CacheSyncAgain says "Sync again"
+// in the language the app shows.
+func CacheSyncAgain() string {
+	return Catalog.Say("cacheSyncAgain", nil)
+}
+
+// CacheSyncAgain says "Sync again"
+// in the language of msgs.
+func (msgs Messages) CacheSyncAgain() string {
+	return Catalog.Format(msgs.locale, "cacheSyncAgain", nil)
+}
+
+// CacheQuit says "Quit Fumi"
+// in the language the app shows.
+func CacheQuit() string {
+	return Catalog.Say("cacheQuit", nil)
+}
+
+// CacheQuit says "Quit Fumi"
+// in the language of msgs.
+func (msgs Messages) CacheQuit() string {
+	return Catalog.Format(msgs.locale, "cacheQuit", nil)
+}
+
 // CacheTargetOwn says "This folder holds Fumi's settings or mail cache. Choose another folder."
 // in the language the app shows.
 func CacheTargetOwn() string {

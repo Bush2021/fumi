@@ -2,7 +2,9 @@ package store
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
 func open(t *testing.T) *Store {
@@ -354,20 +357,187 @@ func TestOpenReadOnly(t *testing.T) {
 	r.Close()
 	w.Close()
 
+	// Another schema's stays as it is, whoever opens it.
+	setVersion := func(v int64) {
+		t.Helper()
+		db, err := sqlite3.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		version        int64
+		open, readOnly error
+	}{{base - 1, ErrOlder, ErrOlder}, {version + 1, ErrNewer, ErrNewer}} {
+		setVersion(c.version)
+		before, _ := os.ReadFile(path)
+		if _, err := OpenReadOnly(path); !errors.Is(err, c.readOnly) {
+			t.Errorf("schema %d read only: %v", c.version, err)
+		}
+		if c.open != nil {
+			if _, err := Open(path); !errors.Is(err, c.open) {
+				t.Errorf("schema %d: %v", c.version, err)
+			}
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+			t.Errorf("a cache of schema %d changed", c.version)
+		}
+	}
+}
+
+// A damaged cache is told apart from one that did not open for another
+// reason, and stays for the user to decide on.
+func TestDamaged(t *testing.T) {
+	garbage := bytes.Repeat([]byte("not a database. "), 1024)
+	path := filepath.Join(t.TempDir(), "cache.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	broken, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The header stands, the schema after it does not.
+	copy(broken[100:4096], garbage)
+	for name, b := range map[string][]byte{"garbage": garbage, "broken schema": broken} {
+		path := filepath.Join(t.TempDir(), "cache.db")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(path); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := OpenReadOnly(path); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s read only: %v", name, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(b, after) {
+			t.Errorf("%s: the file changed", name)
+		}
+	}
+	if _, err := Open(t.TempDir()); err == nil || errors.Is(err, ErrDamaged) {
+		t.Errorf("a folder: %v", err)
+	}
+}
+
+// A cache an earlier Fumi kept is upgraded with all it holds: the mail,
+// its bodies and what is still to be done on the server.
+func TestUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
 	db, err := sqlite3.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("PRAGMA user_version = 1"); err != nil {
+	if err := fts5.Register(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(schema + `PRAGMA user_version = 9;
+		INSERT INTO mailboxes (id, account, name, delim, role, attrs, cursor) VALUES (1, 'a', 'INBOX', '/', 'inbox', '', 'here');
+		INSERT INTO messages (id, account, mailbox, uid, message_id, thread, date, subject, from_name, from_addr, recipients, in_reply_to,
+			refs, flags, size, structure, attachments, has_body, list_unsubscribe, kind)
+			VALUES (7, 'a', 1, 1, 'm1', 1, 1000, 'Hello', '', 'bo@x', '{}', '', '', 0, 1, '{}', 0, 1, '', 0);
+		INSERT INTO bodies VALUES (7, 'text', '', '');
+		INSERT INTO ops (account, message, kind, flag, set_, dest, due) VALUES ('a', 7, 0, 1, 1, 0, 0);`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
-	before, _ := os.ReadFile(path)
-	if _, err := OpenReadOnly(path); !errors.Is(err, ErrVersion) {
-		t.Errorf("another version: %v", err)
+
+	// Opened twice: an upgrade is made once.
+	for range 2 {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if boxes, _ := s.Mailboxes("a"); len(boxes) != 1 || boxes[0].Cursor != "here" {
+			t.Errorf("mailboxes %+v", boxes)
+		}
+		if m, ok, err := s.Message(7); err != nil || !ok || m.Subject != "Hello" {
+			t.Errorf("message %+v %v %v", m, ok, err)
+		}
+		if b, ok, _ := s.Body(7); !ok || b.Text != "text" {
+			t.Errorf("body %+v %v", b, ok)
+		}
+		if ops, err := s.DueOps("a", time.Now()); err != nil || len(ops) != 1 {
+			t.Errorf("ops %+v %v", ops, err)
+		}
+		s.Close()
 	}
-	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
-		t.Error("the reader changed a cache of another version")
+}
+
+// What shipped stays as it is: caches in use were made by it. A change to
+// the schema is one more upgrade, and one more line here.
+func TestSchemaStays(t *testing.T) {
+	want := []string{
+		"6eeb8c1d2f5c3cce",
+	}
+	if len(want) != len(upgrades)+1 {
+		t.Fatalf("%d hashes for the schema and %d upgrades", len(want), len(upgrades))
+	}
+	for i, sql := range append([]string{schema}, upgrades...) {
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))[:16]; got != want[i] {
+			t.Errorf("schema %d is %s, was %s", base+i, got, want[i])
+		}
+	}
+}
+
+// What names a message of a cache given up, as a reply waiting in the
+// outbox, names none of the next.
+func TestIDsOfNextCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	add := func() int64 {
+		t.Helper()
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+		msgs := []Message{{Account: "a", Mailbox: boxes[0].ID, UID: 1, MessageID: "1"}}
+		if err := s.AddMessages(msgs); err != nil {
+			t.Fatal(err)
+		}
+		return msgs[0].ID
+	}
+	first := add()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if next := add(); next <= first {
+		t.Errorf("the next cache begins at %d, the first at %d", next, first)
+	}
+}
+
+// An upgrade that fails leaves the cache as it was, for the next start.
+func TestUpgradeFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	was, wasVersion := upgrades, version
+	defer func() { upgrades, version = was, wasVersion }()
+	upgrades = append(slices.Clone(was), "DELETE FROM mailboxes; SELECT nothing;")
+	version++
+	if _, err := Open(path); err == nil {
+		t.Fatal("the broken upgrade went through")
+	}
+	upgrades, version = was, wasVersion
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if boxes, _ := s.Mailboxes("a"); len(boxes) != 1 {
+		t.Errorf("mailboxes after a failed upgrade: %+v", boxes)
 	}
 }
 

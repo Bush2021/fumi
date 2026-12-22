@@ -213,7 +213,7 @@ func New(profile bool) (*App, error) {
 	}
 	st, err := store.Open(filepath.Join(cache, "mail.db"))
 	if err != nil {
-		return nil, err
+		return nil, &cacheError{cache, err}
 	}
 	outbox, err := mailout.OpenOutbox(filepath.Join(data, "outbox"))
 	if err != nil {

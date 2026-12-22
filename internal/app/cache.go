@@ -213,7 +213,7 @@ func moveCache(from, to string) error {
 		st, err := store.OpenReadOnly(filepath.Join(to, "mail.db"))
 		if err == nil {
 			st.Close()
-		} else if !errors.Is(err, store.ErrVersion) {
+		} else if !errors.Is(err, store.ErrNewer) && !errors.Is(err, store.ErrOlder) {
 			undoCopy(to, names)
 			return fmt.Errorf("the copy in %s does not open: %w", to, err)
 		}
@@ -279,6 +279,52 @@ func RemoveMovedCache(data string) error {
 			}
 		}
 		os.Remove(dir)
+	}
+	return nil
+}
+
+// cacheError is why the cache in dir did not open.
+type cacheError struct {
+	dir string
+	err error
+}
+
+func (e *cacheError) Error() string { return e.err.Error() }
+func (e *cacheError) Unwrap() error { return e.err }
+
+// TellStartFailed says why New failed. For a cache that cannot be read, it
+// offers to sync the mail again, and starts Fumi again when the user
+// takes it: only the user gives a cache up.
+func TellStartFailed(err error) {
+	ce, ok := errors.AsType[*cacheError](err)
+	switch {
+	case errors.Is(err, store.ErrNewer):
+		mygo.Dialog.Error(locales.StartupFailed(), locales.CacheNewer())
+		return
+	case !ok || !errors.Is(err, store.ErrDamaged) && !errors.Is(err, store.ErrOlder):
+		mygo.Dialog.Error(locales.StartupFailed(), err.Error())
+		return
+	}
+	res, derr := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageError, Message: locales.CacheUnreadable(), Detail: locales.CacheUnreadableDetail(),
+		Buttons: []string{locales.CacheSyncAgain(), locales.CacheQuit()}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
+	if derr != nil || res.Button != 0 {
+		return
+	}
+	if err := forgetMail(ce.dir); err != nil {
+		mygo.Dialog.Error(locales.StartupFailed(), err.Error())
+		return
+	}
+	mygo.App.Relaunch()
+}
+
+// forgetMail deletes the mail from the cache's folder, with the files
+// opened from it: they are kept by the messages' IDs, which a new cache
+// gives to other messages.
+func forgetMail(dir string) error {
+	for _, n := range []string{"mail.db", "mail.db-wal", "mail.db-shm", "attachments"} {
+		if err := os.RemoveAll(filepath.Join(dir, n)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

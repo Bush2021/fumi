@@ -22,7 +22,6 @@ import (
 	"github.com/Bush2021/fumi/internal/app"
 	"github.com/Bush2021/fumi/internal/cli"
 	"github.com/Bush2021/fumi/internal/config"
-	"github.com/Bush2021/fumi/locales"
 )
 
 // The tray's icons, plain and with the dot of unread mail, are drawn by
@@ -87,7 +86,7 @@ func main() {
 	if err != nil {
 		log.Print(err)
 		mygo.App.WhenReady(func() {
-			mygo.Dialog.Error(locales.StartupFailed(), err.Error())
+			app.TellStartFailed(err)
 			mygo.App.Quit()
 		})
 		mygo.App.Run()
