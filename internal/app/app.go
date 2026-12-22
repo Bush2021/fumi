@@ -74,6 +74,10 @@ type App struct {
 	typed  *ui.Signal[string] // what the search field holds
 	// searching cancels the search typing waits to start.
 	searching func()
+	// suggested are the people the search field offers; lookingUp cancels the
+	// lookup of them typing waits to start.
+	suggested *ui.Signal[peopleFound]
+	lookingUp func()
 	// filters are the list's filters the user chose this session, by the
 	// sidebar's choice.
 	filters map[string]store.ListFilter
@@ -251,6 +255,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		typed: ui.NewSignal(""), signing: ui.NewSignal(""), openAtLogin: ui.NewSignal(false), mailDefault: ui.NewSignal(false),
 		outgoing: ui.NewSignalFunc([]mailout.Item(nil), nil), composers: ui.NewSignalFunc([]*composer(nil), slices.Equal), inline: ui.NewSignal[*composer](nil),
 		found:            ui.NewSignalFunc(serverSearch{}, nil),
+		suggested:        ui.NewSignalFunc(peopleFound{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
 	}

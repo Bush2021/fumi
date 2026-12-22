@@ -670,6 +670,8 @@
   "@searchHasAttachment": {
     "description": "Search filter chip."
   },
+  "searchFor": "Search for “{query}”",
+  "searchClear": "Clear search",
   "searchOnServer": "Search on server",
   "searchOnServerTip": "Searching here only covers messages already downloaded",
   "searchSearching": "Searching on server…",

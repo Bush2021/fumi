@@ -1,7 +1,7 @@
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb h1:/c34pav2LJcE/FP+IKduviN4Uw+9kF3ME3ibhjZNG10=
 github.com/Bush2021/go-imap/v2 v2.0.0-beta.9.0.20261127080615-b3f0a5ad2cfb/go.mod h1:dhoFe2Q0PwLrMD7oZw8ODuaD0vLYPe5uj2wcOMnvh48=
-github.com/Bush2021/mygo-kit v0.4.2-0.20261216024912-80140d464a48 h1:gjdI6STk17GT/T0PV41+xCRgCRE1Het8qZukD7KaJYI=
-github.com/Bush2021/mygo-kit v0.4.2-0.20261216024912-80140d464a48/go.mod h1:1k9z5Tqal83Izt+3VNGm9iKWnpY5Nf9QMrw9Lqp+bjM=
+github.com/Bush2021/mygo-kit v0.4.2-0.20261222204130-5c4cb1ebba5d h1:oA6oflyLHrPr7hguWJQneuQyeRPuqCoc/s5YIa83nZU=
+github.com/Bush2021/mygo-kit v0.4.2-0.20261222204130-5c4cb1ebba5d/go.mod h1:1k9z5Tqal83Izt+3VNGm9iKWnpY5Nf9QMrw9Lqp+bjM=
 github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
 github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
 github.com/cloudflare/circl v1.6.5 h1:O64F26HEqNhznd/hrC5KZXVKYuKM2rx4deZDTc4ihQA=

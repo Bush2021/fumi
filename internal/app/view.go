@@ -574,11 +574,12 @@ func (a *App) listPane() {
 			kit.IconButton("refresh", iconRefresh, locales.ViewRefresh(), "").OnClick(a.refresh)
 		})
 		ui.Row().Style(s.Padding(0, 16, 8, kit.PageSide)).Children(func() {
-			field := kit.SearchField(a.typed).Placeholder(locales.ViewSearchMail()).OnChange(func() {
+			field := kit.SuggestField(a.typed, locales.SearchClear(), a.searchSuggestions, a.applySearch).Placeholder(locales.ViewSearchMail()).OnChange(func() {
 				if a.searching != nil {
 					a.searching()
 				}
 				a.searching = c.After(searchDelay, a.applySearch)
+				a.lookUpPeople()
 			})
 			field.Label(locales.ViewSearchMail()).Style(s.Grow(1))
 			a.searchField = field

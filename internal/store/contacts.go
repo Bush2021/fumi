@@ -15,8 +15,20 @@ type Contact struct {
 
 // Contacts returns the addresses of an account whose name or address has
 // query, those written to most first, then those heard from most, at most
-// limit, but those of skip, as the account's own.
+// limit, but those of skip, as the account's own, and those no one reads
+// replies to.
 func (s *Store) Contacts(account, query string, limit int, skip ...string) ([]Contact, error) {
+	return s.contacts(account, query, limit, skip, false)
+}
+
+// SearchContacts is Contacts for a search: of every account when account
+// is "", with the addresses no one reads replies to, and only of mail a
+// search finds, which is none of the trash or the junk.
+func (s *Store) SearchContacts(account, query string, limit int, skip ...string) ([]Contact, error) {
+	return s.contacts(account, query, limit, skip, true)
+}
+
+func (s *Store) contacts(account, query string, limit int, skip []string, search bool) ([]Contact, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil, nil
@@ -42,15 +54,16 @@ func (s *Store) Contacts(account, query string, limit int, skip ...string) ([]Co
 	err := s.r.query(`SELECT json_extract(j.value, '$.Name'), json_extract(j.value, '$.Addr')
 		FROM messages m JOIN mailboxes x ON x.id = m.mailbox,
 		json_each(m.recipients, '$.To') j
-		WHERE m.account = ? AND x.role = 'sent'
+		WHERE (? = '' OR m.account = ?) AND x.role = 'sent'
 		AND (lower(json_extract(j.value, '$.Addr')) LIKE ? ESCAPE '!' OR lower(json_extract(j.value, '$.Name')) LIKE ? ESCAPE '!')`,
-		[]any{account, like, like}, func(st *sqlite3.Stmt) { add(st.ColumnText(0), st.ColumnText(1), 4) })
+		[]any{account, account, like, like}, func(st *sqlite3.Stmt) { add(st.ColumnText(0), st.ColumnText(1), 4) })
 	if err != nil {
 		return nil, err
 	}
-	err = s.r.query(`SELECT from_name, from_addr, count(*) FROM messages
-		WHERE account = ? AND (lower(from_addr) LIKE ? ESCAPE '!' OR lower(from_name) LIKE ? ESCAPE '!') GROUP BY from_addr`,
-		[]any{account, like, like}, func(st *sqlite3.Stmt) { add(st.ColumnText(0), st.ColumnText(1), float64(st.ColumnInt(2))) })
+	err = s.r.query(`SELECT m.from_name, m.from_addr, count(*) FROM messages m JOIN mailboxes x ON x.id = m.mailbox
+		WHERE (? = '' OR m.account = ?) AND (NOT ? OR x.role NOT IN ('trash', 'junk'))
+		AND (lower(m.from_addr) LIKE ? ESCAPE '!' OR lower(m.from_name) LIKE ? ESCAPE '!') GROUP BY m.from_addr`,
+		[]any{account, account, search, like, like}, func(st *sqlite3.Stmt) { add(st.ColumnText(0), st.ColumnText(1), float64(st.ColumnInt(2))) })
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +75,7 @@ func (s *Store) Contacts(account, query string, limit int, skip ...string) ([]Co
 		}
 		// Mail no one reads replies to.
 		local, _, _ := strings.Cut(c.Addr, "@")
-		if skipped || strings.Contains(local, "noreply") || strings.Contains(local, "no-reply") {
+		if skipped || !search && (strings.Contains(local, "noreply") || strings.Contains(local, "no-reply")) {
 			continue
 		}
 		out = append(out, *c)

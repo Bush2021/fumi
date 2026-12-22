@@ -318,6 +318,8 @@
   "searchUnread": "未读",
   "searchStarred": "已加星标",
   "searchHasAttachment": "有附件",
+  "searchFor": "搜索“{query}”",
+  "searchClear": "清除搜索",
   "searchOnServer": "在服务器上搜索",
   "searchOnServerTip": "本地只能搜到已经下载的正文",
   "searchSearching": "正在服务器上搜索…",

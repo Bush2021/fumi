@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,40 @@ func TestContacts(t *testing.T) {
 	}
 	if got, _ := s.Contacts("a", "me", 5, "me@x.com"); len(got) != 0 {
 		t.Errorf("own %+v", got)
+	}
+}
+
+func TestSearchContacts(t *testing.T) {
+	s := open(t)
+	for _, acc := range []string{"a", "b"} {
+		boxes, err := s.SetMailboxes(acc, []Mailbox{{Name: "INBOX", Role: RoleInbox}, {Name: "Junk", Role: RoleJunk}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inbox, junk := boxes[0].ID, boxes[1].ID
+		if boxes[0].Role != RoleInbox {
+			inbox, junk = junk, inbox
+		}
+		if err := s.AddMessages([]Message{
+			{Account: acc, Mailbox: inbox, UID: 1, MessageID: "1" + acc, From: Address{"Lin", "lin@" + acc + ".com"}},
+			{Account: acc, Mailbox: inbox, UID: 2, MessageID: "2" + acc, From: Address{"Lin Bank", "noreply@" + acc + ".com"}},
+			{Account: acc, Mailbox: junk, UID: 1, MessageID: "3" + acc, From: Address{"Lin Spam", "spam@" + acc + ".com"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for account, want := range map[string]string{"a": "lin@a.com noreply@a.com", "": "lin@a.com lin@b.com noreply@a.com noreply@b.com"} {
+		got, err := s.SearchContacts(account, "lin", 9)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var addrs []string
+		for _, c := range got {
+			addrs = append(addrs, c.Addr)
+		}
+		if g := strings.Join(addrs, " "); g != want {
+			t.Errorf("account %q: %s, want %s", account, g, want)
+		}
 	}
 }
 

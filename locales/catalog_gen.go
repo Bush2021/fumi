@@ -4117,6 +4117,30 @@ func (msgs Messages) SearchHasAttachment() string {
 	return Catalog.Format(msgs.locale, "searchHasAttachment", nil)
 }
 
+// SearchFor says "Search for “{query}”"
+// in the language the app shows.
+func SearchFor(query string) string {
+	return Catalog.Say("searchFor", map[string]any{"query": query})
+}
+
+// SearchFor says "Search for “{query}”"
+// in the language of msgs.
+func (msgs Messages) SearchFor(query string) string {
+	return Catalog.Format(msgs.locale, "searchFor", map[string]any{"query": query})
+}
+
+// SearchClear says "Clear search"
+// in the language the app shows.
+func SearchClear() string {
+	return Catalog.Say("searchClear", nil)
+}
+
+// SearchClear says "Clear search"
+// in the language of msgs.
+func (msgs Messages) SearchClear() string {
+	return Catalog.Format(msgs.locale, "searchClear", nil)
+}
+
 // SearchOnServer says "Search on server"
 // in the language the app shows.
 func SearchOnServer() string {
