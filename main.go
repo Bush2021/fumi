@@ -18,6 +18,7 @@ import (
 	kitset "github.com/Bush2021/mygo-kit/settings"
 	"github.com/Bush2021/mygo-kit/update"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 
 	"github.com/Bush2021/fumi/internal/app"
 	"github.com/Bush2021/fumi/internal/cli"
@@ -47,7 +48,7 @@ func main() {
 	if *removeData {
 		dir, err := mygo.App.Path(mygo.PathUserData)
 		if err == nil {
-			err = config.ForgetSecrets(dir, mygo.Secrets)
+			err = config.ForgetSecrets(dir, app.SystemSecrets{SecretsModule: mygo.Secrets})
 		}
 		if err == nil {
 			err = app.RemoveMovedCache(dir)
@@ -97,7 +98,7 @@ func main() {
 	if dir, err := mygo.App.Path(mygo.PathResources); err == nil {
 		a.About.Licenses = filepath.Join(dir, "licenses.txt")
 	}
-	if err := mygo.Protocol.HandleFunc("fumi", a.ServeFumi); err != nil {
+	if err := protocol.HandleFunc("fumi", a.ServeFumi); err != nil {
 		log.Fatal(err)
 	}
 	win := desk.NewMain(a.OpenWindow, nil)

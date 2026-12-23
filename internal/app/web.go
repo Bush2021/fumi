@@ -178,7 +178,7 @@ func openLink(raw string) {
 // changes. A message wider than the reader is scaled down to fit. It
 // measures the message's own box, not the body: a message's style may give
 // html and body the view's height (height:100%), which would measure the
-// view itself.
+// view itself. A very tall page shows scrolled to the part on screen.
 const heightJS = `
 const el = document.getElementById('fumi-mail');
 if (!el) return 0;
@@ -186,7 +186,7 @@ const fit = () => {
 	el.style.zoom = '';
 	const w = document.documentElement.clientWidth;
 	if (el.scrollWidth > w + 2) el.style.zoom = String(w / el.scrollWidth);
-	return Math.ceil(el.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(el).marginBottom) || 0));
+	return Math.ceil(el.getBoundingClientRect().bottom + scrollY + (parseFloat(getComputedStyle(el).marginBottom) || 0));
 };
 if (window.fumiHeight === undefined) {
 	window.fumiHeight = fit();

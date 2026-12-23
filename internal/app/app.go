@@ -235,16 +235,21 @@ func New(profile bool) (*App, error) {
 		log.Printf("templates: %v", err)
 	}
 	if profile {
-		if a.secrets, err = config.OpenSecretFile(data, mygo.Secrets); err != nil {
+		if a.secrets, err = config.OpenSecretFile(data, SystemSecrets{mygo.Secrets}); err != nil {
 			return nil, err
 		}
 	}
 	return a, nil
 }
 
+// SystemSecrets is the system's credential store as config.Secrets.
+type SystemSecrets struct{ mygo.SecretsModule }
+
+func (s SystemSecrets) Set(key string, secret []byte) error { return s.SecretsModule.Set(key, secret) }
+
 func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, settings *config.Settings, cache string) *App {
 	a := &App{
-		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), trimKick: make(chan trimPolicy, 1), usage: ui.NewSignal(cacheUse{}), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: mygo.Secrets,
+		store: st, outbox: outbox, sendKick: make(chan struct{}, 1), notifyKick: make(chan struct{}, 1), trimKick: make(chan trimPolicy, 1), usage: ui.NewSignal(cacheUse{}), notifyFrom: map[string]time.Time{}, accounts: accounts, settings: settings, cacheDir: cache, secrets: SystemSecrets{mygo.Secrets},
 		http:   &http.Client{Transport: netproxy.Transport(), Timeout: time.Minute},
 		unsent: map[string]*composer{}, undoing: ui.NewSet[string](), engines: map[string]*running{}, calendars: map[string]*calRunning{}, feeds: map[string]*calRunning{},
 		boxes: ui.NewSignalFunc(map[string][]store.Mailbox{}, nil), nav: ui.NewSignal(""), open: map[string]*ui.Signal[bool]{}, filters: map[string]store.ListFilter{},

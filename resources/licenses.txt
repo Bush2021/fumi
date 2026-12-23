@@ -55,7 +55,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 
-==== github.com/Bush2021/mygo-kit v0.4.2-0.20261222204130-5c4cb1ebba5d ====
+==== github.com/Bush2021/mygo-kit v0.4.2-0.20261223150508-cd22ca750bef ====
 
 GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
@@ -938,7 +938,7 @@ Apache License
    limitations under the License.
 
 
-==== github.com/egoist/mygo v1.0.0-beta.13.0.20261215232942-e75b8973ead1 ====
+==== github.com/egoist/mygo v1.0.0-beta.15 ====
 
 MIT License
 
