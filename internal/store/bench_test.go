@@ -53,7 +53,7 @@ func BenchmarkLarge(b *testing.B) {
 	for _, q := range []string{word(40), word(900), word(300) + " " + word(301), "from:" + word(7), "is:unread " + word(60)} {
 		b.Run("search "+q, func(b *testing.B) {
 			for b.Loop() {
-				hits, err := s.Search("a", ParseQuery(q), 200)
+				hits, err := s.Search("a", ParseQuery(q), 1000)
 				if err != nil {
 					b.Fatal(err)
 				}
