@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,10 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-message/mail"
 	"golang.org/x/oauth2"
 
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
+	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -30,6 +34,19 @@ type fmsg struct {
 	read, flagged, draft                       bool
 	received                                   time.Time
 	version                                    int
+	bcc                                        []string
+	files                                      []upload
+}
+
+// upload is a file attached to a draft beside its MIME.
+type upload struct {
+	Name     string `json:"name"`
+	Type     string `json:"contentType"`
+	CID      string `json:"contentId"`
+	Inline   bool   `json:"isInline"`
+	Size     int    `json:"size"`
+	Data     []byte `json:"contentBytes"`
+	complete bool
 }
 
 type removal struct {
@@ -48,9 +65,15 @@ type fake struct {
 	msgs    map[string]*fmsg
 	removed []removal
 	sent    []string
-	forgot  int    // delta tokens before this version are gone
-	between func() // runs before a second page, whose link is gone then
-	down    int    // delta pages answered before the server fails, 0 for never
+	mailed  []*fmsg // drafts sent
+	refuse  string  // path ending whose calls are refused
+	// lost makes the server send a draft and answer 504; unheard keeps
+	// it from answering what became of the draft.
+	lost, unheard bool
+	busy          int    // chunks to answer 429 first
+	forgot        int    // delta tokens before this version are gone
+	between       func() // runs before a second page, whose link is gone then
+	down          int    // delta pages answered before the server fails, 0 for never
 }
 
 type folderRec struct{ id, name, parent, wellKnown string }
@@ -114,6 +137,25 @@ func (f *fake) msgJSON(m *fmsg) map[string]any {
 func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/upload/"); ok {
+		if f.busy > 0 {
+			f.busy--
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		id, n, _ := strings.Cut(rest, "/")
+		i, _ := strconv.Atoi(n)
+		u := &f.msgs[id].files[i]
+		b, _ := io.ReadAll(r.Body)
+		want := fmt.Sprintf("bytes %d-%d/%d", len(u.Data), len(u.Data)+len(b)-1, u.Size)
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Content-Range") != want {
+			f.t.Errorf("upload with %v, want range %s", r.Header, want)
+		}
+		u.Data = append(u.Data, b...)
+		u.complete = len(u.Data) == u.Size
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer tok" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -124,7 +166,58 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1.0")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	q := r.URL.Query()
+	if f.refuse != "" && r.Method == "POST" && strings.HasSuffix(path, f.refuse) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if r.ContentLength > 4<<20 {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
 	switch {
+	case r.Method == "GET" && len(parts) == 3 && parts[1] == "messages":
+		m := f.msgs[parts[2]]
+		if f.unheard {
+			w.WriteHeader(http.StatusGatewayTimeout)
+		} else if m == nil {
+			w.WriteHeader(http.StatusNotFound)
+		} else {
+			f.json(w, f.msgJSON(m))
+		}
+	case r.Method == "POST" && len(parts) == 4 && parts[3] == "send":
+		m := f.msgs[parts[2]]
+		f.remove(m)
+		m.folder, m.draft = "F-sent", false
+		f.touch(m)
+		f.mailed = append(f.mailed, m)
+		if f.lost {
+			f.lost = false
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	case r.Method == "POST" && len(parts) == 4 && parts[3] == "attachments":
+		var u upload
+		json.NewDecoder(r.Body).Decode(&u)
+		if len(u.Data) >= 3<<20 {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		u.complete = true
+		m := f.msgs[parts[2]]
+		m.files = append(m.files, u)
+		w.WriteHeader(http.StatusCreated)
+	case r.Method == "POST" && len(parts) == 5 && parts[4] == "createUploadSession":
+		var body struct{ AttachmentItem upload }
+		json.NewDecoder(r.Body).Decode(&body)
+		if body.AttachmentItem.Size < 3<<20 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		m := f.msgs[parts[2]]
+		m.files = append(m.files, body.AttachmentItem)
+		w.WriteHeader(http.StatusCreated)
+		f.json(w, map[string]string{"uploadUrl": fmt.Sprintf("%s/upload/%s/%d", f.srv.URL, m.id, len(m.files)-1)})
 	case r.Method == "POST" && (path == "/me/mailFolders" || len(parts) == 4 && parts[3] == "childFolders"):
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
@@ -210,6 +303,11 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if fl, ok := body["flag"].(map[string]any); ok {
 			m.flagged = fl["flagStatus"] == "flagged"
+		}
+		if list, ok := body["bccRecipients"].([]any); ok && m.draft {
+			for _, r := range list {
+				m.bcc = append(m.bcc, r.(map[string]any)["emailAddress"].(map[string]any)["address"].(string))
+			}
 		}
 		f.touch(m)
 		f.json(w, f.msgJSON(m))
@@ -491,12 +589,12 @@ func TestSendAndDrafts(t *testing.T) {
 	if err := e.syncOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	copy := []byte("From: me@outlook.com\r\nTo: a@x\r\nBcc: secret@x\r\nSubject: hi\r\nMessage-ID: <s1@x>\r\n\r\nhello\r\n")
-	if err := e.Send(ctx, "me@outlook.com", []string{"a@x", "secret@x"}, nil, copy); err != nil {
+	raw := []byte("From: me@outlook.com\r\nTo: Ada <A@x>\r\nSubject: hi\r\nMessage-ID: <s1@x>\r\n\r\nhello\r\n")
+	if err := e.Send(ctx, "me@outlook.com", []string{"a@x"}, raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "Bcc: secret@x") {
-		t.Errorf("sent %q", f.sent)
+	if len(f.sent) != 1 || len(f.mailed) != 0 {
+		t.Errorf("sent %q, %d drafts", f.sent, len(f.mailed))
 	}
 	draft := func(text string) []byte {
 		return []byte("From: me@outlook.com\r\nSubject: d\r\nMessage-ID: <d1@x>\r\n\r\n" + text + "\r\n")
@@ -530,6 +628,155 @@ func TestSendAndDrafts(t *testing.T) {
 	p, err := Me(ctx, f.srv.Client(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok"}), f.srv.URL+"/v1.0")
 	if err != nil || p.Email != "me@outlook.com" || p.Name != "Aki" {
 		t.Errorf("me %+v %v", p, err)
+	}
+}
+
+// The hidden recipients reach Graph as such, never in the message.
+func TestSendBcc(t *testing.T) {
+	f := newFake(t)
+	e, _ := newEngine(t, f)
+	ctx := context.Background()
+	msg := mailout.Message{From: &mail.Address{Address: "me@outlook.com"}, To: []*mail.Address{{Name: "Ada", Address: "a@x.org"}},
+		Bcc: []*mail.Address{{Address: "secret@x.org"}}, Subject: "hi", Text: "hello", HTML: "<p>hello</p>"}
+	raw, _, err := mailout.Build(msg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := mailout.Build(msg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Send(ctx, "me@outlook.com", msg.Recipients(), raw, kept); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != 0 || len(f.mailed) != 1 {
+		t.Fatalf("sent %q, %d drafts", f.sent, len(f.mailed))
+	}
+	if m := f.mailed[0]; !slices.Equal(m.bcc, []string{"secret@x.org"}) || strings.Contains(m.mime, "secret") {
+		t.Errorf("bcc %q in\n%s", m.bcc, m.mime)
+	}
+	// Without To and Cc, everyone is hidden.
+	msg.To = nil
+	if raw, _, err = mailout.Build(msg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Send(ctx, "me@outlook.com", msg.Recipients(), raw, nil); err != nil || len(f.mailed) != 2 {
+		t.Errorf("only Bcc: %v, %d drafts sent", err, len(f.mailed))
+	}
+	// A refused one leaves no draft behind.
+	f.refuse = "/send"
+	if err := e.Send(ctx, "me@outlook.com", msg.Recipients(), raw, nil); !backend.Permanent(err) {
+		t.Errorf("refused: %v", err)
+	}
+	for _, m := range f.msgs {
+		if m.draft {
+			t.Errorf("draft %s left", m.id)
+		}
+	}
+}
+
+// Graph takes no request over 4 MB: the files of a larger message go
+// apart.
+func TestLargeAttachments(t *testing.T) {
+	f := newFake(t)
+	e, _ := newEngine(t, f)
+	ctx := context.Background()
+	big, small, picture := bytes.Repeat([]byte("0123456789"), 800_000), []byte("notes"), bytes.Repeat([]byte("png"), 300_000)
+	raw, _, err := mailout.Build(mailout.Message{From: &mail.Address{Address: "me@outlook.com"}, To: []*mail.Address{{Address: "a@x.org"}},
+		Subject: "文件", Text: "正文", HTML: `<p>正文</p><img src="cid:p1">`, MessageID: "big@x.org",
+		Inline:      []mailout.Inline{{ContentID: "p1", Name: "p.png", Type: "image/png", Data: picture}},
+		Attachments: []mailout.Attachment{{Name: "视频.mp4", Type: "video/mp4", Data: big}, {Name: "n.txt", Type: "text/plain", Data: small}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(m *fmsg) {
+		t.Helper()
+		if len(m.files) != 3 {
+			t.Fatalf("%d files", len(m.files))
+		}
+		p, v, n := m.files[0], m.files[1], m.files[2]
+		if p.CID != "p1" || !p.Inline || p.Type != "image/png" || !bytes.Equal(p.Data, picture) {
+			t.Errorf("picture %q %v %q, %d bytes", p.CID, p.Inline, p.Type, len(p.Data))
+		}
+		if v.Name != "视频.mp4" || v.Inline || !v.complete || !bytes.Equal(v.Data, big) {
+			t.Errorf("video %q %v %v, %d bytes", v.Name, v.Inline, v.complete, len(v.Data))
+		}
+		if n.Name != "n.txt" || !bytes.Equal(n.Data, small) {
+			t.Errorf("notes %q %q", n.Name, n.Data)
+		}
+		if s, err := mailmime.ParseRaw([]byte(m.mime)); err != nil || len(s.Structure.Attachments) != 0 || header(m.mime, "Message-Id") != "<big@x.org>" {
+			t.Errorf("the rest %+v %v", s, err)
+		}
+	}
+	f.busy = 1
+	if err := e.Send(ctx, "me@outlook.com", []string{"a@x.org"}, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.mailed) != 1 {
+		t.Fatalf("%d drafts sent", len(f.mailed))
+	}
+	check(f.mailed[0])
+	f.refuse = "/attachments"
+	if err := e.Send(ctx, "me@outlook.com", []string{"a@x.org"}, raw, nil); !backend.Permanent(err) {
+		t.Errorf("refused: %v", err)
+	}
+	for _, m := range f.msgs {
+		if m.draft {
+			t.Errorf("draft %s left", m.id)
+		}
+	}
+}
+
+// A message Graph sent without saying so is not sent again.
+func TestSendUnanswered(t *testing.T) {
+	raw := []byte("From: me@outlook.com\r\nTo: a@x\r\nSubject: hi\r\nMessage-ID: <s2@x>\r\n\r\nhello\r\n")
+	rcpt := []string{"a@x", "secret@x"}
+	for _, unheard := range []bool{false, true} {
+		f := newFake(t)
+		e, _ := newEngine(t, f)
+		f.lost, f.unheard = true, unheard
+		err := e.Send(context.Background(), "me@outlook.com", rcpt, raw, nil)
+		if unheard {
+			if err == nil || backend.Permanent(err) {
+				t.Errorf("not known to be sent: %v", err)
+			}
+			f.unheard = false
+			err = e.Send(context.Background(), "me@outlook.com", rcpt, raw, nil)
+		}
+		if err != nil || len(f.mailed) != 1 || len(f.msgs) != 1 {
+			t.Errorf("unheard %v: %v, sent %d times, %d messages", unheard, err, len(f.mailed), len(f.msgs))
+		}
+	}
+}
+
+// The draft a message is sent as does not show as one to go on writing,
+// and one left by a run before is not kept.
+func TestSendingDraftHidden(t *testing.T) {
+	f := newFake(t)
+	old := f.add("F-dr", "hi", "me@outlook.com", "c1", time.Hour)
+	f.msgs[old].draft, f.msgs[old].mid = true, "<s3@x>"
+	e, st := newEngine(t, f)
+	ctx := context.Background()
+	e.setSending("s3@x")
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, st, box(t, st, "Drafts")); len(got) != 0 {
+		t.Errorf("drafts %q", got)
+	}
+	e.setSending("")
+	raw := []byte("From: me@outlook.com\r\nTo: a@x\r\nSubject: hi\r\nMessage-ID: <s3@x>\r\n\r\nhello\r\n")
+	if err := e.Send(ctx, "me@outlook.com", []string{"a@x", "secret@x"}, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.msgs[old] != nil || len(f.mailed) != 1 {
+		t.Errorf("left %v, sent %d", f.msgs[old], len(f.mailed))
+	}
+	if err := e.syncOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, st, box(t, st, "Sent Items")); len(got) != 1 {
+		t.Errorf("sent mail %q", got)
 	}
 }
 

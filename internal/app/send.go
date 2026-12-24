@@ -129,7 +129,8 @@ func (a *App) sendItem(ctx context.Context, it mailout.Item) error {
 		if err != nil {
 			return fail(err, true)
 		}
-		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		// Attachments get the time a slow line takes: 64 KB a second.
+		sctx, cancel := context.WithTimeout(ctx, 5*time.Minute+time.Duration(len(raw)>>16)*time.Second)
 		err = f.engine.Send(sctx, it.From, it.Rcpt, raw, kept)
 		cancel()
 		if err != nil {

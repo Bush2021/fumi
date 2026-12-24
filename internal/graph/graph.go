@@ -5,6 +5,7 @@
 package graph
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	"github.com/Bush2021/fumi/internal/backend"
 	"github.com/Bush2021/fumi/internal/config"
 	"github.com/Bush2021/fumi/internal/mailmime"
+	"github.com/Bush2021/fumi/internal/mailout"
 	"github.com/Bush2021/fumi/internal/store"
 )
 
@@ -66,6 +69,12 @@ type Engine struct {
 	// ready tells a sync that came through since the last error: the
 	// polls after it say nothing, rather than flashing "syncing".
 	ready bool
+	// sending is the Message-ID of the message being sent as a draft.
+	sendingMu sync.Mutex
+	sending   string
+	// unsure has the drafts, by Message-ID, that may have been sent: Graph
+	// did not answer. Only Send uses it, and the outbox sends one by one.
+	unsure map[string]string
 }
 
 var _ backend.Engine = (*Engine)(nil)
@@ -80,7 +89,7 @@ func New(cfg Config) *Engine {
 	api := &backend.REST{HTTP: cfg.HTTP, Tokens: cfg.Tokens, Base: cfg.Base,
 		// IDs that stay the same as a message moves between folders.
 		Header: http.Header{"Prefer": {`IdType="ImmutableId"`}}}
-	return &Engine{cfg: cfg, api: api, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	return &Engine{cfg: cfg, api: api, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), unsure: map[string]string{}}
 }
 
 func (e *Engine) Wake() {
@@ -397,6 +406,7 @@ func (e *Engine) syncFolder(ctx context.Context, b store.Mailbox) error {
 				gone = append(gone, m.ID)
 				// It may come back, on a later page or in the list again.
 				delete(known, m.ID)
+			case e.isSending(m):
 			case ok && m.IsDraft:
 				// A draft edited in another client keeps its ID: read it
 				// again, as its recipients and body may have changed.
@@ -577,12 +587,23 @@ func (e *Engine) folderGone(ctx context.Context, id string) bool {
 	return backend.StatusOf(err) == http.StatusNotFound
 }
 
-// Send submits a message as MIME; Exchange keeps it in Sent Items.
-func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte) error {
-	// The copy has the Bcc header, which Exchange reads the Bcc recipients
-	// from and takes out.
-	err := e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/sendMail", Type: "text/plain",
-		Body: []byte(base64.StdEncoding.EncodeToString(copy))}, nil)
+// maxMIME is the size up to which a message goes to Graph whole. Graph
+// takes requests of up to 4 MB, some mailboxes 3 MB, and MIME goes in
+// base64.
+const maxMIME = 3 << 20 / 4 * 3
+
+// Send submits a message; Exchange keeps it in Sent Items. rcpt are the
+// addresses in raw's To and Cc, and those of Bcc.
+func (e *Engine) Send(ctx context.Context, _ string, rcpt []string, raw, _ []byte) error {
+	hidden, err := bccOf(rcpt, raw)
+	if err != nil {
+		return fmt.Errorf("%w: %v", backend.ErrPermanent, err)
+	}
+	if len(hidden) > 0 || len(raw) > maxMIME {
+		err = e.sendDraft(ctx, raw, hidden)
+	} else {
+		err = e.api.Do(ctx, mimeRequest("/me/sendMail", raw), nil)
+	}
 	if s := backend.StatusOf(err); s >= 400 && s < 500 && s != http.StatusTooManyRequests {
 		return fmt.Errorf("%w: %v", backend.ErrPermanent, err)
 	}
@@ -590,6 +611,207 @@ func (e *Engine) Send(ctx context.Context, _ string, _ []string, _, copy []byte)
 		e.Wake()
 	}
 	return err
+}
+
+func mimeRequest(path string, raw []byte) backend.Request {
+	return backend.Request{Method: "POST", Path: path, Type: "text/plain", Body: []byte(base64.StdEncoding.EncodeToString(raw))}
+}
+
+// sendDraft sends a message sendMail cannot: a large one, or one with Bcc
+// recipients. Graph does not document what it does with a Bcc header in
+// MIME, whether it sends to those addresses or shows them to the others,
+// so they go in bccRecipients, which a draft has and sendMail with MIME
+// does not.
+// https://learn.microsoft.com/graph/api/message-update
+func (e *Engine) sendDraft(ctx context.Context, raw []byte, hidden []recipient) error {
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	mid := strings.Trim(m.Header.Get("Message-ID"), "<> ")
+	// An earlier try that heard no answer may have sent the message.
+	if id := e.unsure[mid]; id != "" {
+		switch sent, err := e.wasSent(ctx, id); {
+		case err != nil:
+			return err
+		case sent:
+			delete(e.unsure, mid)
+			return nil
+		}
+	}
+	delete(e.unsure, mid)
+	// What earlier tries left, also before a restart.
+	old, err := e.drafts(ctx, mid)
+	if err != nil {
+		return err
+	}
+	for _, id := range old {
+		e.dropDraft(ctx, id)
+	}
+
+	e.setSending(mid)
+	defer e.setSending("")
+	id, err := e.newDraft(ctx, raw, hidden)
+	if err != nil {
+		return err
+	}
+	err = e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/messages/" + id + "/send"}, nil)
+	if err == nil {
+		return nil
+	}
+	// No answer, or a server's error, does not say that it was not sent.
+	switch sent, serr := e.wasSent(ctx, id); {
+	case serr != nil:
+		e.unsure[mid] = id
+		return fmt.Errorf("send: %v", err)
+	case sent:
+		return nil
+	}
+	e.dropDraft(ctx, id)
+	return err
+}
+
+// wasSent tells whether the message made as a draft has gone out: its ID
+// stays the same in Sent Items. A deleted draft was not sent.
+func (e *Engine) wasSent(ctx context.Context, id string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var m message
+	err := e.api.Do(ctx, backend.Request{Method: "GET", Path: "/me/messages/" + id + "?$select=isDraft"}, &m)
+	if backend.StatusOf(err) == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil && !m.IsDraft, err
+}
+
+// setSending names the message whose draft is being sent, which the cache
+// must not show as one to go on writing.
+func (e *Engine) setSending(mid string) {
+	e.sendingMu.Lock()
+	defer e.sendingMu.Unlock()
+	e.sending = mid
+}
+
+func (e *Engine) isSending(m message) bool {
+	e.sendingMu.Lock()
+	defer e.sendingMu.Unlock()
+	return e.sending != "" && m.IsDraft && strings.Trim(m.InternetMessageID, "<> ") == e.sending
+}
+
+// newDraft makes a draft ready to send and returns its ID.
+func (e *Engine) newDraft(ctx context.Context, raw []byte, hidden []recipient) (string, error) {
+	var files []mailout.File
+	if len(raw) > maxMIME {
+		var err error
+		if raw, files, err = mailout.Detach(raw); err != nil {
+			return "", err
+		}
+	}
+	var draft message
+	if err := e.api.Do(ctx, mimeRequest("/me/messages", raw), &draft); err != nil {
+		return "", err
+	}
+	path := "/me/messages/" + draft.ID
+	var err error
+	if len(hidden) > 0 {
+		err = e.api.Do(ctx, backend.Request{Method: "PATCH", Path: path, Body: map[string]any{"bccRecipients": hidden}}, nil)
+	}
+	for _, f := range files {
+		if err != nil {
+			break
+		}
+		err = e.attach(ctx, path+"/attachments", f)
+	}
+	if err != nil {
+		e.dropDraft(ctx, draft.ID)
+		if backend.StatusOf(err) == http.StatusNotFound {
+			// Deleted meanwhile: the next try makes another.
+			err = fmt.Errorf("the draft is gone: %v", err)
+		}
+		return "", err
+	}
+	return draft.ID, nil
+}
+
+// dropDraft deletes a draft that was not completed or sent, also when ctx
+// has ended.
+func (e *Engine) dropDraft(ctx context.Context, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := e.api.Do(ctx, backend.Request{Method: "DELETE", Path: "/me/messages/" + id}, nil); err != nil && backend.StatusOf(err) != http.StatusNotFound {
+		log.Printf("graph: drop a draft: %v", err)
+	}
+}
+
+const (
+	// uploadFrom is the size from which Graph takes a file only through an
+	// upload session, and below which it refuses one.
+	// https://learn.microsoft.com/graph/outlook-large-attachments
+	uploadFrom = 3 << 20
+	// uploadChunk is how much of a file goes in a request.
+	uploadChunk = 3 << 20
+)
+
+// attach adds a file to the attachments at path.
+func (e *Engine) attach(ctx context.Context, path string, f mailout.File) error {
+	// A picture of a quoted message may have no name, which Graph requires.
+	item := map[string]any{"name": cmp.Or(f.Name, f.ContentID, "attachment"), "contentType": f.Type}
+	if f.ContentID != "" {
+		item["isInline"], item["contentId"] = true, f.ContentID
+	}
+	if len(f.Data) < uploadFrom {
+		small := maps.Clone(item)
+		small["@odata.type"], small["contentBytes"] = "#microsoft.graph.fileAttachment", f.Data
+		// Base64 can take one just under uploadFrom over what a request holds.
+		if err := e.api.Do(ctx, backend.Request{Method: "POST", Path: path, Body: small}, nil); backend.StatusOf(err) != http.StatusRequestEntityTooLarge {
+			return err
+		}
+	}
+	item["attachmentType"], item["size"] = "file", len(f.Data)
+	var session struct {
+		URL string `json:"uploadUrl"`
+	}
+	if err := e.api.Do(ctx, backend.Request{Method: "POST", Path: path + "/createUploadSession", Body: map[string]any{"AttachmentItem": item}}, &session); err != nil {
+		return err
+	}
+	for start := 0; start < len(f.Data); start += uploadChunk {
+		end := min(start+uploadChunk, len(f.Data))
+		if err := e.api.Do(ctx, backend.Request{Method: "PUT", Path: session.URL, Signed: true, Type: "application/octet-stream", Body: f.Data[start:end],
+			Header: http.Header{"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", start, end-1, len(f.Data))}}}, nil); err != nil {
+			return fmt.Errorf("upload: %w", err)
+		}
+	}
+	return nil
+}
+
+// bccOf returns the recipients that raw's To and Cc do not name.
+func bccOf(rcpt []string, raw []byte) ([]recipient, error) {
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	shown := map[string]bool{}
+	for _, key := range []string{"To", "Cc"} {
+		if strings.TrimSpace(m.Header.Get(key)) == "" {
+			continue
+		}
+		list, err := m.Header.AddressList(key)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		for _, a := range list {
+			shown[strings.ToLower(a.Address)] = true
+		}
+	}
+	var out []recipient
+	for _, addr := range rcpt {
+		if !shown[strings.ToLower(addr)] {
+			var r recipient
+			r.EmailAddress.Address = addr
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (e *Engine) KeepSent(context.Context, []byte) error { return nil }
@@ -613,8 +835,7 @@ func (e *Engine) SaveDraft(ctx context.Context, messageID string, raw []byte) er
 	if err != nil {
 		return err
 	}
-	if err := e.api.Do(ctx, backend.Request{Method: "POST", Path: "/me/messages", Type: "text/plain",
-		Body: []byte(base64.StdEncoding.EncodeToString(raw))}, nil); err != nil {
+	if err := e.api.Do(ctx, mimeRequest("/me/messages", raw), nil); err != nil {
 		return err
 	}
 	for _, id := range old {

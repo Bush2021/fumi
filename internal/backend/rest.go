@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -48,6 +49,9 @@ type Request struct {
 	Body   any    // marshaled as JSON, or sent as is when []byte
 	Type   string // the body's media type, JSON by default
 	Header http.Header
+	// Signed is a URL that carries its own authorization: neither the
+	// account's token nor the headers of every call go with it.
+	Signed bool
 }
 
 // Do makes a call and decodes its JSON answer into out, when not nil. It
@@ -84,30 +88,36 @@ func (c *REST) send(ctx context.Context, r Request) (*http.Response, error) {
 		}
 		typ = "application/json"
 	}
-	url := r.Path
-	if len(url) == 0 || url[0] == '/' {
-		url = c.Base + url
+	target := r.Path
+	if len(target) == 0 || target[0] == '/' {
+		target = c.Base + target
 	}
 	for attempt := 0; ; attempt++ {
-		tok, err := c.Tokens.Token()
+		req, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(body))
 		if err != nil {
-			if errors.Is(err, oauth.ErrRevoked) {
-				return nil, fmt.Errorf("%w: %v", ErrAuth, err)
+			return nil, err
+		}
+		if !r.Signed {
+			tok, err := c.Tokens.Token()
+			if err != nil {
+				if errors.Is(err, oauth.ErrRevoked) {
+					return nil, fmt.Errorf("%w: %v", ErrAuth, err)
+				}
+				return nil, err
 			}
-			return nil, err
+			tok.SetAuthHeader(req)
+			maps.Copy(req.Header, c.Header)
 		}
-		req, err := http.NewRequestWithContext(ctx, r.Method, url, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(req.Header, c.Header)
 		maps.Copy(req.Header, r.Header)
 		if typ != "" {
 			req.Header.Set("Content-Type", typ)
 		}
-		tok.SetAuthHeader(req)
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
+			// The error would show the URL, and errors are logged.
+			if u, ok := errors.AsType[*url.Error](err); ok && r.Signed {
+				err = u.Err
+			}
 			return nil, err
 		}
 		if resp.StatusCode < 300 {
@@ -117,7 +127,7 @@ func (c *REST) send(ctx context.Context, r Request) (*http.Response, error) {
 		resp.Body.Close()
 		herr := &HTTPError{Status: resp.StatusCode, Body: string(msg)}
 		switch {
-		case resp.StatusCode == http.StatusUnauthorized:
+		case resp.StatusCode == http.StatusUnauthorized && !r.Signed:
 			// A token the provider gave and no longer takes: signed out.
 			return nil, fmt.Errorf("%w: %w: %v", ErrAuth, oauth.ErrRevoked, herr)
 		case (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable ||
