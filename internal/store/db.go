@@ -6,6 +6,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -502,6 +503,16 @@ func (s *Store) tx(fn func(c *conn) error) error {
 		return err
 	}
 	return c.db.Exec("COMMIT")
+}
+
+// listed is the values of a list, for IN. SQLite takes at most 32,766
+// placeholders, and a whole mailbox can have more messages than that.
+const listed = "(SELECT value FROM json_each(?))"
+
+// list is v as the argument of listed.
+func list[T int64 | uint32](v []T) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 // placeholders returns "?, ?, …" for n values.

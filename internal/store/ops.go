@@ -229,10 +229,10 @@ func (s *Store) Targets(account string, mailbox int64, threads []int64) ([]Targe
 		scope = "x.account = ? AND x.role NOT IN ('trash', 'junk')"
 		args = []any{account}
 	}
-	args = append(args, anys(threads)...)
+	args = append(args, list(threads))
 	var out []Target
 	err := s.r.query("SELECT "+targetColumns+" FROM messages m JOIN mailboxes x ON x.id = m.mailbox WHERE "+
-		scope+" AND "+visible+" AND m.thread IN ("+placeholders(len(threads))+") ORDER BY m.date, m.id", args, func(st *sqlite3.Stmt) {
+		scope+" AND "+visible+" AND m.thread IN "+listed+" ORDER BY m.date, m.id", args, func(st *sqlite3.Stmt) {
 		out = append(out, targetOf(st))
 	})
 	return out, err

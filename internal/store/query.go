@@ -269,7 +269,7 @@ func (e Expr) term(c compiling) (string, []any, bool) {
 			p = column + " : " + p
 		}
 		if len(c.also) > 0 {
-			return "(" + matchSQL + " OR m.id IN (" + placeholders(len(c.also)) + "))", append([]any{p}, anys(c.also)...), true
+			return "(" + matchSQL + " OR m.id IN " + listed + ")", []any{p, list(c.also)}, true
 		}
 		return matchSQL, []any{p}, true
 	}

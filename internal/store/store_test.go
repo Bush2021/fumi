@@ -201,6 +201,39 @@ func TestSearchAlso(t *testing.T) {
 	}
 }
 
+// More messages than SQLite takes placeholders, as a search on the server
+// finds in a large mailbox and as choosing the whole of one gives.
+func TestManyAtOnce(t *testing.T) {
+	s := open(t)
+	boxes, _ := s.SetMailboxes("a", []Mailbox{{Name: "INBOX", Role: RoleInbox}})
+	inbox := boxes[0].ID
+	if err := s.AddMessages([]Message{{Account: "a", Mailbox: inbox, UID: 40000, MessageID: "1", Subject: "Lunch"}}); err != nil {
+		t.Fatal(err)
+	}
+	uids := make([]uint32, 40000)
+	for i := range uids {
+		uids[i] = uint32(i + 1)
+	}
+	ids, err := s.IDsOf(inbox, uids)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("ids %v %v", ids, err)
+	}
+	many := ids
+	for i := range 40000 {
+		many = append(many, -int64(i)-1)
+	}
+	q := ParseQuery("invoice")
+	q.Also = many
+	hits, err := s.Search("a", q, 10)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("hits %v %v", hits, err)
+	}
+	many[0] = hits[0].Thread
+	if got, err := s.Targets("a", inbox, many); err != nil || len(got) != 1 {
+		t.Errorf("targets %v %v", got, err)
+	}
+}
+
 // A body fetched for a message the sync removed meanwhile is dropped: the
 // next message takes no ID of a removed one, and no body lands on it.
 func TestBodyOfRemovedMessage(t *testing.T) {

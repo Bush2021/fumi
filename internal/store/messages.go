@@ -221,8 +221,8 @@ func (s *Store) IDsOf(mailbox int64, uids []uint32) ([]int64, error) {
 		return nil, nil
 	}
 	var out []int64
-	err := s.r.query("SELECT id FROM messages WHERE mailbox = ? AND uid IN ("+placeholders(len(uids))+")",
-		append([]any{mailbox}, anys(uids)...), func(st *sqlite3.Stmt) { out = append(out, st.ColumnInt64(0)) })
+	err := s.r.query("SELECT id FROM messages WHERE mailbox = ? AND uid IN "+listed,
+		[]any{mailbox, list(uids)}, func(st *sqlite3.Stmt) { out = append(out, st.ColumnInt64(0)) })
 	return out, err
 }
 
