@@ -111,9 +111,15 @@ func main() {
 			win.Show()
 		}
 	})
-	mygo.App.OnNotificationClick(func(id string) {
+	openNotification := func(id string) {
 		win.Show()
 		a.OpenNotification(id)
+	}
+	mygo.App.OnNotificationClick(openNotification)
+	mygo.App.OnNotificationAction(func(id, action string) {
+		if !a.ActOnNotification(id, action) {
+			openNotification(id)
+		}
 	})
 	mygo.App.OnQuit(a.Close)
 	mygo.App.WhenReady(func() {

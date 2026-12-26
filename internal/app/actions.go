@@ -234,12 +234,21 @@ func (a *App) act(v verb, threads []int64, dest int64) { a.do(v, threads, dest, 
 
 // do does v to threads; until is when verbSnooze brings them back.
 func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time.Time) {
-	groups := a.groups(threads)
+	a.doIn(v, a.groups(threads), dest, confirmed, until, true)
+}
+
+// doIn does v to threads of the accounts and mailboxes named. The list
+// goes on to its next thread only when they are chosen there: listed.
+func (a *App) doIn(v verb, groups []group, dest int64, confirmed bool, until time.Time, listed bool) {
 	if len(groups) == 0 {
 		return
 	}
 	if !a.canAll(v, groups) {
 		return
+	}
+	var threads []int64
+	for _, g := range groups {
+		threads = append(threads, g.threads...)
 	}
 	type job struct {
 		group
@@ -288,7 +297,7 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 	}
 	moves := jobs[0].dest != 0 || jobs[0].expunge
 	expunge := jobs[0].expunge
-	if moves {
+	if moves && listed {
 		a.advance(threads)
 	}
 	now := time.Now()
@@ -353,7 +362,9 @@ func (a *App) do(v verb, threads []int64, dest int64, confirmed bool, until time
 					a.toast(func() ui.Toast { return ui.Toast{ID: "moved", Title: movedText(v, n, "")} })
 				}
 			}
-			if !moves || expunge || len(parts) == 0 {
+			// With no window, as an action of a notification can find it,
+			// nothing shows in time to take the move back.
+			if !moves || expunge || len(parts) == 0 || a.c == nil {
 				return
 			}
 			undoID++

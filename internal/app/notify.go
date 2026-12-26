@@ -89,13 +89,17 @@ func (a *App) notify(arrived []store.Arrival) {
 		}
 		latest := important[0]
 		log.Printf("notify: %d messages", len(important))
+		// It takes the place of one of the same ID, whose buttons go.
+		delete(a.notified, notificationID(latest))
 		a.showNotification(mygo.NotificationOptions{ID: notificationID(latest), Title: locales.NotifyNewMail(len(important)),
 			Body: strings.Join(names, locales.NotifyNameSeparator())})
 		return
 	}
 	for _, m := range important {
-		log.Printf("notify: %s", notificationID(m))
-		a.showNotification(mygo.NotificationOptions{ID: notificationID(m), Title: senderName(m), Body: subject(m.Subject)})
+		id := notificationID(m)
+		log.Printf("notify: %s", id)
+		a.notified[id] = m
+		a.showNotification(mygo.NotificationOptions{ID: id, Title: senderName(m), Body: subject(m.Subject), Actions: a.notificationActions(m)})
 	}
 }
 
@@ -110,6 +114,51 @@ func senderName(m store.Arrival) string {
 // run that showed it.
 func notificationID(m store.Arrival) string {
 	return "thread/" + strconv.FormatInt(m.Mailbox, 10) + "/" + strconv.FormatInt(m.Thread, 10)
+}
+
+// The actions of a notification of new mail, which macOS shows as buttons.
+const (
+	actionArchive = "archive"
+	actionRead    = "read"
+)
+
+// notificationActions are what a notification of m offers to do to its
+// thread.
+func (a *App) notificationActions(m store.Arrival) []mygo.NotificationAction {
+	var out []mygo.NotificationAction
+	if a.canIn(verbArchive, m.Account, m.Mailbox) {
+		out = append(out, mygo.NotificationAction{ID: actionArchive, Title: locales.Archive()})
+	}
+	return append(out, mygo.NotificationAction{ID: actionRead, Title: locales.MarkRead()})
+}
+
+// ActOnNotification does what a notification's button says to the thread
+// of its message. False says that an earlier run showed the notification:
+// the numbers in its ID may name other mail since, so it does nothing.
+func (a *App) ActOnNotification(id, action string) bool {
+	told, ok := a.notified[id]
+	if !ok {
+		return false
+	}
+	delete(a.notified, id)
+	v := verbRead
+	if action == actionArchive {
+		v = verbArchive
+	}
+	go func() {
+		// Mail that came since can have joined its thread to another.
+		m, ok, err := a.store.Message(told.ID)
+		if err != nil {
+			log.Printf("notify: %v", err)
+		}
+		if !ok || m.Account != told.Account || m.Mailbox != told.Mailbox || !m.Date.Equal(told.Date) || m.Subject != told.Subject {
+			return // moved or deleted elsewhere
+		}
+		a.post(func() {
+			a.doIn(v, []group{{owner{m.Account, m.Mailbox}, []int64{m.Thread}}}, 0, false, time.Time{}, false)
+		})
+	}()
+	return true
 }
 
 // OpenNotification opens the thread of a notification clicked.
