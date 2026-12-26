@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"os"
 	"strings"
 	"time"
 
@@ -152,7 +151,7 @@ func (a *App) saveEML(m store.Message, raw []byte) {
 			cancel()
 		}
 		if err == nil {
-			err = os.WriteFile(path, raw, 0o644)
+			err = writeReceived(path, raw, 0o644)
 		}
 		a.post(func() {
 			if err != nil {

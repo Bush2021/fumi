@@ -61,9 +61,36 @@ func TestSaveAttachment(t *testing.T) {
 	if err != nil || string(b) != "%PDF-1.7" || asked != "invoice-2026-11.pdf" {
 		t.Errorf("saved %q, %v, asked %q", b, err, asked)
 	}
+	checkReceived(t, path)
 	if !h.tt.HasText("已保存到 " + path) {
 		t.Errorf("%q", h.tt.Texts())
 	}
+}
+
+// An attachment opens from the cache, marked as from the internet.
+func TestOpenAttachment(t *testing.T) {
+	h := newHarness(t, false)
+	h.fake().parts["invoice-2026-11.pdf"] = []byte("%PDF-1.7")
+	var opened []string
+	h.openReceived = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	h.tt.Click("Fastmail")
+	h.settle()
+	at, ok := h.tt.Find("另存为 invoice-2026-11.pdf")
+	if !ok {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	h.tt.ClickAt(ui.Point{X: at.X - 40, Y: at.Y + at.H/2})
+	h.settle()
+	if len(opened) != 1 || filepath.Base(opened[0]) != "invoice-2026-11.pdf" {
+		t.Fatalf("opened %q", opened)
+	}
+	if b, err := os.ReadFile(opened[0]); err != nil || string(b) != "%PDF-1.7" {
+		t.Errorf("wrote %q, %v", b, err)
+	}
+	checkReceived(t, opened[0])
 }
 
 // The names of attachments are any the sender likes; every system takes
@@ -114,6 +141,12 @@ func TestDragAttachmentOut(t *testing.T) {
 	// As MyGo does before the system takes the drag.
 	h.tt.CancelPress()
 	h.settle()
+	if !dragsMarked {
+		if len(offered) != 0 {
+			t.Errorf("offered %+v, which would arrive without a mark", offered)
+		}
+		return
+	}
 	if len(offered) != 1 || offered[0].Name != "invoice-2026-11.pdf" {
 		t.Fatalf("offered %+v", offered)
 	}
@@ -128,6 +161,17 @@ func TestDragAttachmentOut(t *testing.T) {
 	if h.reader.getting.Len() != 0 {
 		t.Error("still shown as being fetched")
 	}
+	// Finder gets a file MyGo stages, with the mark it has there.
+	staged, err := os.Create(filepath.Join(t.TempDir(), "contents"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := offered[0].Write(t.Context(), staged); err != nil {
+		t.Error(err)
+	}
+	staged.Close()
+	h.settle()
+	checkReceived(t, staged.Name())
 	// A fetch that fails tells so, but not one the drag gave up.
 	f.refusePart = errors.New("connection reset")
 	ctx, cancel := context.WithCancel(t.Context())

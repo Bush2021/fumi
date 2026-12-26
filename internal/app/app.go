@@ -169,6 +169,9 @@ type App struct {
 	showNotification func(mygo.NotificationOptions)
 	// askSavePath asks where to save a file; tests answer themselves.
 	askSavePath func(mygo.SaveDialogOptions) (string, error)
+	// openReceived opens a file that came in a message with the app the
+	// system has for it; tests keep the path.
+	openReceived func(string) error
 	// startFileDrag drags files made as they are dropped out of the window;
 	// tests take them themselves.
 	startFileDrag func(context.Context, *mygo.Window, []transfer.FilePromise, mygo.FileDragOptions) error
@@ -270,6 +273,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		suggested:        ui.NewSignalFunc(peopleFound{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
+		openReceived:     openReceived,
 		startFileDrag:    mygo.StartFileDrag,
 	}
 	a.post = a.onMain

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"html"
 	"log"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -257,7 +256,7 @@ func (a *App) exportEvent(inv *invite.Invite, data string) {
 		if err != nil || path == "" {
 			return
 		}
-		err = os.WriteFile(path, []byte(data), 0o600)
+		err = writeReceived(path, []byte(data), 0o600)
 		a.post(func() {
 			if err != nil {
 				a.fail(func() string { return locales.InvitesExportFailed(err.Error()) })

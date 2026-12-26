@@ -1051,13 +1051,13 @@ func (a *App) openAttachment(m store.Message, p mailmime.Part, key, name string)
 			dir := filepath.Join(a.cacheDir, "attachments", fmt.Sprint(m.ID))
 			path = filepath.Join(dir, safeName(name))
 			if err = os.MkdirAll(dir, 0o700); err == nil {
-				err = os.WriteFile(path, data, 0o600)
+				err = writeReceived(path, data, 0o600)
 			}
 		}
 		a.post(func() {
 			r.getting.Delete(key)
 			if err == nil {
-				err = mygo.Shell.OpenPath(path)
+				err = a.openReceived(path)
 			}
 			if err != nil {
 				a.fail(func() string { return locales.ReaderOpenFailed(errorText(err)) })
@@ -1084,7 +1084,7 @@ func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string)
 		defer cancel()
 		data, err := e.FetchPart(ctx, m, p)
 		if err == nil {
-			err = os.WriteFile(path, data, 0o644)
+			err = writeReceived(path, data, 0o644)
 		}
 		a.post(func() {
 			r.getting.Delete(key)
@@ -1097,6 +1097,19 @@ func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string)
 	}()
 }
 
+// writeReceived writes a file that came in a message, marked as from the
+// internet. A disk that can't hold the mark, such as a FAT one, gets the
+// file without it.
+func writeReceived(path string, data []byte, perm os.FileMode) error {
+	if err := os.WriteFile(path, data, perm); err != nil {
+		return err
+	}
+	if err := markReceived(path); err != nil {
+		log.Printf("mark a file as from the internet: %v", err)
+	}
+	return nil
+}
+
 // attachmentDrag is what an attachment's button drags within the window,
 // which nothing there takes.
 type attachmentDrag struct{}
@@ -1104,6 +1117,9 @@ type attachmentDrag struct{}
 // dragsOut lets the pointer drag an attachment from its button to a folder
 // of Explorer or Finder, which fetches it once it is dropped there.
 func (a *App) dragsOut(el ui.Element, m store.Message, p mailmime.Part, key, name string) {
+	if !dragsMarked {
+		return
+	}
 	el.Drag(attachmentDrag{}).DragLook(s.Opacity(0)).OnDragging(func(on bool) {
 		if on {
 			a.dragAttachment(m, p, key, name)
@@ -1125,6 +1141,12 @@ func (a *App) dragAttachment(m store.Message, p mailmime.Part, key, name string)
 		data, err := e.FetchPart(fetch, m, p)
 		if err == nil {
 			_, err = w.Write(data)
+		}
+		// Finder gets the file MyGo has written here, with its mark.
+		if f, ok := w.(*os.File); ok && err == nil {
+			if err := markReceived(f.Name()); err != nil {
+				log.Printf("mark a file as from the internet: %v", err)
+			}
 		}
 		a.post(func() {
 			r.getting.Delete(key)

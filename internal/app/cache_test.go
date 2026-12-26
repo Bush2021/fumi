@@ -153,6 +153,7 @@ func TestMoveCache(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(to, "attachments", "7", "a.pdf")); string(b) != "pdf" {
 		t.Errorf("attachment %q", b)
 	}
+	checkReceived(t, filepath.Join(to, "attachments", "7", "a.pdf"))
 	if exists(filepath.Join(to, "accounts.json")) {
 		t.Error("a file not of the cache moved")
 	}

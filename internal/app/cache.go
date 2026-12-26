@@ -196,6 +196,9 @@ func moveCache(from, to string) error {
 		if err == nil {
 			if fi.IsDir() {
 				err = os.CopyFS(dst, os.DirFS(src))
+				if err == nil && n == "attachments" {
+					markFolder(dst)
+				}
 			} else {
 				err = copyFile(src, dst)
 			}
@@ -219,6 +222,20 @@ func moveCache(from, to string) error {
 		}
 	}
 	return nil
+}
+
+// markFolder marks the files in a folder as from the internet, as a copy
+// comes without the marks.
+func markFolder(dir string) {
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			err = markReceived(path)
+		}
+		return err
+	})
+	if err != nil {
+		log.Printf("mark the attachments as from the internet: %v", err)
+	}
 }
 
 // placeCache returns the cache's folder as Fumi starts, the default one

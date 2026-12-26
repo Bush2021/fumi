@@ -44,6 +44,7 @@ func TestMessageMenu(t *testing.T) {
 	if b, err := os.ReadFile(path); err != nil || string(b) != raw || asked != "Your November invoice.eml" {
 		t.Errorf("saved %q, %v, asked %q", b, err, asked)
 	}
+	checkReceived(t, path)
 
 	o := newOriginal(m)
 	h.loadOriginal(o, h.post)
