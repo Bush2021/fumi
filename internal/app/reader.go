@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -12,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	kit "github.com/Bush2021/mygo-kit"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/invite"
@@ -958,10 +962,11 @@ func (a *App) attachments(m store.Message) {
 				// A picture shows small above its name, as Gmail's.
 				ui.Show(func() bool { return r.thumbs.Get()[key].src != nil }, func() {
 					th := r.thumbs.Peek()[key]
-					kit.Button("").Key(key+"/thumb").Label(locales.ReaderOpenAttachment(name)).Tooltip(name).
+					picture := kit.Button("").Key(key+"/thumb").Label(locales.ReaderOpenAttachment(name)).Tooltip(name).
 						Style(s.Padding(0), s.Radius(radius), s.Overflow(s.ClipY)).Children(func() {
 						ui.Image(th.src).Style(s.Width(th.w), s.Height(th.h))
 					}).OnClick(func() { a.openAttachment(m, p, key, name) })
+					a.dragsOut(picture, m, p, key, name)
 				})
 				ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					btn := kit.Button("").Key(key).Label(locales.ReaderOpenAttachment(name)).Tooltip(name).Disabled(getting)
@@ -981,6 +986,7 @@ func (a *App) attachments(m store.Message) {
 						})
 					})
 					btn.OnClick(func() { a.openAttachment(m, p, key, name) })
+					a.dragsOut(btn, m, p, key, name)
 					kit.IconButton(key+"/save", iconDownload, locales.ReaderSaveAttachmentAs(name), locales.ReaderSaveAs()).Disabled(getting).
 						OnClick(func() { a.saveAttachment(m, p, key, name) })
 				})
@@ -1091,8 +1097,67 @@ func (a *App) saveAttachment(m store.Message, p mailmime.Part, key, name string)
 	}()
 }
 
+// attachmentDrag is what an attachment's button drags within the window,
+// which nothing there takes.
+type attachmentDrag struct{}
+
+// dragsOut lets the pointer drag an attachment from its button to a folder
+// of Explorer or Finder, which fetches it once it is dropped there.
+func (a *App) dragsOut(el ui.Element, m store.Message, p mailmime.Part, key, name string) {
+	el.Drag(attachmentDrag{}).DragLook(s.Opacity(0)).OnDragging(func(on bool) {
+		if on {
+			a.dragAttachment(m, p, key, name)
+		}
+	})
+}
+
+// dragAttachment starts to drag an attachment out of the window.
+func (a *App) dragAttachment(m store.Message, p mailmime.Part, key, name string) {
+	r := a.rd()
+	e := a.engine(m.Account)
+	if e == nil {
+		return
+	}
+	write := func(ctx context.Context, w io.Writer) error {
+		a.post(func() { r.getting.Add(key) })
+		fetch, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		data, err := e.FetchPart(fetch, m, p)
+		if err == nil {
+			_, err = w.Write(data)
+		}
+		a.post(func() {
+			r.getting.Delete(key)
+			if err != nil && ctx.Err() == nil {
+				a.fail(func() string { return locales.ReaderSaveFailed(errorText(err)) })
+			}
+		})
+		return err
+	}
+	// The size a message tells is of the part as encoded, not of the file.
+	_, win := a.poolOf(r)
+	err := a.startFileDrag(context.Background(), win, []transfer.FilePromise{{Name: safeName(name), Write: write}}, mygo.FileDragOptions{
+		Done: func(r mygo.DragResult) {
+			if r.Err != nil {
+				log.Printf("drag: %v", r.Err)
+			}
+		},
+	})
+	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		log.Printf("drag: %v", err)
+	}
+}
+
+// reservedName are the names Windows keeps for devices, whatever their
+// extension.
+var reservedName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\.|$)`)
+
+// nameMost is the most bytes of a file name safeName keeps: the systems
+// take 255, some of which what is added to it needs.
+const nameMost = 230
+
 // safeName is a file name from a message, without what would lead it out
-// of its folder or that Windows refuses.
+// of its folder or that a system refuses.
 func safeName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	name = strings.Map(func(r rune) rune {
@@ -1101,7 +1166,22 @@ func safeName(name string) string {
 		}
 		return r
 	}, name)
-	if name == "" || name == "." || name == ".." {
+	name = strings.TrimRight(name, ". ")
+	if reservedName.MatchString(name) {
+		name = "_" + name
+	}
+	if len(name) > nameMost {
+		ext := filepath.Ext(name)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		stem := name[:nameMost-len(ext)]
+		for !utf8.ValidString(stem) {
+			stem = stem[:len(stem)-1]
+		}
+		name = strings.TrimRight(stem, ". ") + ext
+	}
+	if name == "" {
 		name = "attachment"
 	}
 	return name

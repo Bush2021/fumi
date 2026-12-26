@@ -154,13 +154,14 @@ func TestDraftKeepsReplacedFile(t *testing.T) {
 	}
 	cm.files.Set([]attachment{{"report.pdf", "application/pdf", []byte("first")}})
 	save()
-	cm.files.Set([]attachment{{"report.pdf", "application/pdf", []byte("second")}})
+	// A name some system refuses goes out as it was attached all the same.
+	cm.files.Set([]attachment{{"report.pdf", "application/pdf", []byte("second")}, {"aux.txt", "text/plain", []byte("third")}})
 	save()
 	back, err := h.loadDraft(store.Message{Account: "a", MessageID: cm.messageID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files := back.files.Peek(); len(files) != 1 || files[0].name != "report.pdf" || string(files[0].data) != "second" {
+	if files := back.files.Peek(); len(files) != 2 || files[0].name != "report.pdf" || string(files[0].data) != "second" || files[1].name != "aux.txt" {
 		t.Errorf("files %+v", files)
 	}
 	if len(back.quote.Inline) != 1 || string(back.quote.Inline[0].Data) != "png" {

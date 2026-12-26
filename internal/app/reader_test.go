@@ -1,11 +1,16 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/store"
@@ -57,6 +62,86 @@ func TestSaveAttachment(t *testing.T) {
 		t.Errorf("saved %q, %v, asked %q", b, err, asked)
 	}
 	if !h.tt.HasText("已保存到 " + path) {
+		t.Errorf("%q", h.tt.Texts())
+	}
+}
+
+// The names of attachments are any the sender likes; every system takes
+// what safeName makes of them.
+func TestSafeName(t *testing.T) {
+	long := strings.Repeat("长", 200)
+	for name, want := range map[string]string{
+		"invoice.pdf": "invoice.pdf", "../../etc/passwd": "passwd", `C:\Windows\a?.txt`: "a_.txt",
+		"Report Q3.": "Report Q3", "aux.txt": "_aux.txt", "NUL": "_NUL", "com1 .log": "_com1 .log", "console.log": "console.log",
+		"": "attachment", "..": "attachment", ". .": "attachment",
+		long + ".pdf": strings.Repeat("长", 75) + ".pdf",
+	} {
+		if got := safeName(name); got != want {
+			t.Errorf("safeName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// An attachment dragged from its button is fetched as it is dropped, and
+// does not open.
+func TestDragAttachmentOut(t *testing.T) {
+	h := newHarness(t, false)
+	f := h.fake()
+	f.parts["invoice-2026-11.pdf"] = []byte("%PDF-1.7")
+	var offered []transfer.FilePromise
+	h.startFileDrag = func(_ context.Context, _ *mygo.Window, files []transfer.FilePromise, _ mygo.FileDragOptions) error {
+		offered = append(offered, files...)
+		return nil
+	}
+	h.tt.Click("Fastmail")
+	h.settle()
+	// The attachment's button is left of the one that saves it. The row of
+	// the list has a button of the same name.
+	at, ok := h.tt.Find("另存为 invoice-2026-11.pdf")
+	if !ok {
+		t.Fatalf("%q", h.tt.Texts())
+	}
+	from := ui.Point{X: at.X - 40, Y: at.Y + at.H/2}
+	h.tt.PressButton(from, 1, 1)
+	h.tt.MoveTo(ui.Point{X: from.X + 40, Y: from.Y})
+	h.tt.ReleaseButton(ui.Point{X: from.X + 40, Y: from.Y}, 1)
+	h.tt.Press(from, 0)
+	h.tt.MoveTo(ui.Point{X: from.X + 3, Y: from.Y})
+	if len(offered) != 0 {
+		t.Fatalf("dragged by the secondary button or too soon: %+v", offered)
+	}
+	h.tt.MoveTo(ui.Point{X: from.X, Y: from.Y + 40})
+	// As MyGo does before the system takes the drag.
+	h.tt.CancelPress()
+	h.settle()
+	if len(offered) != 1 || offered[0].Name != "invoice-2026-11.pdf" {
+		t.Fatalf("offered %+v", offered)
+	}
+	if h.reader.getting.Len() != 0 {
+		t.Error("fetched before the drop")
+	}
+	var got bytes.Buffer
+	if err := offered[0].Write(t.Context(), &got); err != nil || got.String() != "%PDF-1.7" {
+		t.Errorf("wrote %q, %v", got.String(), err)
+	}
+	h.settle()
+	if h.reader.getting.Len() != 0 {
+		t.Error("still shown as being fetched")
+	}
+	// A fetch that fails tells so, but not one the drag gave up.
+	f.refusePart = errors.New("connection reset")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	offered[0].Write(ctx, &got)
+	h.settle()
+	if h.tt.HasText("connection reset") {
+		t.Errorf("a drag given up told: %q", h.tt.Texts())
+	}
+	if err := offered[0].Write(t.Context(), &got); err == nil {
+		t.Error("a failed fetch wrote a file")
+	}
+	h.settle()
+	if !h.tt.HasText("connection reset") {
 		t.Errorf("%q", h.tt.Texts())
 	}
 }

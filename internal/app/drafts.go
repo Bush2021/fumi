@@ -47,6 +47,7 @@ type draft struct {
 	References  []string
 	Answers     int64
 	Files       []string // names of the files beside it, in order
+	Names       []string `json:",omitempty"` // what each was attached as
 	Images      []draftImage
 	QuoteImages []draftImage // Quote.Inline, kept as files beside it
 	Servers     []string     // accounts whose Drafts mailbox got a copy
@@ -173,7 +174,7 @@ func (a *App) saveLocal(cm *composer, pending bool, done chan<- struct{}) {
 			// same name must not be taken for the one already written.
 			sum := sha256.Sum256(f.data)
 			name := hex.EncodeToString(sum[:8]) + "-" + safeName(f.name)
-			d.Files = append(d.Files, name)
+			d.Files, d.Names = append(d.Files, name), append(d.Names, f.name)
 			path := filepath.Join(dir, name)
 			if _, serr := os.Stat(path); err == nil && serr != nil {
 				err = os.WriteFile(path, f.data, 0o600)
@@ -495,12 +496,15 @@ func (a *App) loadDraft(m store.Message) (*composer, error) {
 	}
 	cm.showCc, cm.showBcc = ui.NewSignal(len(d.Cc) > 0), ui.NewSignal(len(d.Bcc) > 0)
 	var files []attachment
-	for _, name := range d.Files {
+	for i, name := range d.Files {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}
 		_, orig, _ := strings.Cut(name, "-")
+		if i < len(d.Names) {
+			orig = d.Names[i]
+		}
 		files = append(files, attachment{orig, mailout.TypeOf(orig), data})
 	}
 	cm.files = ui.NewSignalFunc(files, nil)

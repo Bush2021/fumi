@@ -25,6 +25,8 @@ type fakeEngine struct {
 	found  []int64       // what its search finds
 	asked  []string      // the searches it was asked
 	refuse error         // what Send returns
+	// refusePart is what FetchPart returns.
+	refusePart error
 	// created, when set, is told of the mailboxes it makes.
 	created func(parent int64, name string)
 	// st, when set, keeps the bodies of raw that FetchBody fetches.
@@ -63,7 +65,7 @@ func (f *fakeEngine) FetchBody(_ context.Context, m store.Message) error {
 func (f *fakeEngine) FetchPart(_ context.Context, _ store.Message, p mailmime.Part) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.parts[p.Name], nil
+	return f.parts[p.Name], f.refusePart
 }
 func (f *fakeEngine) FetchRaw(_ context.Context, m store.Message) ([]byte, error) {
 	f.mu.Lock()

@@ -22,6 +22,7 @@ import (
 	"github.com/Bush2021/mygo-kit/desk"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/Bush2021/fumi/internal/backend"
@@ -168,7 +169,10 @@ type App struct {
 	showNotification func(mygo.NotificationOptions)
 	// askSavePath asks where to save a file; tests answer themselves.
 	askSavePath func(mygo.SaveDialogOptions) (string, error)
-	About       About
+	// startFileDrag drags files made as they are dropped out of the window;
+	// tests take them themselves.
+	startFileDrag func(context.Context, *mygo.Window, []transfer.FilePromise, mygo.FileDragOptions) error
+	About         About
 
 	pending atomic.Bool
 	// post runs a function on the main thread; tests run them themselves.
@@ -266,6 +270,7 @@ func newApp(st *store.Store, outbox *mailout.Outbox, accounts *config.Accounts, 
 		suggested:        ui.NewSignalFunc(peopleFound{}, nil),
 		showNotification: func(o mygo.NotificationOptions) { mygo.NewNotification(o).Show() },
 		askSavePath:      mygo.Dialog.Save,
+		startFileDrag:    mygo.StartFileDrag,
 	}
 	a.post = a.onMain
 	a.reader.init()
