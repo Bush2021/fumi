@@ -123,7 +123,7 @@ func TestRowActions(t *testing.T) {
 	h.shot(t, "row-hover")
 	// The row's own 归档, not the toolbar's, the first of the buttons at the
 	// row's end, a fixed way from its sender.
-	h.tt.ClickAt(ui.Point{X: r.X + 186, Y: r.Y + 10})
+	h.tt.ClickAt(ui.Point{X: r.X + 186, Y: r.Y + 20})
 	h.settle()
 	if h.tt.HasText("Fastmail") || h.reader.thread.Peek() != open {
 		t.Errorf("archived %v, open %d not %d", h.tt.HasText("Fastmail"), h.reader.thread.Peek(), open)
