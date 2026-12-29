@@ -229,6 +229,10 @@ func New(profile bool) (*App, error) {
 	if err != nil {
 		return nil, &cacheError{cache, err}
 	}
+	if st.Raised {
+		// Undoing this version would bring back one that refuses the cache.
+		mygo.Updater.ConfirmStart()
+	}
 	outbox, err := mailout.OpenOutbox(filepath.Join(data, "outbox"))
 	if err != nil {
 		return nil, err

@@ -481,10 +481,13 @@ func TestUpgrade(t *testing.T) {
 	db.Close()
 
 	// Opened twice: an upgrade is made once.
-	for range 2 {
+	for i := range 2 {
 		s, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if s.Raised != (i == 0) {
+			t.Errorf("open %d: raised %v", i, s.Raised)
 		}
 		if boxes, _ := s.Mailboxes("a"); len(boxes) != 1 || boxes[0].Cursor != "here" {
 			t.Errorf("mailboxes %+v", boxes)

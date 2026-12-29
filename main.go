@@ -80,6 +80,9 @@ func main() {
 	if dir, err := mygo.App.Path(mygo.PathLogs); err == nil {
 		startLog(dir)
 	}
+	// Before the mail cache opens: a new version that crashes there is
+	// undone at the next start.
+	mygo.Updater.JudgeStart()
 	if mygo.App.WasOpenedAtLogin() {
 		config.SettingsWait = kitset.Wait(true)
 	}

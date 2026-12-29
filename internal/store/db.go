@@ -194,6 +194,10 @@ func summaryRemove(r string) string {
 type Store struct {
 	w, r *conn // writes go through w; the views read through r
 
+	// Raised says that Open made the schema newer: an earlier Fumi may
+	// refuse the cache from then on.
+	Raised bool
+
 	mu        sync.Mutex
 	listeners map[int]func(Change)
 	next      int
@@ -234,7 +238,11 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, damaged(err)
 	}
-	if err := w.prepare(); err != nil {
+	was, err := w.version()
+	if err == nil {
+		err = w.prepare()
+	}
+	if err != nil {
 		w.close()
 		return nil, damaged(err)
 	}
@@ -243,7 +251,7 @@ func Open(path string) (*Store, error) {
 		w.close()
 		return nil, damaged(err)
 	}
-	return &Store{w: w, r: r, listeners: map[int]func(Change){}}, nil
+	return &Store{w: w, r: r, Raised: was < version, listeners: map[int]func(Change){}}, nil
 }
 
 func (c *conn) version() (v int64, err error) {
