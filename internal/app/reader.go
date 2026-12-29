@@ -59,6 +59,7 @@ type reader struct {
 	current *ui.Signal[int]
 	found   *ui.Signal[map[int64]int]
 	hit     *ui.Memo[findHit]
+	bar     *ui.FindBarElement
 	// The questions asked of a message in the window, there and of it
 	// alone.
 	blockQ blocking
@@ -362,7 +363,7 @@ func (a *App) threadPane(thread int64) {
 	a.findOpens()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.toolbar(true)
-		ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
+		r.bar = ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
 		ui.ScrollView().Style(s.Grow(1), s.Padding(4, kit.PageSide, kit.PageSide)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				ui.Text(func() string {

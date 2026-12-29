@@ -153,7 +153,7 @@ func (a *App) apartView(tw *threadWin) {
 				a.zoomButton()
 			})
 		})
-		ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
+		r.bar = ui.FindBar(r.finding, r.query, func() int { return a.findCount(r) }, r.current)
 		ui.Show(r.loaded.Get, func() {
 			ui.ScrollView().Style(s.Grow(1), s.Padding(4, kit.PageSide, kit.PageSide)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {

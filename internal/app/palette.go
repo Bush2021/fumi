@@ -96,7 +96,7 @@ func (a *App) commands(move bool) []command {
 				run: func() { a.openApart(id) }})
 		}
 		out = append(out,
-			command{label: locales.ReaderFind(), words: "find search chazhao", key: cmdKey("F"), icon: iconSearch, run: func() { rd.finding.Set(true) }},
+			command{label: locales.ReaderFind(), words: "find search chazhao", key: cmdKey("F"), icon: iconSearch, run: rd.find},
 			command{label: locales.ReaderZoomIn(), words: "zoom in bigger larger fangda", key: cmdKey("+"), icon: iconZoomIn, run: func() { a.zoomBy(1) }},
 			command{label: locales.ReaderZoomOut(), words: "zoom out smaller suoxiao", key: cmdKey("-"), icon: iconZoomOut, run: func() { a.zoomBy(-1) }})
 		if rd.zoom.Peek() != 1 {

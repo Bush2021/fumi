@@ -161,6 +161,19 @@ func TestFindAndZoom(t *testing.T) {
 		t.Fatalf("found %v", h.reader.found.Peek())
 	}
 	h.shot(t, "find")
+	// With the bar open and the keyboard elsewhere, Ctrl+F goes back to
+	// the field, with its words chosen.
+	if err := h.tt.Click("回复"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.tt.Key(ui.Cmd, ui.KeyF)
+	h.settle()
+	h.tt.Type("搜索")
+	h.settle()
+	if q := h.reader.query.Peek(); q != "搜索" {
+		t.Errorf("Ctrl+F again finds %q", q)
+	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
 	h.tt.Key(ui.Cmd, ui.KeyEqual)

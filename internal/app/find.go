@@ -51,11 +51,17 @@ func cmdKey(key string) string {
 	return "Ctrl+" + key
 }
 
+// find opens the find bar, or goes back to its field.
+func (r *reader) find() {
+	r.finding.Set(true)
+	r.bar.Focus()
+}
+
 // readerKeys are the shortcuts of a thread open: finding in it, and the
 // size of its messages, as a browser's.
 func (a *App) readerKeys() {
 	r := a.rd()
-	ui.Shortcut(ui.Cmd, ui.KeyF, func() { r.finding.Set(true) })
+	ui.Shortcut(ui.Cmd, ui.KeyF, r.find)
 	ui.Shortcut(ui.Cmd, ui.KeyEqual, func() { a.zoomBy(1) })
 	// Ctrl++ where + is Shift and =.
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.zoomBy(1) })
