@@ -43,15 +43,20 @@ jobs:
           jq '.macos.signCommand = ".github/trial/sign.sh %1"' mygo.json > "$RUNNER_TEMP/mygo.json"
           cp "$RUNNER_TEMP/mygo.json" mygo.json
           umask 022
-          go tool mygo build -platform darwin/arm64
+          go tool mygo keygen -o "$RUNNER_TEMP/keys" > /dev/null
+          jq --rawfile k "$RUNNER_TEMP/keys/mygo-update.pub" '.updates.publicKey = ($k | rtrimstr("\n"))' mygo.json > "$RUNNER_TEMP/mygo.json"
+          cp "$RUNNER_TEMP/mygo.json" mygo.json
+          MYGO_UPDATER_PRIVATE_KEY="$(cat "$RUNNER_TEMP/keys/mygo-update.key")" go tool mygo build -platform darwin/arm64
+          ls -l build/darwin-arm64
+          mkdir -p "$RUNNER_TEMP/image" && cp build/darwin-arm64/*.tar.gz "$RUNNER_TEMP/image/"
       - name: Make the disk image
         run: |
-          DMG_TOOLS="$RUNNER_TEMP/dmg/b" .github/trial/dmg.sh build/darwin-arm64/Fumi.app "$RUNNER_TEMP/out.dmg" Fumi
-          ls -l "$RUNNER_TEMP/out.dmg"
+          DMG_TOOLS="$RUNNER_TEMP/dmg/b" .github/trial/dmg.sh build/darwin-arm64/Fumi.app "$RUNNER_TEMP/image/out.dmg" Fumi
+          ls -l "$RUNNER_TEMP/image/out.dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: image
-          path: ${{ runner.temp }}/out.dmg
+          path: ${{ runner.temp }}/image
       - name: Compile the tests for macOS
         env:
           CGO_ENABLED: "0"
@@ -59,7 +64,13 @@ jobs:
           GOARCH: arm64
         run: |
           mkdir tests
-          go test -c -o tests/app.test ./internal/app
+          for p in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./...); do
+            d="$(realpath --relative-to=. "$p")"
+            mkdir -p "tests/$d"
+            (go test -c -o "tests/$d/x.test" "./$d") &
+          done
+          wait
+          find tests -name x.test | wc -l
       - uses: actions/upload-artifact@v7
         with:
           name: tests
@@ -67,7 +78,11 @@ jobs:
 
   mac:
     needs: linux
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - run: sw_vers; sysctl -n hw.ncpu
@@ -85,26 +100,35 @@ jobs:
           mkdir -p "$RUNNER_TEMP/m/tinyasr"
           : > "$RUNNER_TEMP/m/cohere-transcribe-2.0-nano-Q8_0.gguf"
           .github/trial/verify.sh image/out.dmg Fumi bf95e024f47375d3d8ccde2b7f6fea8400f56db1 io.github.bush2021.fumi "$RUNNER_TEMP/shots" -profile "$RUNNER_TEMP/profile"
+      - name: Check the update
+        run: |
+          mkdir update && tar -xzf image/*.tar.gz -C update
+          app="$(find update -maxdepth 2 -name '*.app' | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          diff -r "$app" "/Applications/Fumi.app" && echo "the update holds the same app"
       - name: Run the tests compiled on Linux
         if: ${{ !cancelled() }}
         run: |
-          chmod +x tests/app.test
-          bin="$PWD/tests/app.test"
-          cd internal/app
-          "$bin" -test.list . > "$RUNNER_TEMP/list"
-          wc -l < "$RUNNER_TEMP/list"
+          root="$PWD/tests"
+          find tests -name x.test -exec chmod +x {} +
+          mkdir -p "$RUNNER_TEMP/o"
+          one() { # the package, its part and how many parts
+            cd "$1"
+            only="$("$root/$1/x.test" -test.list . | awk -v i=$2 -v n=$3 'NR%n==i' | paste -sd'|' -)"
+            [ -n "$only" ] || return 0
+            out="$RUNNER_TEMP/o/$(echo "$1" | tr / _).$2"
+            "$root/$1/x.test" -test.short -test.run "^($only)\$" > "$out" 2>&1 && echo "ok   $1 $2" || { echo "FAIL $1 $2"; grep -E -A3 -e '--- FAIL|panic:' "$out"; return 1; }
+          }
           pids=()
-          for i in $(seq 0 7); do
-            only="$(awk -v i=$i 'NR%8==i' "$RUNNER_TEMP/list" | paste -sd'|' -)"
-            "$bin" -test.run "^($only)\$" > "$RUNNER_TEMP/o$i" 2>&1 &
-            pids+=($!)
+          for p in $(cd tests && find . -name x.test -exec dirname {} \;); do
+            n=1; [ "$p" != ./internal/app ] || n=8
+            for i in $(seq 0 $((n-1))); do one "$p" $i $n & pids+=($!); done
           done
           failed=0
           for p in "${pids[@]}"; do wait $p || failed=1; done
-          cat "$RUNNER_TEMP"/o?
           exit $failed
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: shots
+          name: shots-${{ matrix.os }}
           path: ${{ runner.temp }}/shots
