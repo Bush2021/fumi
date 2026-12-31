@@ -19,19 +19,22 @@ import (
 
 // The commands of fumi, built as a Windows GUI program as mygo build
 // makes it, write to the pipes they are started with, end with their exit
-// code, and leave the app's log alone.
+// code, and leave the app's log alone. FUMI_EXE names a Fumi built before.
 func TestCommandsOverPipes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Fumi")
 	}
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "Fumi.exe")
-	args := []string{"build", "-o", exe}
-	if runtime.GOOS == "windows" {
-		args = append(args, "-ldflags=-H=windowsgui")
-	}
-	if out, err := exec.Command("go", append(args, ".")...).CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	exe := os.Getenv("FUMI_EXE")
+	if exe == "" {
+		exe = filepath.Join(dir, "Fumi.exe")
+		args := []string{"build", "-o", exe}
+		if runtime.GOOS == "windows" {
+			args = append(args, "-ldflags=-H=windowsgui")
+		}
+		if out, err := exec.Command("go", append(args, ".")...).CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, out)
+		}
 	}
 
 	profile := filepath.Join(dir, "profile")

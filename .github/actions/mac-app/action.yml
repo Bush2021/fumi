@@ -1,0 +1,53 @@
+name: Build the Mac app
+description: Builds, signs and packs the Mac app in build/darwin-arm64, on Linux
+inputs:
+  certificate:
+    description: The signing certificate and its key, a PKCS 12 file in Base64
+    required: true
+  certificate-password:
+    required: true
+  updater-key:
+    description: The key that signs the update files, which are left out without it
+runs:
+  using: composite
+  steps:
+    - name: Install the signing and disk image tools
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends hfsprogs liblzma-dev libbz2-dev zlib1g-dev libssl-dev > /dev/null
+        cd "$RUNNER_TEMP"
+        curl -sSfL --retry 5 -o rcodesign.tar.gz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+        echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  rcodesign.tar.gz" | sha256sum -c -
+        mkdir rcodesign
+        tar -xzf rcodesign.tar.gz -C rcodesign --strip-components=1
+        git clone -q https://github.com/mozilla/libdmg-hfsplus dmg
+        git -C dmg checkout -q fa1f1561cad074f5bd75811d3914a4d6191679e1
+        cmake -S dmg -B dmg/build -DCMAKE_BUILD_TYPE=Release > /dev/null
+        cmake --build dmg/build -j4 > dmg/log 2>&1 || { cat dmg/log; exit 1; }
+    # One certificate signs every build, so macOS lets a new version use
+    # what an earlier one was given.
+    - name: Build and sign the app
+      shell: bash
+      env:
+        CERTIFICATE: ${{ inputs.certificate }}
+        CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        MYGO_UPDATER_PRIVATE_KEY: ${{ inputs.updater-key }}
+      run: |
+        export RCODESIGN="$RUNNER_TEMP/rcodesign/rcodesign" SIGNING_PEM="$RUNNER_TEMP/signing.pem"
+        trap 'rm -f "$SIGNING_PEM"' EXIT
+        # macOS exports the certificate with ciphers that OpenSSL 3 calls legacy.
+        (umask 077; echo "$CERTIFICATE" | base64 --decode |
+          openssl pkcs12 -legacy -nodes -passin env:CERTIFICATE_PASSWORD -out "$SIGNING_PEM")
+        unset CERTIFICATE CERTIFICATE_PASSWORD
+        sign="$GITHUB_ACTION_PATH/sign.sh"
+        jq --arg sign "'$sign' %1" '.macos.signCommand = $sign' mygo.json > "$RUNNER_TEMP/mygo.json"
+        cp "$RUNNER_TEMP/mygo.json" mygo.json
+        go tool mygo build -platform darwin/arm64
+    - name: Make the disk image
+      shell: bash
+      run: |
+        name="$(jq -r .name mygo.json)"
+        image="build/darwin-arm64/$(jq -r '"\(.name | ascii_downcase)-\(.version)-arm64.dmg"' mygo.json)"
+        DMG_TOOLS="$RUNNER_TEMP/dmg/build" "$GITHUB_ACTION_PATH/dmg.sh" "build/darwin-arm64/$name.app" "$image" "$name"
+        ls -l build/darwin-arm64
