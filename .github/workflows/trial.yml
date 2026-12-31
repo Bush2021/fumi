@@ -1,0 +1,110 @@
+name: Trial
+on:
+  push:
+    branches: [k/project-thread-abme0m]
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '>=1.28.0-rc.1'
+          check-latest: true
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends hfsprogs liblzma-dev libbz2-dev zlib1g-dev libssl-dev > /dev/null
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 5 -o rcodesign.tar.gz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  rcodesign.tar.gz" | sha256sum -c -
+          mkdir rcodesign && tar -xzf rcodesign.tar.gz -C rcodesign --strip-components=1
+          git clone -q https://github.com/mozilla/libdmg-hfsplus dmg
+          git -C dmg checkout -q fa1f1561cad074f5bd75811d3914a4d6191679e1
+          cmake -S dmg -B dmg/b -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build dmg/b -j4 > /dev/null 2>&1
+      - name: Build and sign the app
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          export RCODESIGN="$RUNNER_TEMP/rcodesign/rcodesign" SIGNING_PEM="$RUNNER_TEMP/signing.pem"
+          trap 'rm -f "$SIGNING_PEM" "$RUNNER_TEMP/signing.p12"' EXIT
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          for legacy in "" -legacy; do
+            openssl pkcs12 -in "$RUNNER_TEMP/signing.p12" -nodes $legacy -passin env:MACOS_CERTIFICATE_PASSWORD -out "$SIGNING_PEM" 2> /dev/null && break
+          done
+          unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD
+          jq '.macos.signCommand = ".github/trial/sign.sh %1"' mygo.json > "$RUNNER_TEMP/mygo.json"
+          cp "$RUNNER_TEMP/mygo.json" mygo.json
+          umask 022
+          go tool mygo build -platform darwin/arm64
+      - name: Make the disk image
+        run: |
+          DMG_TOOLS="$RUNNER_TEMP/dmg/b" .github/trial/dmg.sh build/darwin-arm64/Fumi.app "$RUNNER_TEMP/out.dmg" Fumi
+          ls -l "$RUNNER_TEMP/out.dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: ${{ runner.temp }}/out.dmg
+      - name: Compile the tests for macOS
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          mkdir tests
+          go test -c -o tests/app.test ./internal/app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: tests
+
+  mac:
+    needs: linux
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - run: sw_vers; sysctl -n hw.ncpu
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+          path: image
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+          path: tests
+      - name: Check the image and start the app
+        run: |
+          mkdir -p "$RUNNER_TEMP/m/tinyasr"
+          : > "$RUNNER_TEMP/m/cohere-transcribe-2.0-nano-Q8_0.gguf"
+          .github/trial/verify.sh image/out.dmg Fumi bf95e024f47375d3d8ccde2b7f6fea8400f56db1 io.github.bush2021.fumi "$RUNNER_TEMP/shots" -profile "$RUNNER_TEMP/profile"
+      - name: Run the tests compiled on Linux
+        if: ${{ !cancelled() }}
+        run: |
+          chmod +x tests/app.test
+          bin="$PWD/tests/app.test"
+          cd internal/app
+          "$bin" -test.list . > "$RUNNER_TEMP/list"
+          wc -l < "$RUNNER_TEMP/list"
+          pids=()
+          for i in $(seq 0 7); do
+            only="$(awk -v i=$i 'NR%8==i' "$RUNNER_TEMP/list" | paste -sd'|' -)"
+            "$bin" -test.run "^($only)\$" > "$RUNNER_TEMP/o$i" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait $p || failed=1; done
+          cat "$RUNNER_TEMP"/o?
+          exit $failed
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
