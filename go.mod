@@ -3,8 +3,8 @@ module github.com/Bush2021/fumi
 go 1.27.3
 
 require (
-	github.com/Bush2021/mygo-kit v0.4.2-0.20261229235620-c6061470eb88
-	github.com/egoist/mygo v1.0.0-beta.19
+	github.com/Bush2021/mygo-kit v0.4.2-0.20261231012217-0864a91d4a92
+	github.com/egoist/mygo v1.0.0-beta.19.0.20261231005812-223779ded46a
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
 	github.com/emersion/go-message v0.18.2
