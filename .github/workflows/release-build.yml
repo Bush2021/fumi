@@ -133,8 +133,35 @@ jobs:
           path: out
           if-no-files-found: error
 
+  # The version pull request, and with it the release, waits until both
+  # workflows passed on this commit. Rerun this job after a failed one passes.
+  tests:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Wait for the commit's tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for workflow in windows.yml macos.yml; do
+            run=$(gh run list --workflow "$workflow" --branch main --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            if [ -z "$run" ]; then
+              echo "::error::$workflow has not run on this commit"
+              exit 1
+            fi
+            if ! gh run watch "$run" --exit-status --interval 20 > /dev/null; then
+              echo "::error::$workflow did not pass: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 1
+            fi
+          done
+
   create_pr:
-    needs: [version, windows, macos]
+    needs: [version, windows, macos, tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
