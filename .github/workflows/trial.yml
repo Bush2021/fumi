@@ -1,7 +1,6 @@
 name: Trial
 on:
-  push:
-    branches: [k/project-thread-abme0m]
+  workflow_dispatch:
 permissions:
   contents: read
 
