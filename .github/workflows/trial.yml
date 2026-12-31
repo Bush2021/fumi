@@ -5,79 +5,81 @@ on:
 permissions:
   contents: read
 jobs:
-  access:
-    runs-on: xcode-27
-    timeout-minutes: 10
+  passes:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Wait for the commit's tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          GITHUB_SHA=12612b961c99ac2a7c76f1a92a811c12b2863f41
+          for workflow in windows.yml macos.yml; do
+            run=$(gh run list --workflow "$workflow" --branch main --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            if [ -z "$run" ]; then
+              echo "::error::$workflow has not run on this commit"
+              exit 1
+            fi
+            if ! gh run watch "$run" --exit-status --interval 20 > /dev/null; then
+              echo "::error::$workflow did not pass: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 1
+            fi
+          done
+
+  fails:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Wait for the commit's tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          GITHUB_SHA=2b1d7dd42f0422d0061a2685e038510592bca4a3
+          for workflow in windows.yml macos.yml; do
+            run=$(gh run list --workflow "$workflow" --branch k/project-thread-einsjh --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            if [ -z "$run" ]; then
+              echo "::error::$workflow has not run on this commit"
+              exit 1
+            fi
+            if ! gh run watch "$run" --exit-status --interval 20 > /dev/null; then
+              echo "::error::$workflow did not pass: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 1
+            fi
+          done
+
+  macos:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 9.9.9-trial.1
     steps:
       - uses: actions/checkout@v7
-      - name: Import the certificate
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '>=1.28.0-rc.1'
+          check-latest: true
+      - name: Set the version
         run: |
-          umask 077
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          security create-keychain -p pw "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p pw "$keychain"
-          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/c.p12"
-          security import "$RUNNER_TEMP/c.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k pw "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain
-          openssl version
-          openssl pkcs12 -legacy -nodes -in "$RUNNER_TEMP/c.p12" -passin env:MACOS_CERTIFICATE_PASSWORD -out "$RUNNER_TEMP/c.pem" ||
-            openssl pkcs12 -nodes -in "$RUNNER_TEMP/c.p12" -passin env:MACOS_CERTIFICATE_PASSWORD -out "$RUNNER_TEMP/c.pem"
-          rm "$RUNNER_TEMP/c.p12"
-          # The probes keep their secrets in a keychain that is unlocked.
-          security create-keychain -p pw "$RUNNER_TEMP/user.keychain-db"
-          security set-keychain-settings "$RUNNER_TEMP/user.keychain-db"
-          security unlock-keychain -p pw "$RUNNER_TEMP/user.keychain-db"
-          security list-keychains -d user -s "$RUNNER_TEMP/user.keychain-db" "$keychain" login.keychain
-          security default-keychain -d user -s "$RUNNER_TEMP/user.keychain-db"
-      - name: Try each signature
+          jq --arg version "$VERSION" '.version = $version' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+      - uses: ./.github/actions/mac-app
+        with:
+          certificate: ${{ secrets.MACOS_CERTIFICATE }}
+          certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          updater-key: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+      - name: Package release files
         run: |
-          set +e
-          cd "$RUNNER_TEMP"
-          curl -sSfL -o r.tgz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-aarch64-apple-darwin.tar.gz
-          echo "d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a  r.tgz" | shasum -a 256 -c - || exit 1
-          mkdir r && tar -xzf r.tgz -C r --strip-components=1
-          id=io.github.bush2021.fumi.probe
-          for b in mac-old mac-new linux-1 linux-2 adhoc; do
-            app="$PWD/$b/Probe.app"
-            mkdir -p "$app/Contents/MacOS"
-            printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleExecutable</key><string>Probe</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>Probe</string><key>NSMicrophoneUsageDescription</key><string>probe</string></dict></plist>' $id > "$app/Contents/Info.plist"
-            { echo "let BUILD = \"$b\""; cat "$GITHUB_WORKSPACE/.github/trial/probe.swift"; } > main.swift
-            swiftc -suppress-warnings main.swift -o "$app/Contents/MacOS/Probe" || exit 1
-            case $b in
-              mac-*) codesign --force --options runtime --timestamp=none --sign Fumi --entitlements /dev/stdin "$app" <<< '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>' ;;
-              linux-*) echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>' > e.plist
-                r/rcodesign sign --pem-file c.pem --timestamp-url none --code-signature-flags runtime --entitlements-xml-file e.plist "$app" > /dev/null 2>&1 ;;
-              adhoc) codesign --force --options runtime --sign - "$app" ;;
-            esac
-            codesign -d -r- "$app" 2>&1 | grep designated
-          done
-          rm c.pem
-          cur=/Applications/Probe.app
-          use() { rm -rf $cur; ditto "$1/Probe.app" $cur; }
-          kc() { use $1; $cur/Contents/MacOS/Probe $2 $3 "$PWD/o"; }
-          echo "== Keychain, stored by the build a Mac signed"
-          kc mac-old set a; kc mac-old get a; kc mac-new get a; kc linux-1 get a; kc linux-2 get a; kc adhoc get a
-          echo "== Keychain, stored by the build Linux signed"
-          kc linux-1 set b; kc linux-1 get b; kc linux-2 get b; kc mac-new get b; kc adhoc get b
-          csrutil status
-          user="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; system="/Library/Application Support/com.apple.TCC/TCC.db"
-          ls -la "$(dirname "$user")"; sudo ls -la "$(dirname "$system")"
-          sudo sqlite3 "$system" ".schema access"; sudo sqlite3 "$user" ".schema access"
-          mic() { use $1; rm -f o; open -n -W $cur --args $2 x "$PWD/o"; cat o; }
-          echo "== before"
-          mic mac-old mic; mic mac-old ax
-          req() { use $1; codesign -d -r- $cur 2>/dev/null | sed 's/^.*designated => //' | csreq -r- -b req.bin; xxd -p req.bin | tr -d '\n'; }
-          for from in mac-old linux-1; do
-            echo "== given to $from"
-            r=$(req $from)
-            sudo sqlite3 "$user" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags) VALUES ('kTCCServiceMicrophone','$id',0,2,2,1,X'$r',0);"
-            sudo sqlite3 "$system" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags) VALUES ('kTCCServiceAccessibility','$id',0,2,2,1,X'$r',0);"
-            sudo pkill tccd; sleep 2
-            for b in mac-old mac-new linux-1 linux-2 adhoc; do mic $b mic; mic $b ax; done
-          done
-          exit 0
+          sed -i "s/^## .*/&/" CHANGELOG.md 2> /dev/null || true
+          mkdir -p out/dist
+          cp build/darwin-arm64/*.dmg build/darwin-arm64/*.tar.gz build/darwin-arm64/update-*.json build/darwin-arm64/install.sh out/dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files-macos
+          path: out
+          if-no-files-found: error
+
