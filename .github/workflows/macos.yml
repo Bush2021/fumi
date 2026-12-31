@@ -5,63 +5,102 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: macos
+  group: macos-${{ github.ref }}
   cancel-in-progress: true
 
+# GitHub has few Macs, so only what needs one runs there.
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
     steps:
-      - run: sw_vers
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '>=1.28.0-rc.1'
           check-latest: true
-      - name: Import the signing certificate
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password="$(openssl rand -base64 24)"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
-            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/certificate.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          security list-keychains -d user -s "$keychain" login.keychain
+      - uses: ./.github/actions/mac-app
+        with:
+          certificate: ${{ secrets.MACOS_CERTIFICATE }}
+          certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fumi-macos-arm64
+          path: build/darwin-arm64/*.dmg
+          if-no-files-found: error
+
+  compile-tests:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: darwin
+      GOARCH: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '>=1.28.0-rc.1'
+          check-latest: true
       - run: go vet ./...
+      - run: .github/test.sh compile tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: tests
+          retention-days: 1
+
+  test:
+    needs: [build, compile-tests]
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - run: sw_vers
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: fumi-macos-arm64
+          path: image
+      - uses: actions/download-artifact@v8
+        with:
+          name: tests
+          path: tests
+      - name: Install Fumi.app from the disk image
+        run: |
+          hdiutil verify -quiet image/*.dmg
+          hdiutil attach -readonly -nobrowse image/*.dmg
+          ls -la /Volumes/Fumi
+          test "$(readlink /Volumes/Fumi/Applications)" = /Applications
+          ditto /Volumes/Fumi/Fumi.app /Applications/Fumi.app
+          hdiutil detach /Volumes/Fumi
+      # The Keychain lets a new version read what an earlier one stored
+      # without asking again, as long as it meets this requirement.
+      - name: Check the signature
+        run: |
+          codesign --verify --deep --strict --verbose=2 /Applications/Fumi.app
+          codesign --verify --verbose=2 -R='identifier "io.github.bush2021.fumi" and certificate leaf = H"bf95e024f47375d3d8ccde2b7f6fea8400f56db1"' /Applications/Fumi.app
       - name: Test, with screenshots of the views
         env:
-          CGO_ENABLED: "0"
+          FUMI_EXE: /Applications/Fumi.app/Contents/MacOS/Fumi
           FUMI_SHOTS: ${{ runner.temp }}/shots
         run: |
           mkdir -p "$FUMI_SHOTS"
-          go test ./...
-      # One certificate signs every build, so the Keychain lets a new
-      # version read what an earlier one stored without asking again.
-      - name: Build Fumi.app and its disk image, signed with the self-signed certificate
+          .github/test.sh run tests
+      - name: Start the app with an empty profile
         if: ${{ !cancelled() }}
         run: |
-          go tool mygo build -platform darwin/arm64 -skip-notarize -sign Fumi
-          codesign -d -r- build/*/Fumi.app
-      - name: Screenshot the app with an empty profile, light and dark
+          pic=$(find "/System/Library/Desktop Pictures" -maxdepth 1 -name '*.heic' | head -1)
+          osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$pic\"" || true
+          open -n /Applications/Fumi.app --args -profile "$RUNNER_TEMP/profile"
+          sleep 15
+          pgrep -f /Applications/Fumi.app/Contents/MacOS
+      - name: Screenshot the app, light and dark
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
-          pic=$(find "/System/Library/Desktop Pictures" -maxdepth 1 -name '*.heic' | head -1)
-          echo "wallpaper: $pic"
-          osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$pic\"" || true
-          app=$(ls -d build/*/Fumi.app | head -1)
           mkdir -p "$RUNNER_TEMP/shots"
-          open -n "$app" --args -profile "$RUNNER_TEMP/profile"
-          sleep 15
           screencapture -x "$RUNNER_TEMP/shots/app.png"
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
           sleep 4
@@ -72,9 +111,10 @@ jobs:
           sleep 2
           screencapture -x "$RUNNER_TEMP/shots/app-menu.png"
           osascript -e 'tell application "System Events" to key code 53' || true
-          pkill -f "$app/Contents/MacOS" || true
+          pkill -f /Applications/Fumi.app/Contents/MacOS || true
+      # They change with macOS, not with Fumi.
       - name: Screenshot AppKit's own controls, light and dark
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         continue-on-error: true
         run: |
           swiftc -O .github/native-controls.swift -o "$RUNNER_TEMP/native"
@@ -91,10 +131,4 @@ jobs:
         with:
           name: shots
           path: ${{ runner.temp }}/shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: fumi-macos-arm64
-          path: build/**/*.dmg
           if-no-files-found: ignore
