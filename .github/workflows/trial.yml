@@ -64,16 +64,20 @@ jobs:
           kc mac-old set a; kc mac-old get a; kc mac-new get a; kc linux-1 get a; kc linux-2 get a; kc adhoc get a
           echo "== Keychain, stored by the build Linux signed"
           kc linux-1 set b; kc linux-1 get b; kc linux-2 get b; kc mac-new get b; kc adhoc get b
-          mic() { use $1; rm -f o; open -n -W $cur --args mic x "$PWD/o"; cat o; }
-          echo "== Microphone, before it is given"
-          mic mac-old
-          db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
-          sqlite3 "$db" ".schema access" | head -30
+          csrutil status
+          user="$HOME/Library/Application Support/com.apple.TCC/TCC.db"; system="/Library/Application Support/com.apple.TCC/TCC.db"
+          ls -la "$(dirname "$user")"; sudo ls -la "$(dirname "$system")"
+          sudo sqlite3 "$system" ".schema access"; sudo sqlite3 "$user" ".schema access"
+          mic() { use $1; rm -f o; open -n -W $cur --args $2 x "$PWD/o"; cat o; }
+          echo "== before"
+          mic mac-old mic; mic mac-old ax
           req() { use $1; codesign -d -r- $cur 2>/dev/null | sed 's/^.*designated => //' | csreq -r- -b req.bin; xxd -p req.bin | tr -d '\n'; }
           for from in mac-old linux-1; do
-            echo "== Microphone, given to $from"
-            sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags) VALUES ('kTCCServiceMicrophone','$id',0,2,2,1,X'$(req $from)',0);"
-            pkill tccd; sleep 1
-            for b in mac-old mac-new linux-1 linux-2 adhoc; do mic $b; done
+            echo "== given to $from"
+            r=$(req $from)
+            sudo sqlite3 "$user" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags) VALUES ('kTCCServiceMicrophone','$id',0,2,2,1,X'$r',0);"
+            sudo sqlite3 "$system" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags) VALUES ('kTCCServiceAccessibility','$id',0,2,2,1,X'$r',0);"
+            sudo pkill tccd; sleep 2
+            for b in mac-old mac-new linux-1 linux-2 adhoc; do mic $b mic; mic $b ax; done
           done
           exit 0

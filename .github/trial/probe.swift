@@ -1,6 +1,7 @@
 // Probe set|get|mic <account> <output file>
 import AVFoundation
 import Security
+import ApplicationServices
 let a = CommandLine.arguments
 var out = ""
 let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "probe", kSecAttrAccount: a[2]]
@@ -16,6 +17,8 @@ case "get":
     var r: CFTypeRef?
     let s = SecItemCopyMatching(q as CFDictionary, &r)
     out = "get \(s) \((r as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? "-")"
+case "ax":
+    out = "accessibility \(AXIsProcessTrusted())"
 default:
     out = "mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)"  // 0 not asked, 2 denied, 3 allowed
 }
